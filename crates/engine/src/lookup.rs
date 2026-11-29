@@ -204,11 +204,14 @@ impl Engine {
                     && caps.final_misses.contains(&results[i].id.kind());
                 // A record found for an identifier it doesn't list (OpenAlex
                 // answers a Zenodo version's DOI with the concept's record)
-                // is that identifier's: it carries it.
-                if let Some(r) = &mut record
-                    && !r.ids.iter().any(|id| same_work_id(id, &results[i].id))
-                {
-                    r.ids.push(results[i].id.clone());
+                // is that identifier's: it carries it. Found by another
+                // work's DOI (an article's, on its reprint's record), it's
+                // named by that DOI.
+                if let Some(r) = &mut record {
+                    if !r.ids.iter().any(|id| same_work_id(id, &results[i].id)) {
+                        r.ids.push(results[i].id.clone());
+                    }
+                    aspero_core::id::name_by(&mut r.ids, &results[i].id);
                 }
                 results[i].record = record;
                 results[i].attempts.push(attempt);

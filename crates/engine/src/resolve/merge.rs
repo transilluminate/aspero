@@ -380,6 +380,11 @@ impl Accumulator<'_> {
         }
         // Judge claimed identifiers against everything known about the work.
         let candidate = &mut candidates[at];
+        // Named by a DOI the claim cites, where it carries another work's
+        // too (a reprint's record found by the article's DOI).
+        for id in &claim.ids {
+            aspero_core::id::name_by(&mut candidate.ids, id);
+        }
         candidate.assessment.ids = judge_ids(claim, &candidate.ids, &candidate.record);
     }
 

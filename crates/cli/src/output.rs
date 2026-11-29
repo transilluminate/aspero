@@ -163,7 +163,7 @@ pub fn work_text(record: &SourceRecord, indent: &str) -> String {
             .flatten()
             .collect();
         // A PDF link that turns programs away (PMC's, Europe PMC's
-        // renders) is no better than the page.
+        // renders, many publishers') is no better than the page.
         let fetchable = oa.free_copy() == FreeCopyKind::Pdf;
         let link = if fetchable {
             oa.pdf_url.as_deref()

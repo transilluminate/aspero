@@ -216,3 +216,26 @@ async fn another_versions_pdf_is_no_copy_and_pmc_is_asked() {
     );
     assert_eq!(http.requests().len(), 2);
 }
+
+#[tokio::test]
+async fn a_publishers_pdf_that_turns_programs_away_gives_way_to_pmcs() {
+    // OpenAlex offers NEJM's or JAMA's PDF link, a 403 to a program; the
+    // work's PMCID is in PMC's open-access subset.
+    let mut record = on_pmc("PMC8114386", "10.1080/21642850.2018.1462707");
+    let nejm = "https://www.nejm.org/doi/pdf/10.1080/21642850.2018.1462707?articleTools=true";
+    if let Some(oa) = record.work.open_access.as_mut() {
+        oa.pdf_url = Some(nejm.into());
+        oa.source = Some("openalex".into());
+    }
+    assert_eq!(
+        record.work.open_access.as_ref().unwrap().free_copy(),
+        FreeCopyKind::BrowserOnly
+    );
+    let (engine, http) = setup(vec![], oa_fixtures());
+    let copy = engine.free_copy(&record).await;
+    assert_eq!(copy.kind(), FreeCopyKind::Pdf);
+    let oa = copy.open_access.unwrap();
+    assert_eq!(oa.pdf_url.as_deref(), Some(S3_PDF));
+    assert_eq!(oa.source.as_deref(), Some("pmc"));
+    assert_eq!(http.requests().len(), 2);
+}

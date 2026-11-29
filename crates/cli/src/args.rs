@@ -358,7 +358,8 @@ JSON works:
                often turn scripts away. `free_copy` says which: \"pdf\" (a
                `pdf_url` a program can fetch, as far as is known),
                \"browser_only\" (free, but only a page, or a PDF link that
-               turns programs away: PubMed Central's and Europe PMC's), or
+               turns programs away: PubMed Central's, Europe PMC's and
+               many publishers', NEJM's, JAMA's, the Lancet's, Wiley's), or
                \"none\"
   `lookup --full` also asks Crossref for notices in both directions, and
   other providers for open access when the first didn't say. A free copy

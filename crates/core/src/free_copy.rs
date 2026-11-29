@@ -4,8 +4,9 @@
 //! A free copy is often only an article page on PubMed Central or Europe
 //! PMC: their PDF links answer a script with a challenge, a 403 or a 404
 //! (Europe PMC's `?pdf=render` and `ptpmcrender.fcgi`, PMC's
-//! `/articles/PMC…/pdf/`; tried 2026-11-22). [`FreeCopyKind`] says which
-//! case a client is in, as data.
+//! `/articles/PMC…/pdf/`; tried 2026-11-22). So do many publishers' PDF
+//! links that OpenAlex offers (NEJM, JAMA, the Lancet, Wiley, …; probed
+//! 2026-11-29). [`FreeCopyKind`] says which case a client is in, as data.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,8 @@ pub enum FreeCopyKind {
     Pdf,
     /// Free to read, but only as a page (`url`) or through a PDF link that
     /// turns programs away: PMC's and Europe PMC's article pages, their
-    /// author manuscripts and articles outside PMC's open-access subset.
+    /// author manuscripts and articles outside PMC's open-access subset,
+    /// and publishers' sites that answer programs with a challenge.
     BrowserOnly,
     /// No free copy is known (`is_oa` false).
     #[serde(rename = "none")]
@@ -129,12 +131,61 @@ fn names(link: &Doi, doi: &Doi) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Publishers' and repositories' sites whose PDF links turn programs
+/// away, each with its subdomains: every probe answered 403, a Cloudflare
+/// or Akamai challenge ("Just a moment…", "Access Denied"), or a 200 or
+/// 202 HTML page instead of the PDF. Probed 2026-11-29 with three of
+/// OpenAlex's `pdf_url`s per site (47 sites, nearly all among those most
+/// often linked on the red-team tape), aspero's user agent, redirects
+/// followed. A site that
+/// changes can be probed again and taken off.
+///
+/// Sites that served PDFs then, and stay fetchable: `arxiv.org`,
+/// `biorxiv.org`, `link.springer.com`, `biomedcentral.com`,
+/// `springeropen.com`, `nature.com`, `cambridge.org`, `frontiersin.org`,
+/// `journals.plos.org`, `ieeexplore.ieee.org`, `iopscience.iop.org`,
+/// `jstage.jst.go.jp`, `scielo.br`, `researchsquare.com`,
+/// `aclanthology.org`, `archive.org`, `hal.science`, `ora.ox.ac.uk`,
+/// `dergipark.org.tr` and PMC's open data on AWS. Others were left as
+/// they were: `cochranelibrary.com` (one PDF, two 429s), `dovepress.com`
+/// (404s), and `doi.org` links, which lead to many sites.
+const REFUSE_PROGRAMS: &[&str] = &[
+    "academic.oup.com",
+    "acm.org",
+    "ahajournals.org",
+    "annualreviews.org",
+    "aps.org",
+    "bjanaesthesia.org",
+    "bmj.com",
+    "cairn.info",
+    "cell.com",
+    "degruyter.com",
+    "degruyterbrill.com",
+    "escholarship.org",
+    "ersjournals.com",
+    "hindawi.com",
+    "jamanetwork.com",
+    "mdpi.com",
+    "nejm.org",
+    "pubs.acs.org",
+    "pubs.rsc.org",
+    "sagepub.com",
+    "sciencedirect.com",
+    "tandfonline.com",
+    "thelancet.com",
+    "thieme-connect.de",
+    "wiley.com",
+];
+
 /// Whether a PDF link can be fetched by a program, as far as is known: not
 /// PubMed Central's site (`pmc.ncbi.nlm.nih.gov`, `ncbi.nlm.nih.gov/pmc/`),
 /// whose PDF links serve a browser challenge, nor Europe PMC's rendering
 /// of a PMC article (`?pdf=render`, `ptpmcrender.fcgi`), which answers
-/// scripts with 403. Every other address is taken as fetchable: publishers
-/// may still turn a script away, which can't be known without fetching.
+/// scripts with 403, nor a site known to turn programs away
+/// (NEJM, JAMA, the Lancet, BMJ, Wiley, Elsevier's ScienceDirect and
+/// Cell, …, probed 2026-11-29). Every other address is taken as fetchable:
+/// other publishers may still turn a script away, which can't be known
+/// without fetching.
 pub fn pdf_is_fetchable(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     let rest = lower
@@ -144,12 +195,17 @@ pub fn pdf_is_fetchable(url: &str) -> bool {
     let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     let host = host.rsplit('@').next().unwrap_or(host);
     let host = host.split(':').next().unwrap_or(host);
+    let host = host.trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
     let pmc_site =
         host == "pmc.ncbi.nlm.nih.gov" || (host == "ncbi.nlm.nih.gov" && path.starts_with("/pmc/"));
     let europe_pmc = matches!(host, "europepmc.org" | "ebi.ac.uk");
     let rendered = path.contains("pdf=render") || path.contains("ptpmcrender.fcgi");
-    !(pmc_site || (europe_pmc && rendered))
+    let refuses = REFUSE_PROGRAMS.iter().any(|site| {
+        host.strip_suffix(site)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+    });
+    !(pmc_site || (europe_pmc && rendered) || refuses)
 }
 
 #[cfg(test)]
@@ -174,6 +230,35 @@ mod tests {
             "https://arxiv.org/pdf/1706.03762",
             "https://www.ncbi.nlm.nih.gov/books/NBK1/pdf/x.pdf",
             "https://example.org/render?pdf=render",
+        ] {
+            assert!(pdf_is_fetchable(url), "{url}");
+        }
+    }
+
+    /// OpenAlex's `pdf_url`s for 10.1056/NEJMoa0804656,
+    /// 10.1001/jama.2018.12163 and 10.1093/bja/aev360, each a 403 to a
+    /// program, and their kind on other publishers' sites.
+    #[test]
+    fn publishers_that_turn_programs_away_are_browser_only() {
+        for url in [
+            "https://www.nejm.org/doi/pdf/10.1056/NEJMoa0804656?articleTools=true",
+            "https://jamanetwork.com/journals/jama/articlepdf/2702145/jama_harris_2018_oi_180090.pdf",
+            "https://www.bjanaesthesia.org/article/S0007-0912(17)30526-3/pdf",
+            "https://www.thelancet.com/action/showPdf?pii=S0140-6736(20)30183-5",
+            "https://thorax.bmj.com/content/thoraxjnl/75/1/1.full.pdf",
+            "https://agupubs.onlinelibrary.wiley.com/doi/pdfdirect/10.1029/2019GL1",
+            "http://www.sciencedirect.com./science/article/pii/S1/pdf",
+            "https://downloads.hindawi.com/journals/bmri/2022/4817488.pdf",
+        ] {
+            assert!(!pdf_is_fetchable(url), "{url}");
+        }
+        for url in [
+            "https://link.springer.com/content/pdf/10.1007/s1.pdf",
+            "https://www.nature.com/articles/s41586-020-1.pdf",
+            "https://bmcpublichealth.biomedcentral.com/counter/pdf/10.1186/s1",
+            "https://notwiley.com/x.pdf",
+            "https://bmj.com.example.org/x.pdf",
+            "https://repository.example/nejm.org/x.pdf",
         ] {
             assert!(pdf_is_fetchable(url), "{url}");
         }

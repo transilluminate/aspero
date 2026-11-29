@@ -3,6 +3,22 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- `open_access.free_copy` (the FFI's `freeCopy`) is `browser_only`, not
+  `pdf`, for a PDF link on a publisher's site that turns programs away:
+  NEJM, JAMA, the Lancet, BMJ, Wiley, Elsevier's ScienceDirect and Cell,
+  Oxford Academic, Taylor & Francis, SAGE, MDPI, Hindawi, De Gruyter,
+  Thieme, ACS, RSC, the ACM and APS libraries, the AHA's and ERS's
+  journals, Annual Reviews, Cairn and eScholarship. Each answered three
+  probes on 2026-11-29 with a 403 or a challenge page instead of the
+  PDF. These links were about three in ten of OpenAlex's PDF links on
+  the red-team tape. `lookup --full` (and the FFI's `freeCopy(work:)`)
+  then asks PMC's open data for a work with a PMCID, as for PMC's own
+  links, and gives its PDF where PMC has one.
+
 ## 0.44.5
 
 Changed:

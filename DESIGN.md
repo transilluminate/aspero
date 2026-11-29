@@ -811,7 +811,8 @@ unrounded, so a round trip is exact (a test per case).
 **Free copies** (#204). `OpenAccess.freeCopy` says what kind of copy a
 work has (`FreeCopyKind`: `pdf`, a `pdfUrl` a program can fetch as far
 as is known; `browserOnly`, free but only as a page or a PDF link that
-turns programs away, PMC's and Europe PMC's; `noneKnown`), derived from
+turns programs away, PMC's, Europe PMC's and many publishers';
+`noneKnown`), derived from
 the record (`OpenAccess::free_copy`, `pdf_is_fetchable`), so it costs no
 request. It is optional, defaulting to `nil`, only so Swift that builds
 an `OpenAccess` still compiles (UniFFI gives no enum default); aspero

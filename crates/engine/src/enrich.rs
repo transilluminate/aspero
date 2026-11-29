@@ -8,42 +8,77 @@ use crate::{Engine, Entry, LookupReport, LookupResult, resolve};
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
     /// provider supplied, from the providers that report them in detail
-    /// (Crossref): an original then lists its corrections and retractions,
-    /// a correction the work it corrects. Notices are typed as such and
-    /// dated by when they appeared. Batched and cached, like lookups.
+    /// (Crossref), then, for works with a PMID or PMCID, from the index
+    /// that lists PubMed's corrections (Europe PMC): an original then lists
+    /// its corrections and retractions, a correction the work it corrects.
+    /// Notices are typed as such and dated by when they appeared. Batched
+    /// and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
         if let Some(entry) = self.registry() {
             let works = found_records(&report.results, |_| true);
             for (i, found) in self.ask_about(entry, works, &mut report.usage).await {
-                let Some(record) = report.results[i].record.as_mut() else {
-                    continue;
-                };
-                let work = &mut record.work;
-                resolve::merge_notices(&mut work.notices, &found.work.notices);
-                for target in found.work.notice_for {
-                    if !work.notice_for.contains(&target) {
-                        work.notice_for.push(target);
-                    }
+                if let Some(record) = report.results[i].record.as_mut() {
+                    self.take_notices(record, found);
                 }
-                work.type_as_notice();
-                // OpenAlex flags a retraction or withdrawal notice itself as
-                // retracted, without details: name the record as its own
-                // notice, so every row about the one event shares `notice`.
-                let own_doi = record.ids.iter().find(|id| id.kind() == IdKind::Doi);
-                if work.notice_for.iter().any(|t| t.kind.is_retraction())
-                    && let Some(own) = own_doi
-                {
-                    let bare = |u: &&mut Notice| u.kind.is_retraction() && u.notice.is_none();
-                    for update in work.notices.iter_mut().filter(bare) {
-                        update.notice = Some(own.clone());
-                    }
+            }
+        }
+        // PubMed's corrections, which the registry may lack, from the
+        // index that lists them (Europe PMC), asked by PMID, else PMCID.
+        let lists = |e: &&Entry| {
+            e.provider.capabilities().corrections && !e.provider.capabilities().notices
+        };
+        for entry in self.entries.iter().filter(lists) {
+            let provider = entry.provider.id();
+            let indexed = |r: &SourceRecord| {
+                let of = |kind| r.ids.iter().find(|id| id.kind() == kind);
+                of(IdKind::Pmid).or_else(|| of(IdKind::Pmcid)).cloned()
+            };
+            let wanted: Vec<(usize, WorkId)> =
+                found_records(&report.results, |r| r.source != provider)
+                    .filter_map(|(i, r)| Some((i, indexed(r)?)))
+                    .collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
+            let answers = self
+                .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
+                .await;
+            for ((i, _), (_, found)) in wanted.into_iter().zip(answers) {
+                if let (Some(record), Some(found)) = (report.results[i].record.as_mut(), found) {
+                    self.take_notices(record, found);
                 }
-                // A notice by what Crossref says it corrects: no abstract
-                // read off a page.
-                self.drop_notice_abstracts([record]);
             }
         }
         self.date_notices(report).await;
+    }
+
+    /// Merges into `record` the notices `found` (another provider's record
+    /// of the work) reports, in both directions.
+    fn take_notices(&self, record: &mut SourceRecord, found: SourceRecord) {
+        let work = &mut record.work;
+        resolve::merge_notices(&mut work.notices, &found.work.notices);
+        for target in found.work.notice_for {
+            if !work.notice_for.contains(&target) {
+                work.notice_for.push(target);
+            }
+        }
+        work.type_as_notice();
+        // OpenAlex flags a retraction or withdrawal notice itself as
+        // retracted, without details: name the record as its own notice,
+        // so every row about the one event shares `notice`.
+        let own_doi = record.ids.iter().find(|id| id.kind() == IdKind::Doi);
+        if work.notice_for.iter().any(|t| t.kind.is_retraction())
+            && let Some(own) = own_doi
+        {
+            let bare = |u: &&mut Notice| u.kind.is_retraction() && u.notice.is_none();
+            for update in work.notices.iter_mut().filter(bare) {
+                update.notice = Some(own.clone());
+            }
+        }
+        // A notice by what its notice links say it corrects: no abstract
+        // read off a page.
+        self.drop_notice_abstracts([record]);
     }
 
     /// Fills in where works can be read free, for records whose provider

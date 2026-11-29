@@ -210,8 +210,8 @@ own budget. The app hears of every tool call as it happens.
   nor writes the cache.
 - **Free copies a script can fetch**: `open_access.free_copy` says whether
   a work's free copy is a PDF a program can fetch (`pdf`), readable only
-  in a browser (`browser_only`: PubMed Central's and Europe PMC's PDF links
-  turn scripts away), or unknown (`none`). `lookup --full` asks PMC's open
+  in a browser (`browser_only`: PubMed Central's, Europe PMC's and many
+  publishers' PDF links turn scripts away), or unknown (`none`). `lookup --full` asks PMC's open
   data on AWS (`pmc-oa-opendata.s3.amazonaws.com`, sending only the PMCID)
   for the PDF of a free PMC copy that has only a page; nothing else does.
 - **Hosts**: the six sources' APIs (`api.openalex.org`, `api.crossref.org`,

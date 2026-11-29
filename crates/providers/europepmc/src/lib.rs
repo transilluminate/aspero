@@ -2,7 +2,10 @@
 //!
 //! Covers PubMed, PubMed Central and preprints; free and keyless. Adds
 //! what the other providers lack: PMCID lookup, broad abstract coverage
-//! for biomedical work, and "Retracted Publication" flags.
+//! for biomedical work, "Retracted Publication" flags, and PubMed's
+//! errata, retractions, expressions of concern and updates in both
+//! directions (`commentCorrectionList`, in the core records it already
+//! asks for).
 //!
 //! - Lookups batch PMIDs, PMCIDs and DOIs into one OR query
 //!   (`(EXT_ID:… AND SRC:MED) OR PMCID:… OR DOI:"…"`); results come back
@@ -29,6 +32,8 @@ use aspero_core::{
 use async_trait::async_trait;
 use jiff::Timestamp;
 use serde::Deserialize;
+
+mod notices;
 
 pub const ID: ProviderId = ProviderId::from_static("europepmc");
 
@@ -67,6 +72,7 @@ impl EuropePmc {
         capabilities.max_batch = MAX_BATCH;
         capabilities.fields = FieldSet::ALL;
         capabilities.search = true;
+        capabilities.corrections = true;
         capabilities.search_filters = vec![
             Filter::Years,
             Filter::OpenAccess,
@@ -168,6 +174,9 @@ struct WireRecord {
     bookid: Option<String>,
     #[serde(deserialize_with = "null_default")]
     book_or_report_details: BookDetails,
+    /// PubMed's comments and corrections: errata, retractions, ….
+    #[serde(deserialize_with = "null_default")]
+    comment_correction_list: notices::CommentCorrections,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -413,6 +422,7 @@ fn to_record(value: &serde_json::Value, at: Timestamp) -> serde_json::Result<Sou
         retraction.source = Some("europepmc".into());
         work.notices.push(retraction);
     }
+    r.comment_correction_list.add_to(&mut work, &ids);
     Ok(SourceRecord::new(
         ID,
         ids,

@@ -77,6 +77,7 @@ impl OpenAlex {
             vec![IdKind::Doi, IdKind::Arxiv, IdKind::Pmid, IdKind::OpenAlex];
         capabilities.max_batch = MAX_PAGE as usize;
         capabilities.fields = FieldSet::ALL;
+        capabilities.page_abstracts = true;
         capabilities.search = true;
         capabilities.search_filters = vec![
             Filter::Years,

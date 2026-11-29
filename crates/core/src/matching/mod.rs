@@ -79,7 +79,7 @@ pub use caps::{ID_CONFLICT_CAP, PLAUSIBLE, VERIFIED, WHOLE_BYLINE};
 pub use claim::{Alternative, Claim, find_ids};
 pub use derivative::{
     WorkKind, claim_mentions_derivative, derivative_kind, derivative_work_kind, is_derivative,
-    record_derivative_kind,
+    is_notice, record_derivative_kind,
 };
 pub use edition::{first_year_cited, first_year_contradicted};
 pub use preprint::{preprint_server_of, preprint_version_claimed};

@@ -330,15 +330,19 @@ impl WireAuthorship {
     /// when there is none or the display name is cut short of it: OpenAlex
     /// shows the Société française d'anesthésie et de réanimation as
     /// "Société française d'anesthésie et" (W894996489, seen 2026-11-14).
-    /// An "et al." standing for the rest isn't an author.
+    /// A display name without a letter is none: OpenAlex shows a
+    /// placeholder Crossref lists ("_ _") as it is. Neither an "et al."
+    /// standing for the rest nor a placeholder is an author
+    /// ([`Person::is_named`]).
     fn person(&self) -> Option<Person> {
         let raw = self.raw_author_name.as_deref().map(str::trim);
+        let named = |s: &str| s.chars().any(char::is_alphabetic);
         let name = match (self.author.display_name.as_deref().map(str::trim), raw) {
             (Some(shown), Some(raw)) if cut_short(shown, raw) => raw,
-            (Some(shown), _) if !shown.is_empty() => shown,
+            (Some(shown), _) if named(shown) => shown,
             (_, raw) => raw?,
         };
-        if name.is_empty() || is_et_al(name) {
+        if is_et_al(name) {
             return None;
         }
         let mut person = Person::literal(name.to_owned());
@@ -347,7 +351,7 @@ impl WireAuthorship {
             Some(AuthorId::OpenAlex(id)) => Some(id),
             _ => None,
         };
-        Some(person)
+        Some(person).filter(Person::is_named)
     }
 }
 
@@ -593,6 +597,31 @@ mod tests {
             assert!(authorship(Some(tail), None).is_none(), "{tail}");
         }
         assert!(authorship(Some(" "), None).is_none());
+    }
+
+    /// OpenAlex's last author of 10.1530/EC-18-0154 (2018), shown as
+    /// Crossref lists it: "_ _". A name as printed stands in for it.
+    #[test]
+    fn a_placeholder_is_no_author() {
+        for placeholder in ["_ _", "- -", "...", ":"] {
+            assert!(
+                authorship(Some(placeholder), None).is_none(),
+                "{placeholder}"
+            );
+            assert!(
+                authorship(None, Some(placeholder)).is_none(),
+                "{placeholder}"
+            );
+        }
+        assert_eq!(
+            name(authorship(Some("_ _"), Some("J. Smith"))).as_deref(),
+            Some("J. Smith")
+        );
+        assert_eq!(name(authorship(Some("J."), None)).as_deref(), Some("J."));
+        assert_eq!(
+            name(authorship(Some("王伟"), None)).as_deref(),
+            Some("王伟")
+        );
     }
 
     /// W1949163494, minimised: OpenAlex's record of a Cochrane review's

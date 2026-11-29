@@ -3,6 +3,26 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- An author whose name has no letter in any script is no longer listed:
+  the "_ _" Crossref and OpenAlex give as the last author of
+  10.1530/EC-18-0154, "- -", "...", ":", a number or an ORCID iD given
+  as a name, and Crossref's "&NA;". Initials ("J.") and names in any
+  script stay. Records already in the cache keep them until they are
+  fetched again.
+- `lookup --full` gives a record that names no authors those another
+  source's record of the same work names, from the records it asks for
+  notices: the TREC Collaborative Group's trial (BMJ 2003), which
+  OpenAlex and Crossref list without authors, is the group's, as Europe
+  PMC says. verify's merge does the same for two records of one
+  version, from a record that names a person, so a citation's authors
+  are compared with them whichever record wins: made-up authors of a
+  trial Crossref lists without authors are a mismatch now, not
+  unconfirmed.
+
 ## 0.44.6
 
 Fixed:

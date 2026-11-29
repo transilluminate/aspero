@@ -224,7 +224,7 @@ impl Creator {
             .find(|n| n.name_identifier_scheme.as_deref() == Some("ORCID"))
             .and_then(|n| n.name_identifier.as_deref())
             .and_then(orcid);
-        Some(person)
+        Some(person).filter(Person::is_named)
     }
 }
 

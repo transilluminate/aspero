@@ -1,5 +1,5 @@
 //! Filling in what a record's provider didn't say, from the providers
-//! that know: notices (both directions) and open access.
+//! that know: notices (both directions), authors and open access.
 
 use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
@@ -11,13 +11,15 @@ impl Engine {
     /// (Crossref), then, for works with a PMID or PMCID, from the index
     /// that lists PubMed's corrections (Europe PMC): an original then lists
     /// its corrections and retractions, a correction the work it corrects.
-    /// Notices are typed as such and dated by when they appeared. Batched
-    /// and cached, like lookups.
+    /// Notices are typed as such and dated by when they appeared. A record
+    /// that names no authors takes those the other's names, where the two
+    /// are one work's. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
         if let Some(entry) = self.registry() {
             let works = found_records(&report.results, |_| true);
             for (i, found) in self.ask_about(entry, works, &mut report.usage).await {
                 if let Some(record) = report.results[i].record.as_mut() {
+                    take_authors(record, &found);
                     self.take_notices(record, found);
                 }
             }
@@ -46,6 +48,7 @@ impl Engine {
                 .await;
             for ((i, _), (_, found)) in wanted.into_iter().zip(answers) {
                 if let (Some(record), Some(found)) = (report.results[i].record.as_mut(), found) {
+                    take_authors(record, &found);
                     self.take_notices(record, found);
                 }
             }
@@ -149,6 +152,17 @@ impl Engine {
             .zip(answers)
             .filter_map(|((i, _), (_, record))| Some((i, record?)))
             .collect()
+    }
+}
+
+/// `record` given the authors `found`, another provider's record of the
+/// work asked for while filling it in, names where it names none
+/// ([`lends_authors`]): a group author only Europe PMC lists.
+///
+/// [`lends_authors`]: crate::registry::lends_authors
+fn take_authors(record: &mut SourceRecord, found: &SourceRecord) {
+    if crate::registry::lends_authors(record, found) {
+        record.work.authors.clone_from(&found.work.authors);
     }
 }
 

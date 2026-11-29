@@ -330,6 +330,24 @@ impl Person {
         }
     }
 
+    /// Whether any part of the name has a letter, in any script: "J.",
+    /// "Ng", "王伟" and "Иванов" do. A placeholder some sources list as an
+    /// author doesn't: Crossref's and OpenAlex's "_ _" (given `_`, family
+    /// `_`), "- -", "...", ":", a number, an ORCID iD given as a name; nor
+    /// does Crossref's "&NA;" (not available), its letters an entity's.
+    /// Providers drop such authors, and empty names, as they read them. Of
+    /// the 198,330 records on the red-team tape (2026-11-29), 109 list a
+    /// placeholder: 19 of OpenAlex's 93,355; 41 of Crossref's 40,466, 37
+    /// of them "&NA;"; 49 of DataCite's 29,535 (Zenodo's "33", ORCID iDs);
+    /// none of Europe PMC's 34,974 (two list empty names). 85 list nothing
+    /// else.
+    pub fn is_named(&self) -> bool {
+        [&self.given, &self.family, &self.literal]
+            .into_iter()
+            .flatten()
+            .any(|part| part.replace("&NA;", "").chars().any(char::is_alphabetic))
+    }
+
     /// The best single-string name: "Given Family", or the literal.
     pub fn display_name(&self) -> Option<String> {
         match (&self.given, &self.family, &self.literal) {
@@ -1020,5 +1038,40 @@ mod tests {
         );
         assert_eq!(Person::literal("CERN").display_name().unwrap(), "CERN");
         assert_eq!(Person::default().display_name(), None);
+    }
+
+    /// Crossref's and OpenAlex's last author of 10.1530/EC-18-0154 (2018),
+    /// given `_` and family `_`, is no one; a name with a letter in any
+    /// script is someone, initials included.
+    #[test]
+    fn a_name_without_a_letter_is_a_placeholder() {
+        for placeholder in [
+            Person::new("_", "_"),
+            Person::literal("_ _"),
+            Person::literal("- -"),
+            Person::literal("... ..."),
+            Person::literal(":"),
+            Person::literal("0000-0002-1825-0097"),
+            Person::literal("&NA;"),
+            Person::literal("&NA; &NA;"),
+            Person::literal(""),
+            Person::default(),
+        ] {
+            assert!(!placeholder.is_named(), "{placeholder:?}");
+        }
+        for name in [
+            Person::literal("J."),
+            Person::new("J.", "_"),
+            Person::literal("Ng"),
+            Person::literal("NA"),
+            Person::literal("王伟"),
+            Person::new("Иван", "Иванов"),
+            Person::literal("김민수"),
+            Person::literal("محمد علي"),
+            Person::literal("TREC Collaborative Group"),
+            Person::literal("GBD 2019 Collaborators"),
+        ] {
+            assert!(name.is_named(), "{name:?}");
+        }
     }
 }

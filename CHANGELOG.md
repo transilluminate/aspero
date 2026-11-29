@@ -3,6 +3,14 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A title naming only the parts of an article it corrects ("Error in
+  Table", "Errors in Abstract and Results", "Incorrect Data in: …",
+  JAMA's) marks a correction notice, as "Correction to: …" does.
+
 ## 0.44.3
 
 Fixed:

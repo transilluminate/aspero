@@ -107,7 +107,10 @@ pub fn derivative_work_kind(title: &str) -> Option<WorkKind> {
         } else {
             words.contains(&format!(" {m} "))
         }
-    })?;
+    });
+    let Some(marker) = marker else {
+        return names_an_error(title).then_some(WorkKind::Correction);
+    };
     Some(match *marker {
         "reply" | "response to" | "in response" => WorkKind::Reply,
         "erratum"
@@ -122,6 +125,45 @@ pub fn derivative_work_kind(title: &str) -> Option<WorkKind> {
         _ => WorkKind::Recommendation,
     })
 }
+
+/// Words a correction notice titled for what it corrects uses for the
+/// parts of an article: "Error in Table", "Errors in Abstract and
+/// Results", "Error in Figure Axis", "Incorrect Data in Table 2",
+/// "Incorrect Author Name" (JAMA's notices, which say nothing else).
+const ARTICLE_PARTS: &str = "\
+    abstract acknowledgment acknowledgments acknowledgement \
+    acknowledgements affiliation affiliations and appendix author authors \
+    axis byline caption column conclusion conclusions conflict \
+    contributions data degree degrees disclosure disclosures discussion \
+    eappendix efigure etable fig figure figures funding group in \
+    information interest introduction key label legend members methods \
+    name names nonauthor of panel points reference references results row \
+    section spelling supplement table tables text the title units visual \
+    wording";
+
+/// Whether a title is a correction notice's naming only what it corrects:
+/// "Error in Table", "Errors in Figure 2 and Table 3", "Incorrect Data in
+/// Table", or the same before the corrected article's title ("Error in
+/// Figure Axis in: Daily Sedation Interruption …"). Only article parts
+/// follow, so "Errors in medication history at hospital admission" is an
+/// article.
+fn names_an_error(title: &str) -> bool {
+    let head = normalise(title.split(':').next().unwrap_or(title));
+    let words: Vec<&str> = head.split(' ').collect();
+    let rest = match words.as_slice() {
+        ["error" | "errors", "in", rest @ ..] => rest,
+        // At least two words: "Incorrect Data" alone could be anything.
+        ["incorrect", rest @ ..] if rest.len() >= 2 => rest,
+        _ => return false,
+    };
+    let part = |w: &&str| ARTICLE_PARTS.split_whitespace().any(|p| p == *w);
+    let number = |w: &&str| w.chars().all(|c| c.is_ascii_digit());
+    rest.iter().any(|w| part(w) && !CONNECTIVES.contains(w))
+        && rest.iter().all(|w| part(w) || number(w))
+}
+
+/// [`ARTICLE_PARTS`] that are no part on their own.
+const CONNECTIVES: &[&str] = &["and", "in", "of", "the"];
 
 /// What a derivative record is, by its title or, when that doesn't say,
 /// its type: a correction typed as one ([`crate::work::Work::type_as_notice`],
@@ -194,6 +236,40 @@ mod tests {
             assert_eq!(position(*k), i);
         }
         assert_eq!(WorkKind::ALL.len(), position(WorkKind::Recommendation) + 1);
+    }
+
+    #[test]
+    fn a_title_naming_only_an_error_is_a_correction() {
+        // JAMA's correction notices.
+        for notice in [
+            "Error in Table",
+            "Errors in Abstract and Results",
+            "Errors in Figure 2 and Table 3",
+            "Error in Author Affiliations",
+            "Incorrect Data in Table 2",
+            "Incorrect Author Name",
+            "Error in Figure Axis in: Daily Sedation Interruption in Mechanically Ventilated \
+             Critically Ill Patients",
+            "Incorrect Data in: Benefits and Risks of Tight Glucose Control in Critically Ill Adults",
+        ] {
+            assert_eq!(
+                derivative_work_kind(notice),
+                Some(WorkKind::Correction),
+                "{notice}"
+            );
+        }
+        // Articles: more than an article's parts follow.
+        for article in [
+            "Errors in medication history at hospital admission: prevalence and predicting factors",
+            "Errors in low flow oxygen delivery systems",
+            "Errors in quantitative T1rho imaging and the correction methods.",
+            "Error in the estimation of intellectual ability",
+            "Incorrect Data",
+            "Missing Data: Five Practical Guidelines",
+            "Error in",
+        ] {
+            assert_eq!(derivative_work_kind(article), None, "{article}");
+        }
     }
 
     fn text(t: &str) -> Claim {

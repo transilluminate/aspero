@@ -10,7 +10,8 @@ use aspero_core::{
 use super::rank::rank;
 use super::{Candidate, ResolveReport, Sighting, Via};
 use crate::registry::{
-    authored_as, authored_by_another, carries_doi, dates_another_work, drop_foreign, overrules,
+    authored_as, authored_by_another, carries_doi, dates_another_work, drop_foreign, lends_authors,
+    overrules,
 };
 use crate::{EngineError, SearchReport, add_usage};
 
@@ -154,6 +155,14 @@ fn absorb(
 ///   - authors and title: where OpenAlex's record merges two works, shares
 ///     no year with the other's and names other authors
 ///     ([`authored_by_another`]), the other's, one version's own.
+///   - authors: where one record names none, the other's, unless the two
+///     look like two works' ([`lends_authors`]) or the other names no
+///     person: an organisation alone may be the whole report's, not its
+///     chapter's (OpenAlex's IPCC for a chapter of its 2021 assessment,
+///     whose citation names the chapter's authors, wild-6 #597). A
+///     citation's authors are then compared with them whichever record
+///     wins: Crossref's record of a NEJM trial names no one, OpenAlex's
+///     its authors, not those a made-up citation gives (holdout-1 #402).
 fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool)) -> (bool, bool) {
     let oa = best_open_access(a.work.open_access.as_ref(), b.work.open_access.as_ref()).cloned();
     a.work.open_access.clone_from(&oa);
@@ -175,6 +184,12 @@ fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool
         written_as(a, b);
     } else if authored_by_another(b, a) {
         written_as(b, a);
+    }
+    let people = |r: &SourceRecord| r.work.authors.iter().any(|p| p.parts().is_some());
+    if lends_authors(a, b) && people(b) {
+        a.work.authors.clone_from(&b.work.authors);
+    } else if lends_authors(b, a) && people(a) {
+        b.work.authors.clone_from(&a.work.authors);
     }
     let issued = match (a.work.issued, b.work.issued) {
         _ if dates_another_work(a, b) => b.work.issued,
@@ -949,6 +964,46 @@ mod tests {
         article.work.authors = vec![person("Antonio", "Ragusa")];
         merged_values(&mut article, &mut preprint, (false, true));
         assert_eq!(article.work.authors[0].openalex_id, None);
+    }
+
+    /// holdout-1 #402's trial (NEJM 2024), minimised: Crossref's record
+    /// names no authors, OpenAlex's its authors.
+    #[test]
+    fn a_record_without_authors_takes_the_others() {
+        let doi = "10.1056/nejmoa2313917";
+        let title =
+            "Semaglutide in Patients with Obesity-Related Heart Failure and Type 2 Diabetes";
+        let group = ["Mikhail N. Kosiborod", "Mark C. Petrie"];
+        let mut openalex = titled(doi, title, &[], 2003);
+        let mut europepmc = titled(doi, title, &group, 2003);
+        europepmc.source = ProviderId::from_static("europepmc");
+        merged_values(&mut openalex, &mut europepmc, (true, false));
+        assert_eq!(openalex.work.authors, europepmc.work.authors);
+        let mut openalex = titled(doi, title, &[], 2003);
+        merged_values(&mut europepmc, &mut openalex, (false, true));
+        assert_eq!(openalex.work.authors, europepmc.work.authors);
+
+        // Not from a record titled otherwise: another work's.
+        let mut openalex = titled(doi, title, &[], 2003);
+        let other = titled(
+            doi,
+            "Haloperidol pharmacokinetics in volunteers",
+            &group,
+            2003,
+        );
+        merged_values(&mut openalex, &mut other.clone(), (true, false));
+        assert!(openalex.work.authors.is_empty());
+
+        // Nor an organisation alone: OpenAlex's IPCC for a chapter of its
+        // report (wild-6 #597).
+        let doi = "10.1017/9781009157896.011";
+        let title = "Ocean, Cryosphere and Sea Level Change";
+        let mut crossref = titled(doi, title, &[], 2023);
+        crossref.source = ProviderId::from_static("crossref");
+        let ipcc = ["Intergovernmental Panel on Climate Change (IPCC)"];
+        let mut openalex = titled(doi, title, &ipcc, 2023);
+        merged_values(&mut crossref, &mut openalex, (false, true));
+        assert!(crossref.work.authors.is_empty());
     }
 
     #[test]

@@ -110,6 +110,11 @@ pub struct Capabilities {
     /// corrections, a correction's work), so the engine asks it about
     /// records other providers supplied.
     pub notices: bool,
+    /// Lists the corrections, retractions and updates an index keeps for
+    /// its records (PubMed's, through Europe PMC), which the registry may
+    /// lack: a full lookup asks it about records other providers supplied
+    /// that carry a PMID or PMCID.
+    pub corrections: bool,
     /// Its abstracts are text read off publishers' pages and PDFs, not
     /// deposited with the record (OpenAlex's). A notice has no abstract,
     /// and such text for one is often another item's from the same page

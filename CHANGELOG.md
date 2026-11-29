@@ -41,6 +41,11 @@ Fixed:
   has no notice for 10.1055/a-2863-8314 (ESGE 2026); PubMed lists its
   erratum, 10.1055/a-2881-7411. These come with the records Europe PMC
   already returns: no request is added.
+- `lookup --full` asks Europe PMC for PubMed's notices about a work
+  another provider answered, when the work has a PMID or PMCID: one
+  request for up to 50 works, cached like lookups. `lookup --full
+  10.1055/a-2863-8314`, which OpenAlex answers, now lists its erratum.
+  Plain lookups and verify ask nothing more.
 
 ## 0.44.5
 

@@ -104,3 +104,45 @@ async fn a_notice_flagged_as_retracted_names_itself_as_the_notice() {
     assert_eq!(work.notices.len(), 1, "flagged, still");
     assert_eq!(work.notices[0].notice, Some(id("10.1002/x.pub3")));
 }
+
+#[tokio::test]
+async fn pubmeds_corrections_come_from_the_index_that_lists_them() {
+    // 10.1055/a-2863-8314 (ESGE 2026): OpenAlex answers, Crossref names
+    // no notice, PubMed (through Europe PMC) lists the erratum.
+    let ids = ["10.1055/a-2863-8314", "pmid:42127996"];
+    let guideline = work("openalex", &ids, "ESGE guideline", &LECUN, 2026);
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![guideline.clone()]));
+    let mut registered = guideline.clone();
+    registered.source = aspero_core::ProviderId::from_static("crossref");
+    let mut crossref = Scripted::new("crossref").with(vec![registered]);
+    crossref.caps.notices = true;
+    let mut indexed = work("europepmc", &ids, "ESGE guideline", &LECUN, 2026);
+    let mut erratum = Notice::new(NoticeKind::Correction);
+    erratum.notice = Some(id("10.1055/a-2881-7411"));
+    erratum.date = Some(PartialDate::new(2026, Some(8), None).unwrap());
+    erratum.source = Some("europepmc".into());
+    indexed.work.notices = vec![erratum.clone()];
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+    let europepmc = Arc::new(europepmc);
+
+    let engine = engine(vec![openalex, Arc::new(crossref), europepmc.clone()]);
+    let mut report = engine
+        .lookup(&[id("10.1055/a-2863-8314")], FieldSet::DEFAULT)
+        .await;
+    assert_eq!(
+        report.results[0].record.as_ref().unwrap().source.as_str(),
+        "openalex"
+    );
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notices.len(), 1);
+    assert_eq!(work.notices[0].kind, NoticeKind::Correction);
+    assert_eq!(work.notices[0].notice, erratum.notice);
+
+    // Merging again lists it once.
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notices.len(), 1);
+}

@@ -361,8 +361,9 @@ JSON works:
                turns programs away: PubMed Central's, Europe PMC's and
                many publishers', NEJM's, JAMA's, the Lancet's, Wiley's), or
                \"none\"
-  `lookup --full` also asks Crossref for notices in both directions, and
-  other providers for open access when the first didn't say. A free copy
+  `lookup --full` also asks Crossref for notices in both directions,
+  Europe PMC for PubMed's (a work with a PMID or PMCID), and other
+  providers for open access when the first didn't say. A free copy
   on PubMed Central without a fetchable PDF is asked about at PMC's open
   data on AWS (pmc-oa-opendata.s3.amazonaws.com; only the PMCID is sent),
   which has the PDFs of PMC's open-access articles. A superseded

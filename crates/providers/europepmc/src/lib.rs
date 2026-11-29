@@ -72,6 +72,7 @@ impl EuropePmc {
         capabilities.max_batch = MAX_BATCH;
         capabilities.fields = FieldSet::ALL;
         capabilities.search = true;
+        capabilities.corrections = true;
         capabilities.search_filters = vec![
             Filter::Years,
             Filter::OpenAccess,

@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use aspero_core::csl::null_default;
-use aspero_core::matching::preprint_server_of;
+use aspero_core::id::{another_works_doi, version_doi};
 use aspero_core::{Doi, Pmid, SourceRecord, WorkId};
 use serde::Deserialize;
 
@@ -44,11 +44,11 @@ struct WireLocation {
 /// - its locations name two PubMed records (two articles PubMed keeps
 ///   apart; an erratum's notice merged into its article is one too);
 /// - its locations name another DOI under its own DOI's prefix, not a
-///   version or part of it (`versions`);
+///   version or part of it ([`another_works_doi`]);
 /// - or `asked`, a DOI, isn't the record's own: the record is another
 ///   work's that carries it.
 ///
-/// A preprint's or a dataset's DOI beside the article's (`version_doi`)
+/// A preprint's or a dataset's DOI beside the article's ([`version_doi`])
 /// is OpenAlex's usual merge of one work's versions, not a sign. False for
 /// another provider's record.
 pub fn looks_merged(record: &SourceRecord, asked: &WorkId) -> bool {
@@ -93,77 +93,13 @@ fn signs(record: &SourceRecord, asked: Option<&WorkId>) -> bool {
     else {
         return false;
     };
-    let another = |doi: &Doi| !version_doi(doi) && !versions(doi, &own);
+    let another = |doi: &Doi| another_works_doi(doi, &own);
     let asked_another = matches!(asked, Some(WorkId::Doi(doi)) if another(doi));
     asked_another
         || urls()
             .filter(|u| u.contains("doi.org/"))
             .filter_map(|u| u.parse::<Doi>().ok())
             .any(|doi| doi.prefix() == own.prefix() && another(&doi))
-}
-
-/// Whether `a` and `b` are one work's DOI: the same but for punctuation
-/// (APA's `10.1037//0022-3514…` beside `10.1037/0022-3514…`, Oxford's
-/// `clipsy.bpg016` beside `clipsy/bpg016`), one a part of the other (a
-/// PLOS figure's `….t001`, a dataset's files), or two numbered versions
-/// of one (`….v1`, `…/v2`). Not a Cochrane review's versions (`….pub2`,
-/// [`Doi::other_version`]): each is its own work, with its own date,
-/// PMID and copy.
-fn versions(a: &Doi, b: &Doi) -> bool {
-    if a.other_version(b) {
-        return false;
-    }
-    let key = |d: &str| -> String { d.chars().filter(char::is_ascii_alphanumeric).collect() };
-    let (a, b) = (a.as_str(), b.as_str());
-    let part = |whole: &str, part: &str| {
-        part.strip_prefix(whole)
-            .is_some_and(|rest| rest.starts_with(['.', '/']))
-    };
-    key(a) == key(b) || part(a, b) || part(b, a) || unversioned(a) == unversioned(b)
-}
-
-/// `doi` without a trailing version number (`.v2`, `/v2`).
-fn unversioned(doi: &str) -> &str {
-    let Some(at) = doi.rfind(['.', '/']) else {
-        return doi;
-    };
-    let tail = &doi[at + 1..];
-    let numbered = tail
-        .strip_prefix('v')
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if numbered { &doi[..at] } else { doi }
-}
-
-/// Repositories whose DOIs name a dataset or its files, beside the
-/// article's: Zenodo, figshare (also under publishers' own prefixes),
-/// Dryad.
-const DATA_REPOSITORIES: &[&str] = &["10.5281/", "10.6084/", "10.5061/"];
-
-/// Whether `doi` is another version's than an article's: a preprint's
-/// (arXiv, bioRxiv, Research Square, SSRN, …, or a publisher's own, as
-/// JMIR's `10.2196/preprints.54419`), a dataset's, or a
-/// Copernicus discussion paper's (`10.5194/cp-2018-82`, before
-/// `10.5194/cp-14-1529-2018`).
-fn version_doi(doi: &Doi) -> bool {
-    let s = doi.as_str();
-    doi.is_arxiv()
-        || preprint_server_of(&WorkId::Doi(doi.clone())).is_some()
-        || doi.suffix().starts_with("preprints")
-        || DATA_REPOSITORIES.iter().any(|p| s.starts_with(p))
-        || ["figshare", "zenodo", "dryad"]
-            .iter()
-            .any(|r| s.contains(r))
-        || (doi.prefix() == "10.5194" && discussion_paper(doi.suffix()))
-}
-
-/// A Copernicus discussion paper's suffix: journal, year, number
-/// (`cp-2018-82`); the final paper's has volume, page and year.
-fn discussion_paper(suffix: &str) -> bool {
-    let parts: Vec<&str> = suffix.split('-').collect();
-    matches!(parts.as_slice(), [journal, year, number]
-        if journal.bytes().all(|b| b.is_ascii_lowercase())
-            && year.len() == 4
-            && [year, number].iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
 }
 
 #[cfg(test)]

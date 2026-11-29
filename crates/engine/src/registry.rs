@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use aspero_core::id::another_works_doi;
 use aspero_core::matching::{normalise, same_work_id, title_similarity};
 use aspero_core::publication::first_page;
 use aspero_core::{
@@ -201,11 +202,12 @@ pub(crate) fn authored_as(record: &mut SourceRecord, own: &SourceRecord) {
 }
 
 /// The record a lookup serves for `record`, found by `asked`, where it
-/// [`authored_by_another`] than `own`: `own`, the DOI's own record, as
-/// where it [`overrules`] `record`, keeping only what holds for the work
-/// whichever version it's of: `record`'s aggregator id, its cited-by
-/// count, and its open access where `own` has none (a version's other
-/// copies are dropped as it's read, #236).
+/// [`authored_by_another`] than `own`, or is another work's
+/// ([`another_works`]): `own`, the DOI's own record, as where it
+/// [`overrules`] `record`, keeping only what holds for the work whichever
+/// version it's of: `record`'s aggregator id, its cited-by count, and its
+/// open access where `own` has none (a version's other copies are dropped
+/// as it's read, #236).
 pub(crate) fn yield_to(record: &SourceRecord, own: SourceRecord, asked: &WorkId) -> SourceRecord {
     let mut theirs = own;
     let kept = record
@@ -244,6 +246,42 @@ fn contradicts(record: &SourceRecord, registry: &SourceRecord) -> bool {
 
 /// How many of date, volume and page must differ for a contradiction.
 const CONTRADICTION: usize = 2;
+
+/// Whether `record`, the aggregator's, found by `asked`, is another work's
+/// than `asked`'s: it carries `other`, a DOI of another work's
+/// ([`another_works_doi`]), and the registry's records of the two
+/// (`registered`, of `other`; `own`, of `asked`) are two works' by where
+/// and when they appeared ([`contradicts`]), and `record` differs from
+/// `own` ([`disagreements`]): it is then, in part, the other work's. The
+/// registry's record of `asked` wins ([`yield_to`]): it's what was asked
+/// for. A record that agrees with `own` stands, without `other` and the
+/// PMIDs the registry doesn't confirm where `registered` overrules it
+/// (#183's two corrections). OpenAlex's
+/// record W2120737609, found by the 2005 Lancet CRASH trial's DOI, is a
+/// CRC Press chapter's of 2026 reprinting it (`10.1201/9781003416197-38`,
+/// pages 201-204), with the Lancet's volume: one contradiction with the
+/// Lancet's record, too few for [`overrules`], and a chapter's type. Of
+/// the 456 lookups the red-team tape has OpenAlex answer with another
+/// DOI's record (2026-11-29), 41 are by another work's DOI; 9 have
+/// Crossref's records of both DOIs on the tape, 8 of them one article's
+/// two registrations (JSTOR's beside the publisher's: no contradiction)
+/// and one a reprint (Molecular Psychiatry 2023, reprinted in Focus 2026:
+/// date, volume and page differ).
+pub(crate) fn another_works(
+    record: &SourceRecord,
+    asked: &WorkId,
+    other: &WorkId,
+    registered: &SourceRecord,
+    own: &SourceRecord,
+) -> bool {
+    let (WorkId::Doi(asked), WorkId::Doi(other)) = (asked, other) else {
+        return false;
+    };
+    record.source.as_str() == AGGREGATOR
+        && another_works_doi(asked, other)
+        && contradicts(registered, own)
+        && !disagreements(record, own).is_empty()
+}
 
 /// The aggregator whose records the registry's overrule: it builds its
 /// works from many sources, and occasionally merges two into one (#183).
@@ -401,7 +439,9 @@ impl Engine {
             .lookup_at(registry, &ids, FieldSet::ALL, &mut report.usage)
             .await;
         let mut own_seen = vec![false; report.results.len()];
-        for ((i, _), (_, theirs)) in wanted.into_iter().zip(answers) {
+        // Per result, the registry's record of its own DOI.
+        let mut owns: Vec<Option<SourceRecord>> = vec![None; report.results.len()];
+        for ((i, other), (_, theirs)) in wanted.into_iter().zip(answers) {
             let own = !std::mem::replace(&mut own_seen[i], true);
             let result = &mut report.results[i];
             let (Some(theirs), Some(ours)) = (theirs, result.record.as_mut()) else {
@@ -409,6 +449,13 @@ impl Engine {
             };
             if own {
                 found[i] = disagreements(ours, &theirs);
+                owns[i] = Some(theirs.clone());
+            } else if let Some(registered) = &owns[i]
+                && another_works(ours, &result.id, &other, &theirs, registered)
+            {
+                // Another work's record: the DOI's own record wins.
+                *ours = yield_to(ours, registered.clone(), &result.id);
+                continue;
             }
             // Once replaced, the record is the registry's own.
             if !overrules(&theirs, ours) {

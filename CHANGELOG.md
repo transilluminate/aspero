@@ -3,6 +3,34 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Changed:
+
+- A work found by another work's DOI that its record carries is named by
+  the DOI asked for: `canonical_id` (the FFI's work id) is that DOI, and
+  it comes first among the work's DOIs in `ids`. OpenAlex answers the
+  2005 Lancet CRASH trial's DOI (`10.1016/S0140-6736(05)66552-X`) with
+  its record of a 2026 CRC Press chapter reprinting the paper, whose
+  DOI `canonical_id` used to give. This holds for a lookup and for
+  verify's best match on a cited DOI. Two DOIs of one work's versions
+  keep the published version's DOI as before: a preprint's or a
+  dataset's DOI beside the article's, a numbered version, a part, or one
+  DOI spelled two ways. A lookup by a PMID, a search hit, or a work
+  verified without a DOI is named as before. A caller that keys stored
+  works by `canonical_id` gets a new key for such a work.
+
+Fixed:
+
+- A lookup by an article's DOI that OpenAlex answers with its record of
+  another work, a reprint carrying the article's DOI, serves Crossref's
+  record of the DOI asked for. This applies when Crossref's records of
+  the two DOIs show two works (two of date, volume and page differ) and
+  OpenAlex's record differs from the article's. The CRASH trial's
+  lookup was typed `chapter`, with the chapter's container and pages. It
+  is now The Lancet's article, with OpenAlex's id and cited-by count. A
+  record that agrees with the DOI's own record stands as before.
+
 ## 0.44.4
 
 Fixed:

@@ -20,6 +20,7 @@
 mod arxiv;
 mod doi;
 mod isbn;
+mod naming;
 mod numeric;
 mod pii;
 mod s2;
@@ -33,6 +34,7 @@ use std::str::FromStr;
 pub use arxiv::ArxivId;
 pub use doi::Doi;
 pub use isbn::Isbn;
+pub use naming::{another_works_doi, name_by, one_works_dois, version_doi};
 pub use numeric::{CorpusId, Nbk, OpenAlexId, Pmcid, Pmid};
 pub use pii::Pii;
 pub use s2::S2PaperId;
@@ -306,6 +308,8 @@ impl WorkId {
 /// The identifier a work is best known by, the same whichever of its
 /// identifiers it was found through: a DOI (other than arXiv's DataCite
 /// one), then arXiv, PMID, PMCID, ISBN, NBK, PII, any DOI, any other.
+/// Of two DOIs, the first: a record carrying another work's DOI too is
+/// named by the one it was asked for ([`name_by`]).
 ///
 /// A contract: callers store these as keys, so changing the ranking (or
 /// any identifier's canonical form) needs a migration story and a minor

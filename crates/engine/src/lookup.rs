@@ -123,6 +123,7 @@ impl Engine {
     ) -> LookupReport {
         let mut report = self.chain(ids, fields, skip).await;
         self.follow_piis(&mut report, fields, skip).await;
+        self.drop_notice_abstracts(report.results.iter_mut().filter_map(|r| r.record.as_mut()));
         report
     }
 

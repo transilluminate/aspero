@@ -110,6 +110,12 @@ pub struct Capabilities {
     /// corrections, a correction's work), so the engine asks it about
     /// records other providers supplied.
     pub notices: bool,
+    /// Its abstracts are text read off publishers' pages and PDFs, not
+    /// deposited with the record (OpenAlex's). A notice has no abstract,
+    /// and such text for one is often another item's from the same page
+    /// (a letter printed beside a correction), so the engine takes none
+    /// for a notice from here ([`crate::matching::is_notice`]).
+    pub page_abstracts: bool,
     /// Filters and fields [`Provider::search`] applies.
     pub search_filters: Vec<Filter>,
     /// Orders [`Provider::search`] can return hits in. Every searching

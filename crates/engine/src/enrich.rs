@@ -38,6 +38,9 @@ impl Engine {
                         update.notice = Some(own.clone());
                     }
                 }
+                // A notice by what Crossref says it corrects: no abstract
+                // read off a page.
+                self.drop_notice_abstracts([record]);
             }
         }
         self.date_notices(report).await;

@@ -173,6 +173,14 @@ const CONNECTIVES: &[&str] = &["and", "in", "of", "the"];
 /// A notice titled as its original with the word after a dash ("Shear and
 /// shuffle in twinning in titanium – RETRACTION", Cambridge's) is one.
 pub fn record_derivative_kind(work: &crate::work::Work) -> Option<WorkKind> {
+    titled_kind(work).or_else(|| match &work.work_type {
+        Some(crate::work::WorkType::Other(t)) if t == "erratum" => Some(WorkKind::Correction),
+        _ => None,
+    })
+}
+
+/// [`record_derivative_kind`] by the title alone.
+fn titled_kind(work: &crate::work::Work) -> Option<WorkKind> {
     let title = work.title.as_deref()?;
     let trailing = |word: &str| {
         let t = title.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
@@ -183,12 +191,32 @@ pub fn record_derivative_kind(work: &crate::work::Work) -> Option<WorkKind> {
                 .trim_end()
                 .ends_with(['-', '–', '—', ':'])
     };
-    derivative_work_kind(title)
-        .or_else(|| trailing("retraction").then_some(WorkKind::Retraction))
-        .or_else(|| match &work.work_type {
-            Some(crate::work::WorkType::Other(t)) if t == "erratum" => Some(WorkKind::Correction),
-            _ => None,
-        })
+    derivative_work_kind(title).or_else(|| trailing("retraction").then_some(WorkKind::Retraction))
+}
+
+/// Whether a record is an editorial notice (a correction, retraction or
+/// expression of concern) rather than a work, which has no abstract of
+/// its own: its title says so, or it names a work it corrects or
+/// retracts other than itself (Crossref's `update-to`; a retraction
+/// stamped on the article's own DOI leaves it the article). Not by
+/// OpenAlex's `erratum` type alone, which it gives some articles and
+/// books ("Self-interaction correction to density-functional
+/// approximations for many-electron systems", "Corrections: An
+/// Introduction"), nor by a reply's or comment's title: those are
+/// letters with text of their own.
+pub fn is_notice(record: &crate::SourceRecord) -> bool {
+    let notice = |k: WorkKind| {
+        matches!(
+            k,
+            WorkKind::Correction | WorkKind::Retraction | WorkKind::ExpressionOfConcern
+        )
+    };
+    titled_kind(&record.work).is_some_and(notice)
+        || record
+            .work
+            .notice_for
+            .iter()
+            .any(|t| t.kind != crate::work::NoticeKind::NewVersion && !record.ids.contains(&t.work))
 }
 
 /// Whether the claim itself cites a derivative, by the same rule as
@@ -220,6 +248,7 @@ pub(super) fn claim_derivative_kind(claim: &Claim) -> Option<WorkKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::{NoticeFor, NoticeKind};
 
     #[test]
     fn all_has_every_kind() {
@@ -270,6 +299,68 @@ mod tests {
         ] {
             assert_eq!(derivative_work_kind(article), None, "{article}");
         }
+    }
+
+    fn record(title: &str, work_type: Option<&str>) -> crate::SourceRecord {
+        let mut work = crate::work::Work::default();
+        work.title = Some(title.into());
+        work.work_type = work_type.map(|t| crate::work::WorkType::Other(t.into()));
+        crate::SourceRecord::new(
+            crate::ProviderId::from_static("openalex"),
+            vec!["10.1000/own".parse().unwrap()],
+            work,
+            crate::FieldSet::ALL,
+            crate::Raw {
+                media_type: "application/json".into(),
+                body: "{}".into(),
+            },
+            jiff::Timestamp::UNIX_EPOCH,
+        )
+    }
+
+    #[test]
+    fn notices_by_title_or_what_they_correct() {
+        for notice in [
+            "Error in Table",
+            "Correction to: Deep learning",
+            "Erratum: Giant Electroresistance in Ferroelectric Tunnel Junctions",
+            "Retraction note: A study",
+            "Expression of Concern: Bombardier et al.",
+            "Shear and shuffle in twinning in titanium – RETRACTION",
+        ] {
+            assert!(is_notice(&record(notice, None)), "{notice}");
+        }
+        for work in [
+            "Correction of hyponatraemia",
+            "Deep learning—Reply",
+            "Comment on “Deep learning”",
+            "RETRACTED: A study",
+            "Notice of Retraction: A study",
+        ] {
+            assert!(!is_notice(&record(work, None)), "{work}");
+        }
+        // OpenAlex's `erratum` type alone: it gives it some articles.
+        let typed = record(
+            "Self-interaction correction to density-functional approximations for many-electron \
+             systems",
+            Some("erratum"),
+        );
+        assert_eq!(
+            record_derivative_kind(&typed.work),
+            Some(WorkKind::Correction)
+        );
+        assert!(!is_notice(&typed));
+
+        // What it corrects: another work, not its own DOI.
+        let corrects = |target: &str, kind: NoticeKind| {
+            let mut r = record("A study", None);
+            r.work.notice_for = vec![NoticeFor::new(kind, target.parse().unwrap())];
+            is_notice(&r)
+        };
+        assert!(corrects("10.1000/original", NoticeKind::Correction));
+        assert!(corrects("10.1000/original", NoticeKind::Retraction));
+        assert!(!corrects("10.1000/own", NoticeKind::Retraction));
+        assert!(!corrects("10.1000/newer", NoticeKind::NewVersion));
     }
 
     fn text(t: &str) -> Claim {

@@ -7,6 +7,17 @@ and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
 Fixed:
 
+- A correction, retraction notice or expression of concern carries no
+  abstract from OpenAlex. A notice has none, and OpenAlex's text for one
+  is read off a page or PDF it shares with other items: for a JAMA
+  correction ("Error in Table", 10.1001/jama.2020.20143) it served 1,577
+  characters of a letter printed beside it. A lookup's record of a notice
+  and its search hit now have no abstract from OpenAlex, nor does
+  `--abstract` take one from it; Crossref's and Europe PMC's, deposited
+  with the notice, still stand. A record is a notice by its title, or by
+  the work Crossref says it corrects or retracts; OpenAlex's `erratum`
+  type alone doesn't make one, as it gives that type to some articles.
+  Records already cached are judged the same way, so the cache is kept.
 - A title naming only the parts of an article it corrects ("Error in
   Table", "Errors in Abstract and Results", "Incorrect Data in: …",
   JAMA's) marks a correction notice, as "Correction to: …" does.

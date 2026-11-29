@@ -7,7 +7,15 @@
 //! batched per provider, cached, and free at OpenAlex (single works) and
 //! Crossref. The abstract keeps its provenance: it is never blended into
 //! another provider's record.
+//!
+//! A notice (a correction, retraction or expression of concern) has no
+//! abstract. A provider that reads abstracts off publishers' pages
+//! (OpenAlex) sometimes holds one for it anyway, often another item's
+//! from the same page, so none is taken for a notice from such a provider
+//! ([`Engine::abstract_stands`]); a deposited one (Crossref's, Europe
+//! PMC's) is the notice's own text and stands.
 
+use aspero_core::matching::is_notice;
 use aspero_core::{Field, ProviderId, SourceRecord, Usage};
 
 use crate::Engine;
@@ -37,10 +45,12 @@ impl Engine {
         let mut found: Vec<Option<Abstract>> = works
             .iter()
             .map(|r| {
-                non_blank(r.work.abstract_text.clone()).map(|text| Abstract {
-                    text,
-                    source: r.source.clone(),
-                })
+                non_blank(r.work.abstract_text.clone())
+                    .filter(|_| self.abstract_stands(&r.source, r))
+                    .map(|text| Abstract {
+                        text,
+                        source: r.source.clone(),
+                    })
             })
             .collect();
         let mut usage = Vec::new();
@@ -60,18 +70,46 @@ impl Engine {
                 .enumerate()
                 .filter(|(i, _)| found[*i].is_none());
             for (i, record) in self.ask_about(entry, missing, &mut usage).await {
-                if self.overruled(&record, works[i]) {
+                let id = entry.provider.id();
+                if self.overruled(&record, works[i])
+                    || !self.abstract_stands(&id, works[i])
+                    || !self.abstract_stands(&id, &record)
+                {
                     continue;
                 }
                 if let Some(text) = non_blank(record.work.abstract_text) {
-                    found[i] = Some(Abstract {
-                        text,
-                        source: entry.provider.id(),
-                    });
+                    found[i] = Some(Abstract { text, source: id });
                 }
             }
         }
         AbstractsReport { found, usage }
+    }
+}
+
+impl Engine {
+    /// Whether an abstract from `source` can stand for `record`: not when
+    /// the record is a notice and `source` reads abstracts off pages.
+    pub(crate) fn abstract_stands(&self, source: &ProviderId, record: &SourceRecord) -> bool {
+        let from_pages = self
+            .entries
+            .iter()
+            .any(|e| e.provider.id() == *source && e.provider.capabilities().page_abstracts);
+        !(from_pages && is_notice(record))
+    }
+
+    /// Clears the abstracts of records that can't stand by
+    /// [`abstract_stands`](Self::abstract_stands), as they came from the
+    /// provider or the cache, so a cached notice's is dropped too.
+    pub(crate) fn drop_notice_abstracts<'a>(
+        &self,
+        records: impl IntoIterator<Item = &'a mut SourceRecord>,
+    ) {
+        for record in records {
+            if record.work.abstract_text.is_some() && !self.abstract_stands(&record.source, record)
+            {
+                record.work.abstract_text = None;
+            }
+        }
     }
 }
 

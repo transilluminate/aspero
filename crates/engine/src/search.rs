@@ -130,7 +130,11 @@ impl Engine {
         source: Option<&str>,
         query: &SearchQuery,
     ) -> Result<SearchReport, EngineError> {
-        let work = Box::pin(self.search_now(source, query));
+        let work = Box::pin(async {
+            let mut report = self.search_now(source, query).await?;
+            self.drop_notice_abstracts(report.page.hits.iter_mut().map(|h| &mut h.record));
+            Ok(report)
+        });
         let input = || format!("{query:?}");
         self.observed(op::SEARCH, 1, input, work, observe::kind_of)
             .await

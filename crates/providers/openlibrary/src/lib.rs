@@ -253,7 +253,11 @@ fn book(
 ) -> Work {
     let mut work = Work::default();
     work.title = title;
-    work.authors = authors.into_iter().map(Person::literal).collect();
+    work.authors = authors
+        .into_iter()
+        .map(Person::literal)
+        .filter(Person::is_named)
+        .collect();
     work.issued = year.map(PartialDate::from_year);
     work.publisher = publisher;
     work.work_type = Some(WorkType::Book);

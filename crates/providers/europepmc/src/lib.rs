@@ -303,7 +303,7 @@ impl Author {
             .author_id
             .filter(|id| id.id_type.as_deref() == Some("ORCID"))
             .and_then(|id| id.value);
-        Some(person)
+        Some(person).filter(Person::is_named)
     }
 }
 

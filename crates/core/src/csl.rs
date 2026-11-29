@@ -232,7 +232,7 @@ impl CslName {
             (None, None) => person.literal = Some(self.given.clone()?),
         }
         person.orcid = self.orcid.as_deref().and_then(orcid);
-        Some(person)
+        Some(person).filter(Person::is_named)
     }
 }
 
@@ -495,6 +495,29 @@ mod tests {
                 .as_deref(),
             Some("Plato")
         );
+    }
+
+    /// 10.1530/EC-18-0154 (2018), minimised: Crossref lists a placeholder
+    /// as its last author.
+    #[test]
+    fn a_placeholder_author_is_dropped() {
+        let item: CslItem = serde_json::from_value(serde_json::json!({
+            "title": "Society for Endocrinology clinical guidance",
+            "author": [
+                {"given": "Stephanie E", "family": "Baldeweg"},
+                {"given": "J.", "family": "Wass"},
+                {"given": "_", "family": "_"},
+                {"name": "- -"},
+            ],
+        }))
+        .unwrap();
+        let names: Vec<_> = item
+            .to_work()
+            .authors
+            .iter()
+            .filter_map(Person::display_name)
+            .collect();
+        assert_eq!(names, ["Stephanie E Baldeweg", "J. Wass"]);
     }
 
     #[test]

@@ -175,6 +175,9 @@ async fn one_articles_two_registrations_keep_the_aggregators_record() {
     let served = looked_up(&report, 0);
     assert_eq!(served.source.as_str(), "openalex");
     assert_eq!(canonical(&served.ids), Some(&id(jstor)));
+    // Both registrations stay among the ids: an embedder matches stored
+    // works on any of them, so the other key still finds this one.
+    assert!(served.ids.contains(&id(wiley)), "{:?}", served.ids);
 }
 
 #[tokio::test]

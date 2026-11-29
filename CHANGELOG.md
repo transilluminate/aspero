@@ -20,6 +20,17 @@ Changed:
   verified without a DOI is named as before. A caller that keys stored
   works by `canonical_id` gets a new key for such a work.
 
+Fixed:
+
+- A lookup by an article's DOI that OpenAlex answers with its record of
+  another work, a reprint carrying the article's DOI, serves Crossref's
+  record of the DOI asked for. This applies when Crossref's records of
+  the two DOIs show two works (two of date, volume and page differ) and
+  OpenAlex's record differs from the article's. The CRASH trial's
+  lookup was typed `chapter`, with the chapter's container and pages. It
+  is now The Lancet's article, with OpenAlex's id and cited-by count. A
+  record that agrees with the DOI's own record stands as before.
+
 ## 0.44.4
 
 Fixed:

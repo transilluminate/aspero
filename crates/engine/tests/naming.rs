@@ -109,6 +109,29 @@ fn looked_up(report: &aspero_engine::InputsReport, i: usize) -> SourceRecord {
 }
 
 #[tokio::test]
+async fn a_reprints_record_found_by_the_articles_doi_yields_to_the_articles() {
+    let engine = engine_with(merged(), vec![registered_article(), registered_chapter()]);
+    for extras in [Extras::default(), Extras::full()] {
+        let report = engine
+            .lookup_inputs(&[LANCET.to_owned(), CHAPTER.to_owned()], extras)
+            .await;
+        // By the Lancet's DOI: Crossref's record of it, a journal article,
+        // with OpenAlex's id, named by the DOI asked.
+        let article = looked_up(&report, 0);
+        assert_eq!(article.source.as_str(), "crossref", "{extras:?}");
+        assert_eq!(article.work.work_type, Some(WorkType::JournalArticle));
+        assert_eq!(article.work.container_title.as_deref(), Some("The Lancet"));
+        assert_eq!(article.work.page.as_deref(), Some("1957-1959"));
+        assert_eq!(article.ids, [id(LANCET), id("openalex:W2120737609")]);
+        assert_eq!(canonical(&article.ids), Some(&id(LANCET)));
+        // By the chapter's DOI, the record's own: OpenAlex's, as before.
+        let chapter = looked_up(&report, 1);
+        assert_eq!(chapter.source.as_str(), "openalex", "{extras:?}");
+        assert_eq!(canonical(&chapter.ids), Some(&id(CHAPTER)));
+    }
+}
+
+#[tokio::test]
 async fn without_the_registrys_records_the_doi_asked_still_names_the_work() {
     // Crossref down, or without a record of either DOI: OpenAlex's record
     // is served, named by the DOI asked.

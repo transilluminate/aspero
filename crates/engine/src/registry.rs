@@ -201,6 +201,32 @@ pub(crate) fn authored_as(record: &mut SourceRecord, own: &SourceRecord) {
     }
 }
 
+/// Whether `found`, another provider's record of the work `record` is,
+/// asked for by an identifier `record` carries, may give it the authors it
+/// lacks: `record` names none, `found` does, and the two aren't two
+/// works': titles alike where both have one ([`SAME_TITLE`]), and no
+/// contradiction on date, volume and page ([`contradicts`]), as where an
+/// aggregator's PMID is another work's. OpenAlex's and Crossref's records
+/// of the TREC Collaborative Group's trial (BMJ 2003, PMID 14512476) name
+/// no authors; Europe PMC's names the group. Of the 1,764 records on the
+/// red-team tape (2026-11-29) in which OpenAlex names no authors, 10 have
+/// another source's record of the same DOI or PMID that names some: 9 a
+/// group (NICE's National Guideline Centre, a society, a collaboration),
+/// one three people. Five more name only Crossref's "&NA;", no author
+/// ([`Person::is_named`]).
+///
+/// [`Person::is_named`]: aspero_core::Person::is_named
+pub(crate) fn lends_authors(record: &SourceRecord, found: &SourceRecord) -> bool {
+    let titled_alike = match (&record.work.title, &found.work.title) {
+        (Some(a), Some(b)) => title_similarity(a, b) >= SAME_TITLE,
+        _ => true,
+    };
+    record.work.authors.is_empty()
+        && !found.work.authors.is_empty()
+        && titled_alike
+        && !contradicts(record, found)
+}
+
 /// The record a lookup serves for `record`, found by `asked`, where it
 /// [`authored_by_another`] than `own`, or is another work's
 /// ([`another_works`]): `own`, the DOI's own record, as where it

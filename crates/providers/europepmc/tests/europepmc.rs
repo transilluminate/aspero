@@ -93,6 +93,26 @@ fn batch_lookup_of_pmids_pmcids_and_dois() {
     let retraction = r.work.retraction().expect("Retracted Publication flag");
     assert_eq!(retraction.kind, NoticeKind::Retraction);
     assert_eq!(retraction.source.as_deref(), Some("europepmc"));
+    // PubMed's corrections name the notices: the 2004 partial and 2010
+    // full retractions and an expression of concern; its comments aren't
+    // notices.
+    let notices: Vec<(&str, String)> = r
+        .work
+        .notices
+        .iter()
+        .map(|n| (n.kind.as_str(), n.notice.as_ref().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            ("retraction", "doi:10.1016/s0140-6736(04)15715-2".to_owned()),
+            ("retraction", "doi:10.1016/s0140-6736(10)60175-4".to_owned()),
+            (
+                "expression_of_concern",
+                "doi:10.1097/meg.0b013e328349d184".to_owned()
+            ),
+        ]
+    );
 
     assert!(missing.record.is_none());
 }

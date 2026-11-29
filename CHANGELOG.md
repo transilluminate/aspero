@@ -18,6 +18,29 @@ Fixed:
   the red-team tape. `lookup --full` (and the FFI's `freeCopy(work:)`)
   then asks PMC's open data for a work with a PMCID, as for PMC's own
   links, and gives its PDF where PMC has one.
+- verify's best match is no longer an older version of the work, or its
+  preprint, ahead of the version the citation fits better, when both are
+  only plausible or both verified: a newer version naming the one before
+  was handled as a notice naming its original. A Cochrane review cited
+  as its 2016 update (wild-5 #144) matches the 2016 version, not the
+  2015 one, and an Epilepsia article cited with its erratum's page
+  (holdout-5 #10) matches the article, not its bioRxiv preprint.
+- One notice reported by two sources keeps the more precise date:
+  Retraction Watch's day over PubMed's issue month.
+- Europe PMC's records carry the errata, retractions, expressions of
+  concern and updates that PubMed lists (its comments and corrections):
+  "Erratum in", "Retraction in", "Expression of concern in" and "Update
+  in" become the work's `notices` (`correction`, `retraction`,
+  `expression_of_concern`, `new_version`), and their reverse forms
+  ("Erratum for", "Retraction of", …) a notice's `notice_for`. Each names
+  the other work by the DOI its reference gives, else by its PMID, so a
+  notice Crossref or Retraction Watch also reports is listed once. A
+  notice PubMed names by its reference alone (RE-LY's erratum, "N Engl J
+  Med. 2010 Nov 4;363(19):1877.") is kept with its kind and date, without
+  a `notice`; its journal, volume and page aren't kept. Crossref
+  has no notice for 10.1055/a-2863-8314 (ESGE 2026); PubMed lists its
+  erratum, 10.1055/a-2881-7411. These come with the records Europe PMC
+  already returns: no request is added.
 
 ## 0.44.5
 

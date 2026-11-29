@@ -69,7 +69,15 @@ fn prefer_original(candidates: &mut [Candidate], claim: &Claim) {
     let Some(first) = candidates.first() else {
         return;
     };
-    let about = &first.record.work.notice_for;
+    // What it is a notice for: a newer version (PubMed's "Update of" a
+    // preprint) is a work of its own, not a notice.
+    let about: Vec<&aspero_core::NoticeFor> = first
+        .record
+        .work
+        .notice_for
+        .iter()
+        .filter(|t| t.kind != aspero_core::NoticeKind::NewVersion)
+        .collect();
     // Titled as a notice ("Retraction: …", "Notice of Retraction"), it is
     // the notice the claim cites.
     let titled_as_notice = first.record.work.title.as_deref().is_some_and(|t| {
@@ -313,6 +321,29 @@ mod tests {
         let (dois, chosen) = ranked(&claim(STROKE, &[], None, Some("jamanetwork.com")), &records);
         assert_eq!(dois[0], "doi:10.1001/jama.2026.19482");
         assert!(chosen);
+    }
+
+    #[test]
+    fn a_journal_article_keeps_its_place_before_the_preprint_it_updates() {
+        // holdout-5 #10: PubMed lists Epilepsia's article as an "Update
+        // of" its bioRxiv preprint; a newer version is no notice.
+        let title = "Patterns of subregional cerebellar atrophy across epilepsy syndromes";
+        let mut article = titled("10.1111/epi.17881", title, &["Kerestes"], 2024);
+        article.work.notice_for.push(aspero_core::NoticeFor::new(
+            aspero_core::NoticeKind::NewVersion,
+            "doi:10.1101/2023.10.21.562994".parse().unwrap(),
+        ));
+        article.work.container_title = Some("Epilepsia".into());
+        article.work.volume = Some("65".into());
+        article.work.page = Some("1072-1091".into());
+        let mut preprint = titled("10.1101/2023.10.21.562994", title, &["Kerestes"], 2023);
+        preprint.work.container_title = Some("bioRxiv".into());
+        // Cited with its erratum's page: both only plausible.
+        let claim = Claim::from_text(format!(
+            "Kerestes R, Perry A, Vivash L, et al. {title}. Epilepsia. 2024;65(8):2501-2501."
+        ));
+        let (dois, _) = ranked(&claim, &[article, preprint]);
+        assert_eq!(dois[0], "doi:10.1111/epi.17881");
     }
 
     #[test]

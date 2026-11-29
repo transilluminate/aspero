@@ -284,27 +284,59 @@ fn earliest(a: PartialDate, b: PartialDate) -> PartialDate {
 }
 
 /// Adds notices not already known. A detailed notice (with the notice's
-/// identifier) replaces a bare one of the same kind, such as OpenAlex's
-/// `is_retracted` flag.
+/// identifier) replaces a bare one of the same kind: a flag (undated, such
+/// as OpenAlex's `is_retracted`) or another source's. A notice already
+/// known is kept as the first source gave it, unless another dates it more
+/// precisely: Retraction Watch's day over PubMed's issue month. Not by the
+/// earlier date: Crossref dates a retraction stamped on the article by the
+/// article's issue.
+///
+/// A bare notice adds nothing to another source's notice of its kind, nor
+/// an undated one to any, but one source's dated notices stay apart: PubMed names some errata by their
+/// reference alone ("N Engl J Med. 2010 Nov 4;363(19):1877."), dated, and
+/// lists them beside errata it names by DOI.
 pub(crate) fn merge_notices(known: &mut Vec<Notice>, new: &[Notice]) {
+    let precision = |d: Option<PartialDate>| {
+        d.map_or(0, |d| {
+            1 + usize::from(d.month().is_some()) + usize::from(d.day().is_some())
+        })
+    };
     for update in new {
         let same_kind = |k: &Notice| k.kind == update.kind;
-        if known
-            .iter()
-            .any(|k| same_kind(k) && k.notice == update.notice)
-        {
-            continue; // already known
-        }
+        let theirs = |k: &Notice| k.source != update.source;
         if update.notice.is_none() {
-            if !known.iter().any(same_kind) {
+            let same = |k: &Notice| {
+                same_kind(k)
+                    && k.notice.is_none()
+                    && (theirs(k)
+                        || k.date.is_none()
+                        || update.date.is_none()
+                        || k.date == update.date)
+            };
+            if let Some(k) = known.iter_mut().find(|k| same(k)) {
+                if precision(update.date) > precision(k.date) {
+                    *k = update.clone();
+                }
+            } else if !known
+                .iter()
+                .any(|k| same_kind(k) && (theirs(k) || update.date.is_none()))
+            {
                 known.push(update.clone());
             }
-            continue; // a bare flag adds nothing to a known notice
+            continue;
         }
-        match known
+        if let Some(k) = known
             .iter_mut()
-            .find(|k| same_kind(k) && k.notice.is_none())
+            .find(|k| same_kind(k) && k.notice == update.notice)
         {
+            if precision(update.date) > precision(k.date) {
+                *k = update.clone();
+            }
+            continue; // already known
+        }
+        let stands_for =
+            |k: &&mut Notice| same_kind(k) && k.notice.is_none() && (k.date.is_none() || theirs(k));
+        match known.iter_mut().find(stands_for) {
             Some(bare) => *bare = update.clone(),
             None => known.push(update.clone()),
         }
@@ -955,6 +987,37 @@ mod tests {
         u
     }
 
+    /// RE-LY (10.1056/NEJMoa0905561, PMID 19717844): PubMed names its
+    /// erratum by reference alone, no DOI or PMID; beside one it names by
+    /// DOI (as for MERINO, 10.1001/jama.2018.12163), both stay.
+    #[test]
+    fn one_sources_erratum_named_by_reference_alone_stays() {
+        let date = |s: &str| s.parse::<PartialDate>().ok();
+        let mut by_reference = update(NoticeKind::Correction, None);
+        by_reference.date = date("2010-11-04");
+        by_reference.source = Some("europepmc".into());
+        let mut by_doi = update(NoticeKind::Correction, Some("10.1001/jama.2019.6706"));
+        by_doi.date = date("2019-06-18");
+        by_doi.source = Some("europepmc".into());
+        let mut another = by_reference.clone();
+        another.date = date("2011-02-03");
+        let record = [by_reference.clone(), by_doi.clone(), another.clone()];
+        let mut known = Vec::new();
+        merge_notices(&mut known, &record);
+        merge_notices(&mut known, &record);
+        assert_eq!(known, record);
+        // OpenAlex's undated flag adds nothing; another source's erratum
+        // (made up), named, is taken for the one known by reference.
+        let mut flag = update(NoticeKind::Correction, None);
+        flag.source = Some("openalex".into());
+        merge_notices(&mut known, &[flag]);
+        assert_eq!(known, record);
+        let mut crossref = update(NoticeKind::Correction, Some("10.5555/erratum"));
+        crossref.source = Some("publisher".into());
+        merge_notices(&mut known, &[crossref.clone()]);
+        assert_eq!(known, [crossref, by_doi, another]);
+    }
+
     #[test]
     fn detailed_notices_replace_bare_flags_without_duplicates() {
         let mut known = vec![update(NoticeKind::Retraction, None)];
@@ -966,6 +1029,22 @@ mod tests {
         merge_notices(&mut known, &crossref);
         merge_notices(&mut known, &crossref); // again: nothing new
         merge_notices(&mut known, &[update(NoticeKind::Retraction, None)]);
+        // The same notice, dated to the day by another source: its date;
+        // not another day, though earlier.
+        let date = |s: &str| s.parse::<PartialDate>().unwrap();
+        let mut dated = update(NoticeKind::Correction, Some("10.1000/c1"));
+        dated.date = Some(date("2024-06-04"));
+        dated.source = Some("retraction-watch".into());
+        let mut later = dated.clone();
+        later.date = Some(date("2024-08"));
+        later.source = Some("europepmc".into());
+        merge_notices(&mut known, &[later.clone(), dated.clone(), later]);
+        assert_eq!(known[1], dated);
+        let mut issue = dated.clone();
+        issue.date = Some(date("2014-11-01"));
+        issue.source = Some("publisher".into());
+        merge_notices(&mut known, &[issue]);
+        assert_eq!(known[1], dated);
         let summary: Vec<(String, Option<String>)> = known
             .iter()
             .map(|u| {

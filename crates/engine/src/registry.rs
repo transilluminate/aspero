@@ -563,10 +563,9 @@ impl Engine {
                 else {
                     continue;
                 };
-                let earlier = |a: &PartialDate| u.date.is_none_or(|d| starts(*a) < starts(d));
-                if let Some(earlier) = appeared[at].filter(earlier) {
+                if let Some(first) = appeared[at].filter(|a| earlier(*a, u.date)) {
                     u.deposited = u.date;
-                    u.date = Some(earlier);
+                    u.date = Some(first);
                 }
             }
         }
@@ -576,6 +575,17 @@ impl Engine {
 /// When a date's period starts: 2026-12 is no earlier than 2026-12-01.
 fn starts(d: PartialDate) -> (i16, u8, u8) {
     (d.year(), d.month().unwrap_or(1), d.day().unwrap_or(1))
+}
+
+/// Whether `a` is an earlier date for a notice than `than`, if known: it
+/// starts earlier and isn't `than`'s month or year, less precisely (the
+/// Lancet's 1995-07 for its issue of 1995-07-22).
+pub(crate) fn earlier(a: PartialDate, than: Option<PartialDate>) -> bool {
+    than.is_none_or(|d| {
+        let covers = a.year() == d.year()
+            && (a.month().is_none() || (a.month() == d.month() && a.day().is_none()));
+        starts(a) < starts(d) && !covers
+    })
 }
 
 #[cfg(test)]
@@ -612,5 +622,18 @@ mod tests {
         // A record naming no one says nothing of who wrote it.
         assert!(!others_wrote(&pub4, &by(&[])));
         assert!(!others_wrote(&by(&[]), &pub5));
+    }
+
+    #[test]
+    fn a_notice_is_dated_earlier_only_by_an_earlier_period() {
+        let d = |s: &str| s.parse::<PartialDate>().unwrap();
+        assert!(earlier(d("2012-02-14"), Some(d("2012-05"))));
+        assert!(earlier(d("2011"), Some(d("2012-05"))));
+        assert!(earlier(d("2012-02"), None));
+        // A month or year covering the date known says less, not earlier.
+        assert!(!earlier(d("1995-07"), Some(d("1995-07-22"))));
+        assert!(!earlier(d("1995"), Some(d("1995-07-22"))));
+        assert!(!earlier(d("2012-05-01"), Some(d("2012-05"))));
+        assert!(!earlier(d("2012-06"), Some(d("2012-05-22"))));
     }
 }

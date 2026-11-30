@@ -3,7 +3,7 @@
 
 use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
-use crate::{Engine, Entry, LookupReport, LookupResult, resolve};
+use crate::{Engine, Entry, LookupReport, LookupResult, cited, resolve};
 
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
@@ -11,9 +11,11 @@ impl Engine {
     /// (Crossref), then, for works with a PMID or PMCID, from the index
     /// that lists PubMed's corrections (Europe PMC): an original then lists
     /// its corrections and retractions, a correction the work it corrects.
-    /// Notices are typed as such and dated by when they appeared. A record
-    /// that names no authors takes those the other's names, where the two
-    /// are one work's. Batched and cached, like lookups.
+    /// Notices are typed as such and dated by when they appeared; one
+    /// PubMed names by reference alone is found in the registry by its
+    /// journal, volume and first page (one search each). A record that
+    /// names no authors takes those the other's names, where the two are
+    /// one work's. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
         if let Some(entry) = self.registry() {
             let works = found_records(&report.results, |_| true);
@@ -29,12 +31,17 @@ impl Engine {
         let lists = |e: &&Entry| {
             e.provider.capabilities().corrections && !e.provider.capabilities().notices
         };
+        let mut cited = Vec::new();
         for entry in self.entries.iter().filter(lists) {
             let provider = entry.provider.id();
             let indexed = |r: &SourceRecord| {
                 let of = |kind| r.ids.iter().find(|id| id.kind() == kind);
                 of(IdKind::Pmid).or_else(|| of(IdKind::Pmcid)).cloned()
             };
+            // Its own records name their notices already.
+            for (i, record) in found_records(&report.results, |r| r.source == provider) {
+                cited.extend(cited::cited_in(i, record));
+            }
             let wanted: Vec<(usize, WorkId)> =
                 found_records(&report.results, |r| r.source != provider)
                     .filter_map(|(i, r)| Some((i, indexed(r)?)))
@@ -47,13 +54,16 @@ impl Engine {
                 .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
             for ((i, _), (_, found)) in wanted.into_iter().zip(answers) {
-                if let (Some(record), Some(found)) = (report.results[i].record.as_mut(), found) {
-                    take_authors(record, &found);
-                    self.take_notices(record, found);
-                }
+                let (Some(record), Some(found)) = (report.results[i].record.as_mut(), found) else {
+                    continue;
+                };
+                cited.extend(cited::cited_in(i, &found));
+                take_authors(record, &found);
+                self.take_notices(record, found);
             }
         }
         self.date_notices(report).await;
+        self.resolve_cited(report, cited).await;
     }
 
     /// Merges into `record` the notices `found` (another provider's record

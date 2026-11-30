@@ -10,6 +10,21 @@ Fixed:
 - PubMed's references without a full stop after the journal ("N Engl J
   Med 2002 Sep 19;347(12):955") are dated now, so the notices they name
   are too.
+- `lookup --full` names an erratum PubMed cites by reference alone
+  ("Erratum in: J Antimicrob Chemother. 2012 May;67(5):1304"), which it
+  listed without a DOI. It asks Crossref for that reference in the
+  journal (by ISSN) that year or the one before: one cached search per
+  such notice. A hit counts only when its journal, volume and first page
+  agree and it isn't the work itself. Of several on one page, it takes
+  the one whose Crossref record says it updates the work, else the only
+  one titled as the work, else the only one titled as a notice
+  ("Department of Error"). Seven of eight such errata a user's tool
+  listed are named now (JAC 2012;67:1304 is 10.1093/jac/dks039). RE-LY's
+  is not among Crossref's first ten hits, and the page's other
+  corrections are other articles', so it stays unnamed. The notice is
+  dated by its own record where that is earlier. A month or year that
+  covers the date known no longer replaces it (the Lancet's 1995-07 for
+  1995-07-22).
 
 ## 0.44.7
 

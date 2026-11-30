@@ -146,3 +146,87 @@ async fn pubmeds_corrections_come_from_the_index_that_lists_them() {
     let work = &report.results[0].record.as_ref().unwrap().work;
     assert_eq!(work.notices.len(), 1);
 }
+
+/// 10.1093/jac/dkr450 (JAC 2012), minimised: PubMed names its erratum by
+/// reference alone; Crossref's citation matcher finds it, deposited under
+/// the guideline's own title, beside the guideline itself.
+#[tokio::test]
+async fn an_erratum_named_by_reference_alone_is_found_in_the_registry() {
+    // As read now, and undated, as cached before "N Engl J Med 2002 Sep
+    // 19;…" (no full stop after the journal) was dated.
+    for listed in [PartialDate::new(2012, Some(5), None), None] {
+        an_erratum_cited_by_reference(listed).await;
+    }
+}
+
+async fn an_erratum_cited_by_reference(listed: Option<PartialDate>) {
+    let ids = ["10.1093/jac/dkr450", "pmid:22086858"];
+    let jac = "Journal of Antimicrobial Chemotherapy";
+    let title = "Guidelines for the diagnosis and antibiotic treatment of endocarditis in adults";
+    let mut guideline = work("openalex", &ids, title, &LECUN, 2011);
+    guideline.work.container_title = Some(jac.into());
+    guideline.work.volume = Some("67".into());
+    guideline.work.page = Some("269-289".into());
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![guideline.clone()]));
+
+    let reference = "J Antimicrob Chemother. 2012 May;67(5):1304";
+    let mut indexed = guideline.clone();
+    let mut unnamed = Notice::new(NoticeKind::Correction);
+    unnamed.date = listed;
+    unnamed.source = Some("europepmc".into());
+    indexed.work.notices = vec![unnamed];
+    indexed.raw = aspero_core::Raw::json(&serde_json::json!({
+        "pmid": "22086858", "doi": "10.1093/jac/dkr450",
+        "journalInfo": {"journal": {"title": "The Journal of antimicrobial chemotherapy",
+            "isoabbreviation": "J Antimicrob Chemother", "issn": "0305-7453", "essn": "1460-2091"}},
+        "commentCorrectionList": {"commentCorrection": [
+            {"source": "MED", "type": "Erratum in", "reference": reference}]}
+    }));
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let mut erratum = work("crossref", &["10.1093/jac/dks039"], title, &[], 2012);
+    erratum.work.issued = PartialDate::new(2012, Some(2), Some(14));
+    erratum.work.container_title = Some(jac.into());
+    erratum.work.volume = Some("67".into());
+    erratum.work.page = Some("1304-1304".into());
+    let mut registered = guideline.clone();
+    registered.source = aspero_core::ProviderId::from_static("crossref");
+    let mut crossref = Scripted::new("crossref")
+        .with(vec![registered.clone()])
+        .matcher(vec![registered, erratum]);
+    crossref.caps.notices = true;
+    let crossref = Arc::new(crossref);
+
+    let engine = engine(vec![openalex, crossref.clone(), Arc::new(europepmc)]);
+    let mut report = engine
+        .lookup(&[id("10.1093/jac/dkr450")], FieldSet::DEFAULT)
+        .await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    let [notice] = &work.notices[..] else {
+        panic!("{:?}", work.notices)
+    };
+    assert_eq!(notice.notice, Some(id("10.1093/jac/dks039")));
+    // Dated by its own record: online in February, in May's issue.
+    assert_eq!(notice.date, PartialDate::new(2012, Some(2), Some(14)));
+    assert_eq!(notice.deposited, PartialDate::new(2012, Some(5), None));
+
+    // Asked by its reference, in its journal, that year or the one before.
+    let sent = crossref.sent();
+    let [query] = &sent[..] else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(query.mode, aspero_core::SearchMode::Citation);
+    assert_eq!(query.text, reference);
+    assert_eq!(
+        query.extra.get("filter").map(String::as_str),
+        Some("issn:0305-7453,issn:1460-2091")
+    );
+
+    // Asked again, it is listed once.
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notices.len(), 1, "{:?}", work.notices);
+}

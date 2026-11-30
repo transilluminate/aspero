@@ -25,8 +25,9 @@ use crate::{Result, SqliteCache, StoreError};
 /// 10: records carry the works they cite (OpenAlex `referenced_works`).
 /// 11: OpenAlex's free copy isn't another version's (a Cochrane review's
 /// `.pub4` for its `.pub5`); no abstract from an OpenAlex index with holes
-/// or a full text's.
-const SCHEMA_VERSION: i64 = 11;
+/// or a full text's. 12: `issued_print` (Crossref's `published-print`,
+/// Europe PMC's issue date).
+const SCHEMA_VERSION: i64 = 12;
 
 const SCHEMA: &str = "
 CREATE TABLE record (

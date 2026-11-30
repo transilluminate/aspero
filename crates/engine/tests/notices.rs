@@ -284,3 +284,73 @@ async fn a_notice_found_by_doi_alone_says_what_it_corrects() {
     let work = &report.results[0].record.as_ref().unwrap().work;
     assert!(work.notice_for.is_empty(), "{:?}", work.notice_for);
 }
+
+/// SNAP's trial, minimised: PubMed links a notice Crossref says corrects
+/// another work; that link goes. One the trial's own, one naming neither,
+/// and one naming the statement the work itself revises (as Genet Med's
+/// focused revision and its correction both name the 2011 original) stay.
+#[tokio::test]
+async fn a_pubmed_link_the_registry_contradicts_is_dropped() {
+    let trial = "10.1016/s0140-6736(13)62062-0";
+    let ids = [trial, "pmid:24290406"];
+    let mut record = work("openalex", &ids, "Acetylcysteine trial", &LECUN, 2014);
+    record.work.notice_for = vec![NoticeFor::new(NoticeKind::NewVersion, id("10.1000/orig"))];
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![record.clone()]));
+
+    let linked = |doi: &str| {
+        let mut n = Notice::new(NoticeKind::Correction);
+        n.notice = Some(id(doi));
+        n.source = Some("europepmc".into());
+        n
+    };
+    let mut indexed = record.clone();
+    indexed.work.notice_for.clear();
+    indexed.work.notices = [
+        "10.1000/other",
+        "10.1000/ours",
+        "10.1000/silent",
+        "10.1000/revised",
+    ]
+    .map(linked)
+    .to_vec();
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let notice = |doi: &str, updates: Option<&str>| {
+        let mut n = work("crossref", &[doi], "Department of Error", &[], 2016);
+        n.work.notice_for = updates
+            .map(|u| NoticeFor::new(NoticeKind::Correction, id(u)))
+            .into_iter()
+            .collect();
+        n
+    };
+    let mut registered = record.clone();
+    registered.work.notice_for.clear();
+    let mut crossref = Scripted::new("crossref").with(vec![
+        registered,
+        notice("10.1000/other", Some("10.1016/s0140-6736(16)00001-1")),
+        notice("10.1000/ours", Some(trial)),
+        notice("10.1000/silent", None),
+        notice("10.1000/revised", Some("10.1000/orig")),
+    ]);
+    crossref.caps.notices = true;
+
+    let engine = engine(vec![openalex, Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(trial)], FieldSet::DEFAULT).await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    let kept: Vec<String> = work
+        .notices
+        .iter()
+        .filter_map(|n| n.notice.as_ref().map(ToString::to_string))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "doi:10.1000/ours",
+            "doi:10.1000/silent",
+            "doi:10.1000/revised"
+        ]
+    );
+}

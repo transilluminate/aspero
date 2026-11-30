@@ -31,6 +31,12 @@ Fixed:
   with its guideline in `notice_for`. Europe PMC's record is taken only
   where it agrees with the record found: PubMed's record of an erratum
   can give the DOI of the work it corrects.
+- `lookup --full` drops a link PubMed makes to a notice when Crossref's
+  record of that notice says it updates another work: neither this one
+  nor one this work itself updates. On the red-team tape, 111 of
+  PubMed's notice links have such a Crossref record. 110 name the work.
+  The other is right and stays: a revised statement's correction, where
+  Crossref names the 2011 original for both.
 
 ## 0.44.7
 

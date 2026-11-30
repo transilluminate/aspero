@@ -1,5 +1,6 @@
 //! Filling in what a record's provider didn't say, from the providers
-//! that know: notices (both directions), authors and open access.
+//! that know: notices (both directions), authors, the print date and open
+//! access.
 
 use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
@@ -15,13 +16,15 @@ impl Engine {
     /// PubMed names by reference alone is found in the registry by its
     /// journal, volume and first page (one search each). A record that
     /// names no authors takes those the other's names, where the two are
-    /// one work's. Batched and cached, like lookups.
+    /// one work's, and the print date is the registry's, else Europe
+    /// PMC's. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
         if let Some(entry) = self.registry() {
             let works = found_records(&report.results, |_| true);
             for (i, found) in self.ask_about(entry, works, &mut report.usage).await {
                 if let Some(record) = report.results[i].record.as_mut() {
                     take_authors(record, &found);
+                    record.work.issued_print = resolve::print_date(record, &found);
                     self.take_notices(record, found);
                 }
             }
@@ -73,6 +76,7 @@ impl Engine {
                 };
                 cited.extend(cited::cited_in(i, &found));
                 take_authors(record, &found);
+                record.work.issued_print = resolve::print_date(record, &found);
                 self.take_notices(record, found);
             }
         }

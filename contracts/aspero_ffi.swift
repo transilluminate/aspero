@@ -9289,6 +9289,15 @@ public struct Work: Equatable, Hashable {
      * The work's language, as a language tag (`en`, `en-GB`).
      */
     public var language: String?
+    /**
+     * When the work appeared in print, as its journal issue (`2017`,
+     * `2017-02` or `2017-02-15`): Crossref's, else Europe PMC's; none for
+     * a work published only online. Often later than `issued`, the
+     * earliest date (usually online first), and sometimes in the next
+     * year. Known only where Crossref's or Europe PMC's record was read:
+     * a full lookup reads both.
+     */
+    public var issuedPrint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9330,7 +9339,15 @@ public struct Work: Equatable, Hashable {
          */accessed: String? = nil, 
         /**
          * The work's language, as a language tag (`en`, `en-GB`).
-         */language: String? = nil) {
+         */language: String? = nil, 
+        /**
+         * When the work appeared in print, as its journal issue (`2017`,
+         * `2017-02` or `2017-02-15`): Crossref's, else Europe PMC's; none for
+         * a work published only online. Often later than `issued`, the
+         * earliest date (usually online first), and sometimes in the next
+         * year. Known only where Crossref's or Europe PMC's record was read:
+         * a full lookup reads both.
+         */issuedPrint: String? = nil) {
         self.source = source
         self.ids = ids
         self.canonicalId = canonicalId
@@ -9354,6 +9371,7 @@ public struct Work: Equatable, Hashable {
         self.json = json
         self.accessed = accessed
         self.language = language
+        self.issuedPrint = issuedPrint
     }
 
     
@@ -9394,7 +9412,8 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
                 fetchedAt: FfiConverterTimestamp.read(from: &buf), 
                 json: FfiConverterString.read(from: &buf), 
                 accessed: FfiConverterOptionString.read(from: &buf), 
-                language: FfiConverterOptionString.read(from: &buf)
+                language: FfiConverterOptionString.read(from: &buf), 
+                issuedPrint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -9422,6 +9441,7 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
         FfiConverterString.write(value.json, into: &buf)
         FfiConverterOptionString.write(value.accessed, into: &buf)
         FfiConverterOptionString.write(value.language, into: &buf)
+        FfiConverterOptionString.write(value.issuedPrint, into: &buf)
     }
 }
 

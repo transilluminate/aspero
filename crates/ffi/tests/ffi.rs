@@ -309,6 +309,7 @@ fn works_export_as_bibtex_and_ris() {
         json: "{}".into(),
         accessed: None,
         language: None,
+        issued_print: None,
     };
     let bibtex = handle.export(vec![work.clone(), work.clone()], ExportFormat::Bibtex);
     assert!(bibtex.starts_with("@article{lecun2015deep,\n  author = {LeCun, Yann},"));
@@ -370,6 +371,7 @@ fn work(title: &str, author: &str, year: i16) -> Work {
         json: "{}".into(),
         accessed: None,
         language: None,
+        issued_print: None,
     }
 }
 

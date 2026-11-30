@@ -66,6 +66,8 @@ fn batch_lookup_of_pmids_pmcids_and_dois() {
     );
     assert_eq!(r.work.container_title.as_deref(), Some("Nature"));
     assert_eq!(r.work.authors[0].family.as_deref(), Some("LeCun"));
+    // The issue's date: "2015 May", padded to 2015-05-01.
+    assert_eq!(r.work.issued_print.unwrap().to_string(), "2015-05");
     assert!(
         r.work.abstract_text.is_some(),
         "abstracts where OpenAlex has none"
@@ -80,6 +82,10 @@ fn batch_lookup_of_pmids_pmcids_and_dois() {
         Some("0000-0001-5410-9085")
     );
     assert_eq!(r.work.work_type, Some(WorkType::JournalArticle));
+    // Published online only (`Electronic-eCollection`): its issue of
+    // 2019 is no print issue.
+    assert_eq!(r.work.issued.unwrap().to_string(), "2019-08-23");
+    assert_eq!(r.work.issued_print, None);
     let oa = r.work.open_access.as_ref().unwrap();
     assert!(oa.is_oa);
     assert_eq!(

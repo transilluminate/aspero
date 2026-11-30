@@ -179,6 +179,9 @@ struct WireRecord {
     /// PubMed's comments and corrections: errata, retractions, ….
     #[serde(deserialize_with = "null_default")]
     comment_correction_list: notices::CommentCorrections,
+    /// PubMed's publication model: `Print`, `Print-Electronic`,
+    /// `Electronic`, `Electronic-eCollection`, ….
+    pub_model: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -210,6 +213,17 @@ struct FullTextUrl {
 }
 
 impl WireRecord {
+    /// The print issue's date: none for a work published only online
+    /// (`Electronic`, `Electronic-eCollection`), whose issue date is no
+    /// print date and often its online one.
+    fn print_date(&self) -> Option<PartialDate> {
+        let online_only = matches!(
+            self.pub_model.as_deref(),
+            Some("Electronic" | "Electronic-eCollection")
+        );
+        self.journal_info.print_date().filter(|_| !online_only)
+    }
+
     fn open_access(&self) -> Option<OpenAccess> {
         let links = &self.full_text_url_list.full_text_url;
         if self.is_open_access.is_none() && links.is_empty() {
@@ -271,10 +285,57 @@ struct AuthorId {
 #[serde(rename_all = "camelCase")]
 struct JournalInfo {
     year_of_publication: Option<i16>,
+    /// 0 when the issue names no single month.
+    month_of_publication: Option<i64>,
+    /// As PubMed gives it: "2026 Sep", "2026 Mar-Apr", "2026 Sept 15".
+    date_of_publication: Option<String>,
+    /// "2026-09-01": unknown parts padded with `01`.
+    print_publication_date: Option<String>,
     volume: Option<String>,
     issue: Option<String>,
     #[serde(deserialize_with = "null_default")]
     journal: Journal,
+}
+
+impl JournalInfo {
+    /// The journal issue's date, as precise as it's given. The padded
+    /// `printPublicationDate` lends only its year; the month is
+    /// `monthOfPublication`, else the first named in `dateOfPublication`
+    /// ("2026 Mar-Apr"), and the day one given after a single month
+    /// ("2026 Sept 15").
+    fn print_date(&self) -> Option<PartialDate> {
+        let padded = self.print_publication_date.as_deref();
+        let year = self
+            .year_of_publication
+            .or_else(|| padded?.get(..4)?.parse().ok())?;
+        let words: Vec<&str> = self
+            .date_of_publication
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
+        let named = words.get(1).and_then(|w| month_named(w));
+        let month = self
+            .month_of_publication
+            .and_then(|m| u8::try_from(m).ok())
+            .filter(|m| (1..=12).contains(m))
+            .or(named);
+        let day = match words[..] {
+            [_, one, day] if named.is_some() && !one.contains(['-', '/']) => day.parse().ok(),
+            _ => None,
+        };
+        PartialDate::new(year, month, day).or_else(|| PartialDate::new(year, month, None))
+    }
+}
+
+/// The month a word starts with ("Sep", "Sept", "Mar-Apr").
+fn month_named(word: &str) -> Option<u8> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let word = word.get(..3)?.to_ascii_lowercase();
+    let at = MONTHS.iter().position(|m| *m == word)?;
+    u8::try_from(at + 1).ok()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -326,6 +387,7 @@ fn or_skip(record: serde_json::Result<SourceRecord>) -> Option<SourceRecord> {
 fn to_record(value: &serde_json::Value, at: Timestamp) -> serde_json::Result<SourceRecord> {
     let r = WireRecord::deserialize(value)?;
     let open_access = r.open_access();
+    let issued_print = r.print_date();
     let mut ids: Vec<WorkId> = Vec::new();
     ids.extend(
         r.pmid
@@ -385,6 +447,7 @@ fn to_record(value: &serde_json::Value, at: Timestamp) -> serde_json::Result<Sou
     } else {
         None
     };
+    work.issued_print = issued_print;
     // First publication (often online) vs the journal issue's year.
     let issued_year = work.issued.map(|d| d.year());
     let mut other: Vec<i16> = r
@@ -624,4 +687,79 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
         }),
         other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn print_date(info: serde_json::Value) -> Option<String> {
+        let info: JournalInfo = serde_json::from_value(info).unwrap();
+        info.print_date().map(|d| d.to_string())
+    }
+
+    #[test]
+    fn an_issue_date_is_as_precise_as_given() {
+        let date = |year: i16, month: i64, said: &str, padded: &str| {
+            print_date(serde_json::json!({
+                "yearOfPublication": year,
+                "monthOfPublication": month,
+                "dateOfPublication": said,
+                "printPublicationDate": padded,
+            }))
+        };
+        assert_eq!(date(2026, 9, "2026 Sep", "2026-09-01").unwrap(), "2026-09");
+        assert_eq!(date(2026, 0, "2026 ", "2026-01-01").unwrap(), "2026");
+        assert_eq!(
+            date(2025, 0, "2025 Jan-Feb", "2025-01-01").unwrap(),
+            "2025-01"
+        );
+        assert_eq!(
+            date(2016, 0, "2016 Nov/Dec", "2016-11-01").unwrap(),
+            "2016-11"
+        );
+        assert_eq!(
+            date(2026, 0, "2026 Sept 15", "2026-09-01").unwrap(),
+            "2026-09-15"
+        );
+        assert_eq!(
+            date(2026, 0, "2026 Nov-Dec 01", "2026-11-01").unwrap(),
+            "2026-11"
+        );
+        assert_eq!(
+            date(2004, 0, "2004 Aug 16-23", "2004-08-01").unwrap(),
+            "2004-08"
+        );
+        assert_eq!(date(2010, 0, "2010 Spring", "2010-01-01").unwrap(), "2010");
+        assert_eq!(date(2007, 0, "2007-2008", "2007-01-01").unwrap(), "2007");
+        // The padded date alone lends its year only.
+        assert_eq!(
+            print_date(serde_json::json!({"printPublicationDate": "2019-01-01"})).unwrap(),
+            "2019"
+        );
+        assert_eq!(print_date(serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn a_work_only_online_has_no_print_date() {
+        let record = |model: &str| -> WireRecord {
+            serde_json::from_value(serde_json::json!({
+                "pubModel": model,
+                "journalInfo": {"yearOfPublication": 2019, "monthOfPublication": 3},
+            }))
+            .unwrap()
+        };
+        for model in [
+            "Print",
+            "Print-Electronic",
+            "Electronic-Print",
+            "Undetermined",
+        ] {
+            let date = record(model).print_date().map(|d| d.to_string());
+            assert_eq!(date.as_deref(), Some("2019-03"), "{model}");
+        }
+        for model in ["Electronic", "Electronic-eCollection"] {
+            assert_eq!(record(model).print_date(), None, "{model}");
+        }
+    }
 }

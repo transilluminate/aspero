@@ -27,11 +27,11 @@ pub(crate) struct WireList {
     pub items: Vec<serde_json::Value>,
 }
 
-/// A work's fields beyond CSL's.
+/// A work's fields beyond CSL's (`published-print` is read with the
+/// CSL item, as doi.org serves it too).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 struct WireExtras {
-    published_print: Option<CslDate>,
     published_online: Option<CslDate>,
 }
 
@@ -66,7 +66,7 @@ impl WireExtras {
         // Online-first and print years often differ by one; citations use
         // either.
         let issued_year = work.issued.map(|d| d.year());
-        let mut other: Vec<i16> = [&self.published_print, &self.published_online]
+        let mut other: Vec<i16> = [&item.published_print, &self.published_online]
             .into_iter()
             .filter_map(|d| d.as_ref()?.to_partial().map(|p| p.year()))
             .filter(|y| Some(*y) != issued_year)
@@ -134,6 +134,8 @@ mod tests {
             Some("ATLAS Collaboration")
         );
         assert_eq!(w.other_years, [2017]);
+        assert_eq!(w.issued.unwrap().to_string(), "2016-12-30");
+        assert_eq!(w.issued_print.unwrap().to_string(), "2017-02");
         assert_eq!(w.abstract_text, None, "tags alone are no abstract");
     }
 }

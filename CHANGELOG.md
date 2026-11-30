@@ -3,6 +3,24 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- A work's print date beside its date: `issued_print` in the JSON
+  (`Work.issuedPrint` for an embedder), when its journal issue is known,
+  as precise as the source gives it (`2017`, `2017-02`). It comes from
+  Crossref's `published-print`, else Europe PMC's issue date (none for a
+  work published online only); where the two differ, Crossref's is
+  shown. `issued` keeps its meaning: the
+  earliest date, usually online first, which may be a year before the
+  print issue. OpenAlex gives no print date, so a work only OpenAlex
+  found shows none, except with `lookup --full`, which reads Crossref's
+  and Europe PMC's records already and takes it from them (no extra
+  request). Stored works without it still read back.
+- The cache is rebuilt once (schema 12): cached records gain the print
+  date.
+
 ## 0.44.8
 
 Fixed:

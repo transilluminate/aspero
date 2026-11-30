@@ -303,6 +303,7 @@ mod tests {
         lecun.orcid = Some("0000-0002-1825-0097".into());
         w.authors = vec![lecun, Person::literal("The Deep Learning Group")];
         w.issued = Some("2015-05-27".parse().unwrap());
+        w.issued_print = Some("2015-05-28".parse().unwrap());
         w.work_type = Some(WorkType::JournalArticle);
         w.container_title = Some("Nature".into());
         w.volume = Some("521".into());
@@ -608,6 +609,7 @@ mod tests {
             "ids": w.ids,
             "title": w.title,
             "year": w.year,
+            "issued_print": w.issued_print,
             "container": w.container,
             "notices": notices,
             "notice_for": notice_for,
@@ -615,7 +617,8 @@ mod tests {
     }
 
     /// The lines this version writes: every reason case, a work in full,
-    /// and the same work as stored before 0.35 (`updates`, `update_to`).
+    /// the same work as stored before 0.35 (`updates`, `update_to`), and
+    /// as stored before 0.45 (no `issued_print`).
     fn stored_lines() -> String {
         let mut lines: Vec<Value> = every_case()
             .iter()
@@ -633,6 +636,15 @@ mod tests {
             "work_json": old.to_string(),
             "reads": work_meaning(&w),
             "note": "as stored before 0.35: notices as updates, notice_for as update_to",
+        }));
+        let mut unprinted: Value = serde_json::from_str(&w.json).unwrap();
+        unprinted.as_object_mut().unwrap().remove("issued_print");
+        let mut reads = work_meaning(&w);
+        reads["issued_print"] = Value::Null;
+        lines.push(json!({
+            "work_json": unprinted.to_string(),
+            "reads": reads,
+            "note": "as stored before 0.45: no issued_print",
         }));
         lines.iter().map(|l| l.to_string() + "\n").collect()
     }
@@ -671,6 +683,15 @@ mod tests {
         let notices = old.as_object_mut().unwrap().remove("notices").unwrap();
         old["updates"] = notices;
         assert_eq!(work_from_json(old.to_string()).unwrap().notices.len(), 2);
+        // Stored before 0.45, without a print date: the rest reads back.
+        let mut unprinted: Value = serde_json::from_str(&w.json).unwrap();
+        unprinted.as_object_mut().unwrap().remove("issued_print");
+        let back = work_from_json(unprinted.to_string()).unwrap();
+        assert_eq!(back.issued_print, None);
+        let mut printed = back.clone();
+        printed.issued_print.clone_from(&w.issued_print);
+        printed.json.clone_from(&w.json);
+        assert_eq!(format!("{printed:?}"), format!("{w:?}"));
         // The lean form has no `fetched_at`.
         assert!(work_from_json(r#"{"source": "crossref", "ids": []}"#.into()).is_none());
     }

@@ -152,6 +152,7 @@ fn absorb(
 ///     But not OpenAlex's date where its record merges two works and
 ///     shares no year with the other's ([`dates_another_work`]): the
 ///     other's, one version's own, stands.
+///   - issued in print: the registry's ([`print_date`]).
 ///   - authors and title: where OpenAlex's record merges two works, shares
 ///     no year with the other's and names other authors
 ///     ([`authored_by_another`]), the other's, one version's own.
@@ -199,9 +200,24 @@ fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool
     };
     a.work.issued = issued;
     b.work.issued = issued;
+    let print = print_date(a, b);
+    a.work.issued_print = print;
+    b.work.issued_print = print;
     share_author_ids(&mut a.work.authors, &b.work.authors);
     share_author_ids(&mut b.work.authors, &a.work.authors);
     (counted, counted)
+}
+
+/// Of two records of one version, the print date: Crossref's (also
+/// doi.org's, which serves the registry's), the publisher's own deposit,
+/// when it gives one; else either's (Europe PMC's issue date).
+pub(crate) fn print_date(a: &SourceRecord, b: &SourceRecord) -> Option<PartialDate> {
+    let registry = |r: &SourceRecord| matches!(r.source.as_str(), "crossref" | "doi");
+    let (a_print, b_print) = (a.work.issued_print, b.work.issued_print);
+    match (a_print, b_print) {
+        (Some(_), Some(y)) if registry(b) && !registry(a) => Some(y),
+        (x, y) => x.or(y),
+    }
 }
 
 /// `merged`, OpenAlex's record of two works, written as `own` says
@@ -922,6 +938,36 @@ mod tests {
         assert_eq!(article.work.cited_by_count, Some(10));
         assert_eq!(article.work.issued.unwrap().to_string(), "2021");
         assert!(article.work.open_access.as_ref().is_some_and(|oa| oa.is_oa));
+    }
+
+    #[test]
+    fn the_print_date_is_the_registrys_and_every_record_shows_it() {
+        let print = |r: &SourceRecord| r.work.issued_print.map(|d| d.to_string());
+        let dated = |source: &'static str, print: Option<&str>| {
+            let mut r = plasticenta(source, &[DOI], "2020-12-01", None, None);
+            r.work.issued_print = print.map(|p| p.parse().unwrap());
+            r
+        };
+        for flip in [false, true] {
+            let mut crossref = dated("crossref", Some("2021-01"));
+            let mut europepmc = dated("europepmc", Some("2021"));
+            if flip {
+                merged_values(&mut europepmc, &mut crossref, (false, false));
+            } else {
+                merged_values(&mut crossref, &mut europepmc, (false, false));
+            }
+            assert_eq!(print(&europepmc).as_deref(), Some("2021-01"), "{flip}");
+            assert_eq!(print(&crossref).as_deref(), Some("2021-01"), "{flip}");
+        }
+        // OpenAlex gives none: it shows Europe PMC's.
+        let mut openalex = dated("openalex", None);
+        let mut europepmc = dated("europepmc", Some("2021"));
+        merged_values(&mut openalex, &mut europepmc, (true, false));
+        assert_eq!(print(&openalex).as_deref(), Some("2021"));
+        // Another version (a preprint) keeps its own: none.
+        let mut preprint = plasticenta("openalex", &["arxiv:2001.00001"], "2020", None, None);
+        merged_values(&mut preprint, &mut europepmc, (true, false));
+        assert_eq!(print(&preprint), None);
     }
 
     #[test]

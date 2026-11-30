@@ -3,6 +3,14 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- PubMed's references without a full stop after the journal ("N Engl J
+  Med 2002 Sep 19;347(12):955") are dated now, so the notices they name
+  are too.
+
 ## 0.44.7
 
 Fixed:

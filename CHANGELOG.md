@@ -13,6 +13,14 @@ Fixed:
   Verify's page check and the registry cross-check both read it so. Only
   a roman number or "S" counts as the mark, so "ii53" and "53", or
   "e123" and "123", are still different pages.
+- `lookup --full` no longer guesses between two notices on the page
+  PubMed cites by reference. Of JAMA's notices at 311:1694, titled
+  "Incorrect Author Affiliation" and "Incorrect Language", only the
+  first read as a notice, so it was taken as ADJUST-PE's erratum. A
+  notice on a page is now taken by its title only when no other record
+  there may be a notice (titled with "error", "incorrect", "omitted" and
+  the like, or untitled); otherwise it stays listed without a DOI, as
+  before 0.44.8.
 
 ## 0.44.8
 

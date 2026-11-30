@@ -27,7 +27,7 @@ pub(crate) fn cited_in(_: usize, _: &SourceRecord) -> Vec<(usize, CitedNotice)> 
 #[cfg(feature = "europepmc")]
 mod resolve {
     use aspero_core::matching::{WorkKind, derivative_work_kind, normalise};
-    use aspero_core::publication::{first_page, same_journal};
+    use aspero_core::publication::{first_page, same_journal, same_page};
     use aspero_core::{FieldSet, IdKind, PageReq, SearchQuery, SourceRecord, WorkId, YearRange};
 
     use super::CitedNotice;
@@ -157,7 +157,7 @@ mod resolve {
                         .is_some_and(|v| v.trim().eq_ignore_ascii_case(&c.volume))
                     && w.page
                         .as_deref()
-                        .is_some_and(|p| first_page(p).eq_ignore_ascii_case(&c.first_page))
+                        .is_some_and(|p| same_page(first_page(p), &c.first_page))
                     && w.issued.is_none_or(|d| years.contains(&d.year()))
                     && h.ids.iter().any(|id| id.kind() == IdKind::Doi)
                     && !h.ids.iter().any(|id| among(own, id))

@@ -3,6 +3,17 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A supplement's page written with its mark after the number is the page
+  written with it before: Crossref's "53ii-59" for a Thorax supplement
+  article agrees with a citation's "ii53-ii59", and "12S" with "S12".
+  Verify's page check and the registry cross-check both read it so. Only
+  a roman number or "S" counts as the mark, so "ii53" and "53", or
+  "e123" and "123", are still different pages.
+
 ## 0.44.8
 
 Fixed:

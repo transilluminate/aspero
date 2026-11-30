@@ -35,6 +35,8 @@ use serde::Deserialize;
 
 mod notices;
 
+pub use notices::{CitedNotice, cited_notices};
+
 pub const ID: ProviderId = ProviderId::from_static("europepmc");
 
 pub const DEFAULT_BASE_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest";

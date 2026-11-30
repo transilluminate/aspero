@@ -146,3 +146,211 @@ async fn pubmeds_corrections_come_from_the_index_that_lists_them() {
     let work = &report.results[0].record.as_ref().unwrap().work;
     assert_eq!(work.notices.len(), 1);
 }
+
+/// 10.1093/jac/dkr450 (JAC 2012), minimised: PubMed names its erratum by
+/// reference alone; Crossref's citation matcher finds it, deposited under
+/// the guideline's own title, beside the guideline itself.
+#[tokio::test]
+async fn an_erratum_named_by_reference_alone_is_found_in_the_registry() {
+    // As read now, and undated, as cached before "N Engl J Med 2002 Sep
+    // 19;…" (no full stop after the journal) was dated.
+    for listed in [PartialDate::new(2012, Some(5), None), None] {
+        an_erratum_cited_by_reference(listed).await;
+    }
+}
+
+async fn an_erratum_cited_by_reference(listed: Option<PartialDate>) {
+    let ids = ["10.1093/jac/dkr450", "pmid:22086858"];
+    let jac = "Journal of Antimicrobial Chemotherapy";
+    let title = "Guidelines for the diagnosis and antibiotic treatment of endocarditis in adults";
+    let mut guideline = work("openalex", &ids, title, &LECUN, 2011);
+    guideline.work.container_title = Some(jac.into());
+    guideline.work.volume = Some("67".into());
+    guideline.work.page = Some("269-289".into());
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![guideline.clone()]));
+
+    let reference = "J Antimicrob Chemother. 2012 May;67(5):1304";
+    let mut indexed = guideline.clone();
+    let mut unnamed = Notice::new(NoticeKind::Correction);
+    unnamed.date = listed;
+    unnamed.source = Some("europepmc".into());
+    indexed.work.notices = vec![unnamed];
+    indexed.raw = aspero_core::Raw::json(&serde_json::json!({
+        "pmid": "22086858", "doi": "10.1093/jac/dkr450",
+        "journalInfo": {"journal": {"title": "The Journal of antimicrobial chemotherapy",
+            "isoabbreviation": "J Antimicrob Chemother", "issn": "0305-7453", "essn": "1460-2091"}},
+        "commentCorrectionList": {"commentCorrection": [
+            {"source": "MED", "type": "Erratum in", "reference": reference}]}
+    }));
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let mut erratum = work("crossref", &["10.1093/jac/dks039"], title, &[], 2012);
+    erratum.work.issued = PartialDate::new(2012, Some(2), Some(14));
+    erratum.work.container_title = Some(jac.into());
+    erratum.work.volume = Some("67".into());
+    erratum.work.page = Some("1304-1304".into());
+    let mut registered = guideline.clone();
+    registered.source = aspero_core::ProviderId::from_static("crossref");
+    let mut crossref = Scripted::new("crossref")
+        .with(vec![registered.clone()])
+        .matcher(vec![registered, erratum]);
+    crossref.caps.notices = true;
+    let crossref = Arc::new(crossref);
+
+    let engine = engine(vec![openalex, crossref.clone(), Arc::new(europepmc)]);
+    let mut report = engine
+        .lookup(&[id("10.1093/jac/dkr450")], FieldSet::DEFAULT)
+        .await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    let [notice] = &work.notices[..] else {
+        panic!("{:?}", work.notices)
+    };
+    assert_eq!(notice.notice, Some(id("10.1093/jac/dks039")));
+    // Dated by its own record: online in February, in May's issue.
+    assert_eq!(notice.date, PartialDate::new(2012, Some(2), Some(14)));
+    assert_eq!(notice.deposited, PartialDate::new(2012, Some(5), None));
+
+    // Asked by its reference, in its journal, that year or the one before.
+    let sent = crossref.sent();
+    let [query] = &sent[..] else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(query.mode, aspero_core::SearchMode::Citation);
+    assert_eq!(query.text, reference);
+    assert_eq!(
+        query.extra.get("filter").map(String::as_str),
+        Some("issn:0305-7453,issn:1460-2091")
+    );
+
+    // Asked again, it is listed once.
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notices.len(), 1, "{:?}", work.notices);
+}
+
+/// The hernia guidelines' corrigendum (10.1093/bjsopen/zrae034, PMID 38484113),
+/// found by DOI alone: Europe PMC's record says what it corrects. Another
+/// record giving the DOI (an erratum's, in PubMed) says nothing of it.
+#[tokio::test]
+async fn a_notice_found_by_doi_alone_says_what_it_corrects() {
+    let doi = "10.1093/bjsopen/zrae034";
+    let title = "Corrigendum to: Update of the international HerniaSurge guidelines";
+    let mut found = work("crossref", &[doi], title, &[], 2024);
+    found.work.volume = Some("8".into());
+    found.work.page = Some("zrae034".into());
+    let mut crossref = Scripted::new("crossref").with(vec![found.clone()]);
+    crossref.caps.notices = true;
+
+    let mut indexed = work("europepmc", &[doi, "pmid:38484113"], title, &[], 2024);
+    indexed.work.volume = Some("8".into());
+    indexed.work.page = Some("zrae034".into());
+    indexed.work.notice_for = vec![NoticeFor::new(
+        NoticeKind::Correction,
+        id("10.1093/bjsopen/zrad080"),
+    )];
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed.clone()]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let engine = engine(vec![Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(doi)], FieldSet::DEFAULT).await;
+    assert_eq!(
+        report.results[0].record.as_ref().unwrap().source.as_str(),
+        "crossref"
+    );
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notice_for.len(), 1);
+    assert_eq!(work.notice_for[0].work, id("10.1093/bjsopen/zrad080"));
+    assert_eq!(
+        work.work_type,
+        Some(aspero_core::WorkType::Other("erratum".into()))
+    );
+
+    // Another work's record giving the DOI: elsewhere in another volume.
+    indexed.work.volume = Some("7".into());
+    indexed.work.page = Some("zrad080".into());
+    let mut crossref = Scripted::new("crossref").with(vec![found]);
+    crossref.caps.notices = true;
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+    let engine = self::engine(vec![Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(doi)], FieldSet::DEFAULT).await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert!(work.notice_for.is_empty(), "{:?}", work.notice_for);
+}
+
+/// SNAP's trial, minimised: PubMed links a notice Crossref says corrects
+/// another work; that link goes. One the trial's own, one naming neither,
+/// and one naming the statement the work itself revises (as Genet Med's
+/// focused revision and its correction both name the 2011 original) stay.
+#[tokio::test]
+async fn a_pubmed_link_the_registry_contradicts_is_dropped() {
+    let trial = "10.1016/s0140-6736(13)62062-0";
+    let ids = [trial, "pmid:24290406"];
+    let mut record = work("openalex", &ids, "Acetylcysteine trial", &LECUN, 2014);
+    record.work.notice_for = vec![NoticeFor::new(NoticeKind::NewVersion, id("10.1000/orig"))];
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![record.clone()]));
+
+    let linked = |doi: &str| {
+        let mut n = Notice::new(NoticeKind::Correction);
+        n.notice = Some(id(doi));
+        n.source = Some("europepmc".into());
+        n
+    };
+    let mut indexed = record.clone();
+    indexed.work.notice_for.clear();
+    indexed.work.notices = [
+        "10.1000/other",
+        "10.1000/ours",
+        "10.1000/silent",
+        "10.1000/revised",
+    ]
+    .map(linked)
+    .to_vec();
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let notice = |doi: &str, updates: Option<&str>| {
+        let mut n = work("crossref", &[doi], "Department of Error", &[], 2016);
+        n.work.notice_for = updates
+            .map(|u| NoticeFor::new(NoticeKind::Correction, id(u)))
+            .into_iter()
+            .collect();
+        n
+    };
+    let mut registered = record.clone();
+    registered.work.notice_for.clear();
+    let mut crossref = Scripted::new("crossref").with(vec![
+        registered,
+        notice("10.1000/other", Some("10.1016/s0140-6736(16)00001-1")),
+        notice("10.1000/ours", Some(trial)),
+        notice("10.1000/silent", None),
+        notice("10.1000/revised", Some("10.1000/orig")),
+    ]);
+    crossref.caps.notices = true;
+
+    let engine = engine(vec![openalex, Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(trial)], FieldSet::DEFAULT).await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    let kept: Vec<String> = work
+        .notices
+        .iter()
+        .filter_map(|n| n.notice.as_ref().map(ToString::to_string))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "doi:10.1000/ours",
+            "doi:10.1000/silent",
+            "doi:10.1000/revised"
+        ]
+    );
+}

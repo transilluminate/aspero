@@ -13,8 +13,10 @@
 //! reprints are not notices and are left out.
 
 use aspero_core::id::scan;
+use aspero_core::publication::{first_page, same_journal};
 use aspero_core::{
-    IdKind, Notice, NoticeFor, NoticeKind, PartialDate, Pmid, Work, WorkId, csl::null_default,
+    IdKind, Notice, NoticeFor, NoticeKind, PartialDate, Pmid, SourceRecord, Work, WorkId,
+    csl::null_default,
 };
 use serde::Deserialize;
 
@@ -95,22 +97,65 @@ impl CommentCorrection {
     /// When the other work appeared, as its reference gives it: "2026
     /// Aug", "2025 Nov 29" after the journal's name.
     fn date(&self) -> Option<PartialDate> {
-        let reference = self.reference.as_deref()?;
-        let (_, rest) = reference.split_once(". ")?;
-        let mut words = rest
-            .split([' ', ';', ':', '.', ','])
-            .filter(|w| !w.is_empty());
-        let year: i16 = words
-            .next()
-            .filter(|y| y.len() == 4)
-            .and_then(|y| y.parse().ok())?;
-        let month = words.next().and_then(month);
-        let day = month
-            .and(words.next())
-            .filter(|d| d.len() <= 2)
-            .and_then(|d| d.parse().ok());
-        PartialDate::new(year, month, day).or_else(|| PartialDate::new(year, month, None))
+        Some(cited(self.reference.as_deref()?)?.date)
     }
+}
+
+/// A work as PubMed's links cite it: "J Antimicrob Chemother. 2012
+/// May;67(5):1304", "N Engl J Med 2002 Sep 19;347(12):955" (no full stop
+/// after the journal), "BMJ. 2014;348:g7".
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Cited {
+    journal: String,
+    date: PartialDate,
+    volume: Option<String>,
+    first_page: Option<String>,
+}
+
+/// The parts of `reference`: the journal's name up to the year, the date
+/// (year, then month and day if given), then volume, issue and pages
+/// after a semicolon. The DOI, if given, is left out.
+fn cited(reference: &str) -> Option<Cited> {
+    let reference = reference.split(" doi:").next().unwrap_or_default().trim();
+    let reference = reference.trim_end_matches('.');
+    let (head, place) = match reference.split_once(';') {
+        Some((head, place)) => (head, Some(place)),
+        None => (reference, None),
+    };
+    let words: Vec<&str> = head.split_whitespace().collect();
+    let clean = |w: &str| w.trim_end_matches(['.', ',']).to_owned();
+    let at = (1..words.len()).find(|&i| is_year(&clean(words[i])))?;
+    let journal = clean(&words[..at].join(" "));
+    let year: i16 = clean(words[at]).parse().ok()?;
+    let mut rest = words[at + 1..]
+        .iter()
+        .flat_map(|w| w.split(['.', ',', ':']))
+        .filter(|w| !w.is_empty());
+    let month = rest.next().and_then(month);
+    let day = month
+        .and(rest.next())
+        .filter(|d| d.len() <= 2)
+        .and_then(|d| d.parse().ok());
+    let date =
+        PartialDate::new(year, month, day).or_else(|| PartialDate::new(year, month, None))?;
+    // "67(5):1304", "348:g7", "18(1):79-82; author reply 83".
+    let place = place.map(|p| p.split(';').next().unwrap_or_default());
+    let (volume, pages) = place.and_then(|p| p.split_once(':')).unzip();
+    let some = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
+    Some(Cited {
+        journal,
+        date,
+        volume: volume.and_then(|v| some(v.split('(').next().unwrap_or_default())),
+        first_page: pages.and_then(|p| some(first_page(p))),
+    })
+}
+
+fn is_year(word: &str) -> bool {
+    word.len() == 4
+        && word.bytes().all(|b| b.is_ascii_digit())
+        && word
+            .parse::<i16>()
+            .is_ok_and(|y| (1600..=2100).contains(&y))
 }
 
 fn month(word: &str) -> Option<u8> {
@@ -190,6 +235,127 @@ impl CommentCorrections {
             }
         }
     }
+}
+
+/// A notice about a work that PubMed names by its reference alone, with
+/// no DOI or PMID ("Erratum in: J Antimicrob Chemother. 2012
+/// May;67(5):1304"): listed in [`Work::notices`] without an identifier,
+/// and dated by the reference. Enough to find it in the DOI's registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CitedNotice {
+    pub kind: NoticeKind,
+    /// The reference as PubMed gives it.
+    pub reference: String,
+    /// The journal's name as cited, usually its abbreviation.
+    pub journal: String,
+    /// As the reference gives it: the date of the notice listed.
+    pub date: PartialDate,
+    pub volume: String,
+    pub first_page: String,
+    /// The journal's ISSNs when it is the work's own (an erratum in the
+    /// journal it corrects), as Europe PMC gives them; else none.
+    pub issns: Vec<String>,
+}
+
+/// The work's journal as Europe PMC names it, and its ISSNs.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct OwnJournal {
+    title: Option<String>,
+    isoabbreviation: Option<String>,
+    medline_abbreviation: Option<String>,
+    issn: Option<String>,
+    essn: Option<String>,
+}
+
+impl OwnJournal {
+    fn names(&self, journal: &str) -> bool {
+        [
+            &self.title,
+            &self.isoabbreviation,
+            &self.medline_abbreviation,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| same_journal(name, journal))
+    }
+
+    fn issns(&self) -> Vec<String> {
+        let mut issns: Vec<String> = [&self.issn, &self.essn]
+            .into_iter()
+            .flatten()
+            .map(|i| i.trim().to_owned())
+            .filter(|i| !i.is_empty())
+            .collect();
+        issns.dedup();
+        issns
+    }
+}
+
+/// The notices `record` (Europe PMC's, its response kept) names by
+/// reference alone, each once, with a volume and a first page to find it
+/// by. None for another provider's record.
+pub fn cited_notices(record: &SourceRecord) -> Vec<CitedNotice> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Wire {
+        #[serde(deserialize_with = "null_default")]
+        comment_correction_list: CommentCorrections,
+        #[serde(deserialize_with = "null_default")]
+        journal_info: WireJournalInfo,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct WireJournalInfo {
+        #[serde(deserialize_with = "null_default")]
+        journal: OwnJournal,
+    }
+    if record.source != crate::ID {
+        return Vec::new();
+    }
+    let Ok(wire) = serde_json::from_str::<Wire>(&record.raw.body) else {
+        return Vec::new();
+    };
+    let mut found: Vec<CitedNotice> = Vec::new();
+    for link in &wire.comment_correction_list.comment_correction {
+        let Some((kind, Direction::NoticeIn)) = link.link_type.as_deref().and_then(kind_of) else {
+            continue;
+        };
+        if kind == NoticeKind::NewVersion || link.other().is_some() {
+            continue;
+        }
+        let Some(reference) = link.reference.as_deref() else {
+            continue;
+        };
+        let Some(Cited {
+            journal,
+            date,
+            volume: Some(volume),
+            first_page: Some(first_page),
+        }) = cited(reference)
+        else {
+            continue;
+        };
+        let own = &wire.journal_info.journal;
+        let notice = CitedNotice {
+            kind,
+            reference: reference.trim().to_owned(),
+            issns: if own.names(&journal) {
+                own.issns()
+            } else {
+                Vec::new()
+            },
+            journal,
+            date,
+            volume,
+            first_page,
+        };
+        if !found.contains(&notice) {
+            found.push(notice);
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -408,5 +574,130 @@ mod tests {
         assert!(
             serde_json::from_str::<CommentCorrections>(r#"{"commentCorrection": null}"#).is_ok()
         );
+    }
+
+    /// PubMed's references, as its links cite works: with and without a
+    /// full stop after the journal, a day range, no issue, no volume.
+    #[test]
+    fn references_are_read_into_their_parts() {
+        let read = |r: &str| {
+            let c = cited(r).unwrap();
+            (
+                c.journal,
+                c.date.to_string(),
+                c.volume.unwrap_or_default(),
+                c.first_page.unwrap_or_default(),
+            )
+        };
+        let own = |j: &str, d: &str, v: &str, p: &str| {
+            (j.to_owned(), d.to_owned(), v.to_owned(), p.to_owned())
+        };
+        assert_eq!(
+            read("J Antimicrob Chemother. 2012 May;67(5):1304"),
+            own("J Antimicrob Chemother", "2012-05", "67", "1304")
+        );
+        // ALIVE's erratum (PMID 11907287): no full stop, so undated before.
+        assert_eq!(
+            read("N Engl J Med 2002 Sep 19;347(12):955"),
+            own("N Engl J Med", "2002-09-19", "347", "955")
+        );
+        assert_eq!(
+            read("JAMA. 2014 Apr 23-30;311(16):1694"),
+            own("JAMA", "2014-04", "311", "1694")
+        );
+        assert_eq!(read("BMJ. 2014;348:g7"), own("BMJ", "2014", "348", "g7"));
+        assert_eq!(
+            read("Int J Behav Med. 2011 Mar;18(1):79-82; author reply 83."),
+            own("Int J Behav Med", "2011-03", "18", "79")
+        );
+        assert_eq!(
+            read("Endoscopy. 2026 Aug;58(8):C12. doi: 10.1055/a-2881-7411."),
+            own("Endoscopy", "2026-08", "58", "C12")
+        );
+        // A Cochrane review's update gives no volume.
+        assert_eq!(
+            read("Cochrane Database Syst Rev. 2011 Aug 10;(8):CD005191."),
+            own("Cochrane Database Syst Rev", "2011-08-10", "", "CD005191")
+        );
+        assert_eq!(read("Lancet. 2020.").1, "2020");
+        assert!(cited("no identifier").is_none());
+        assert!(cited("2020 Jan;1(1):2").is_none(), "no journal");
+    }
+
+    /// PMID 22086858 (10.1093/jac/dkr450), minimised: its erratum is named
+    /// by reference alone, in its own journal.
+    #[test]
+    fn notices_cited_by_reference_alone_are_listed_to_be_found() {
+        let value = serde_json::json!({
+            "id": "22086858", "source": "MED", "pmid": "22086858",
+            "doi": "10.1093/jac/dkr450",
+            "title": "Guidelines for the diagnosis and antibiotic treatment of endocarditis in adults.",
+            "journalInfo": {"volume": "67", "issue": "2", "journal": {
+                "title": "The Journal of antimicrobial chemotherapy",
+                "isoabbreviation": "J Antimicrob Chemother",
+                "medlineAbbreviation": "J Antimicrob Chemother",
+                "issn": "0305-7453", "essn": "1460-2091"}},
+            "pageInfo": "269-289",
+            "commentCorrectionList": {"commentCorrection": [
+                {"source": "MED", "type": "Erratum in",
+                 "reference": "J Antimicrob Chemother. 2012 May;67(5):1304"},
+                {"source": "MED", "type": "Erratum in",
+                 "reference": "J Antimicrob Chemother. 2012 May;67(5):1304"},
+                {"source": "MED", "type": "Erratum in",
+                 "reference": "Lancet. 2013 Jan;381(9862):31"},
+                {"source": "MED", "id": "2", "type": "Erratum in",
+                 "reference": "J Antimicrob Chemother. 2013 Jan;68(1):1"},
+                {"source": "MED", "type": "Erratum in",
+                 "reference": "J Antimicrob Chemother. 2013. doi: 10.1093/jac/x"},
+                {"source": "MED", "type": "Update in",
+                 "reference": "J Antimicrob Chemother. 2014;69(1):2"},
+                {"source": "MED", "type": "Comment in",
+                 "reference": "J Antimicrob Chemother. 2012;67(3):9"},
+                {"source": "MED", "type": "Erratum for",
+                 "reference": "J Antimicrob Chemother. 2012;67(3):9"},
+                {"source": "MED", "type": "Erratum in", "reference": "J Antimicrob Chemother. 2012"}
+            ]}
+        });
+        let record = crate::to_record(&value, jiff::Timestamp::UNIX_EPOCH).unwrap();
+        let cited = cited_notices(&record);
+        let got: Vec<(&str, &str, &str, &[String])> = cited
+            .iter()
+            .map(|c| {
+                assert_eq!(c.kind, NoticeKind::Correction);
+                (
+                    c.journal.as_str(),
+                    c.volume.as_str(),
+                    c.first_page.as_str(),
+                    &c.issns[..],
+                )
+            })
+            .collect();
+        let issns = ["0305-7453".to_owned(), "1460-2091".to_owned()];
+        assert_eq!(
+            got,
+            [
+                ("J Antimicrob Chemother", "67", "1304", &issns[..]),
+                // Another journal's: no ISSN to search it by.
+                ("Lancet", "381", "31", &[][..]),
+            ]
+        );
+        assert_eq!(
+            cited[0].reference,
+            "J Antimicrob Chemother. 2012 May;67(5):1304"
+        );
+        // The notice the record lists is the one cited, by kind and date.
+        let listed: Vec<Option<PartialDate>> = record
+            .work
+            .notices
+            .iter()
+            .filter(|n| n.notice.is_none())
+            .map(|n| n.date)
+            .collect();
+        assert!(listed.contains(&Some(cited[0].date)), "{listed:?}");
+
+        // Another provider's record names none.
+        let mut other = record.clone();
+        other.source = aspero_core::ProviderId::from_static("crossref");
+        assert!(cited_notices(&other).is_empty());
     }
 }

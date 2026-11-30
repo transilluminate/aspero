@@ -13,7 +13,8 @@ use aspero_core::id::another_works_doi;
 use aspero_core::matching::{normalise, same_work_id, title_similarity};
 use aspero_core::publication::first_page;
 use aspero_core::{
-    FieldSet, IdKind, NoticeKind, PartialDate, Person, ProviderId, SourceRecord, Work, WorkId,
+    FieldSet, IdKind, Notice, NoticeKind, PartialDate, Person, ProviderId, SourceRecord, Work,
+    WorkId,
 };
 
 use crate::{Engine, Entry, LookupReport, LookupResult};
@@ -512,6 +513,11 @@ impl Engine {
     /// dates, from the registry and from the first provider to answer when
     /// that agrees with the registry. The source's date is kept as
     /// `deposited` when earlier dates win.
+    ///
+    /// An index's link to a notice the registry says updates another work
+    /// (PubMed links SNAP's trial to an erratum for a 2016 comment) is
+    /// dropped: not the work itself, nor one it updates in turn (a revised
+    /// statement and its correction both name the original).
     pub(crate) async fn date_notices(&self, report: &mut LookupReport) {
         let Some(registry) = self.registry() else {
             return;
@@ -534,6 +540,16 @@ impl Engine {
         let registered = self
             .lookup_at(registry, &notices, FieldSet::ALL, &mut report.usage)
             .await;
+        // What each notice's record says it updates.
+        let updates: Vec<Vec<WorkId>> = registered
+            .iter()
+            .map(|(_, r)| {
+                r.iter()
+                    .flat_map(|r| &r.work.notice_for)
+                    .map(|t| t.work.clone())
+                    .collect()
+            })
+            .collect();
         let first = self.lookup(&notices, FieldSet::DEFAULT).await;
         for (p, u) in first.usage {
             crate::add_usage(&mut report.usage, &p, u);
@@ -554,19 +570,34 @@ impl Engine {
                     .min_by_key(|d| starts(*d))
             })
             .collect();
-        for record in report.results.iter_mut().filter_map(|r| r.record.as_mut()) {
-            for u in &mut record.work.notices {
-                let Some(at) = u
-                    .notice
+        let indexes: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.provider.capabilities().corrections)
+            .map(|e| e.provider.id().to_string())
+            .collect();
+        for result in &mut report.results {
+            let Some(record) = result.record.as_mut() else {
+                continue;
+            };
+            let own: Vec<&WorkId> = record.ids.iter().chain([&result.id]).collect();
+            let revised: Vec<&WorkId> = record.work.notice_for.iter().map(|t| &t.work).collect();
+            let at = |u: &Notice| {
+                u.notice
                     .as_ref()
                     .and_then(|n| notices.iter().position(|x| x == n))
-                else {
-                    continue;
-                };
-                let earlier = |a: &PartialDate| u.date.is_none_or(|d| starts(*a) < starts(d));
-                if let Some(earlier) = appeared[at].filter(earlier) {
+            };
+            record.work.notices.retain(|u| {
+                let Some(at) = at(u) else { return true };
+                let theirs = |t: &WorkId| own.iter().chain(&revised).any(|x| same_work_id(x, t));
+                let indexed = u.source.as_ref().is_some_and(|s| indexes.contains(s));
+                !indexed || updates[at].is_empty() || updates[at].iter().any(theirs)
+            });
+            for u in &mut record.work.notices {
+                let Some(at) = at(u) else { continue };
+                if let Some(first) = appeared[at].filter(|a| earlier(*a, u.date)) {
                     u.deposited = u.date;
-                    u.date = Some(earlier);
+                    u.date = Some(first);
                 }
             }
         }
@@ -576,6 +607,17 @@ impl Engine {
 /// When a date's period starts: 2026-12 is no earlier than 2026-12-01.
 fn starts(d: PartialDate) -> (i16, u8, u8) {
     (d.year(), d.month().unwrap_or(1), d.day().unwrap_or(1))
+}
+
+/// Whether `a` is an earlier date for a notice than `than`, if known: it
+/// starts earlier and isn't `than`'s month or year, less precisely (the
+/// Lancet's 1995-07 for its issue of 1995-07-22).
+pub(crate) fn earlier(a: PartialDate, than: Option<PartialDate>) -> bool {
+    than.is_none_or(|d| {
+        let covers = a.year() == d.year()
+            && (a.month().is_none() || (a.month() == d.month() && a.day().is_none()));
+        starts(a) < starts(d) && !covers
+    })
 }
 
 #[cfg(test)]
@@ -612,5 +654,18 @@ mod tests {
         // A record naming no one says nothing of who wrote it.
         assert!(!others_wrote(&pub4, &by(&[])));
         assert!(!others_wrote(&by(&[]), &pub5));
+    }
+
+    #[test]
+    fn a_notice_is_dated_earlier_only_by_an_earlier_period() {
+        let d = |s: &str| s.parse::<PartialDate>().unwrap();
+        assert!(earlier(d("2012-02-14"), Some(d("2012-05"))));
+        assert!(earlier(d("2011"), Some(d("2012-05"))));
+        assert!(earlier(d("2012-02"), None));
+        // A month or year covering the date known says less, not earlier.
+        assert!(!earlier(d("1995-07"), Some(d("1995-07-22"))));
+        assert!(!earlier(d("1995"), Some(d("1995-07-22"))));
+        assert!(!earlier(d("2012-05-01"), Some(d("2012-05"))));
+        assert!(!earlier(d("2012-06"), Some(d("2012-05-22"))));
     }
 }

@@ -3,6 +3,41 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- PubMed's references without a full stop after the journal ("N Engl J
+  Med 2002 Sep 19;347(12):955") are dated now, so the notices they name
+  are too.
+- `lookup --full` names an erratum PubMed cites by reference alone
+  ("Erratum in: J Antimicrob Chemother. 2012 May;67(5):1304"), which it
+  listed without a DOI. It asks Crossref for that reference in the
+  journal (by ISSN) that year or the one before: one cached search per
+  such notice. A hit counts only when its journal, volume and first page
+  agree and it isn't the work itself. Of several on one page, it takes
+  the one whose Crossref record says it updates the work, else the only
+  one titled as the work, else the only one titled as a notice
+  ("Department of Error"). Seven of eight such errata a user's tool
+  listed are named now (JAC 2012;67:1304 is 10.1093/jac/dks039). RE-LY's
+  is not among Crossref's first ten hits, and the page's other
+  corrections are other articles', so it stays unnamed. The notice is
+  dated by its own record where that is earlier. A month or year that
+  covers the date known no longer replaces it (the Lancet's 1995-07 for
+  1995-07-22).
+- `lookup --full` asks Europe PMC by DOI about a record with no PMID or
+  PMCID. A notice found by DOI alone then says what it corrects:
+  10.1093/bjsopen/zrae034, when Crossref answers, is typed `erratum`,
+  with its guideline in `notice_for`. Europe PMC's record is taken only
+  where it agrees with the record found: PubMed's record of an erratum
+  can give the DOI of the work it corrects.
+- `lookup --full` drops a link PubMed makes to a notice when Crossref's
+  record of that notice says it updates another work: neither this one
+  nor one this work itself updates. On the red-team tape, 111 of
+  PubMed's notice links have such a Crossref record. 110 name the work.
+  The other is right and stays: a revised statement's correction, where
+  Crossref names the 2011 original for both.
+
 ## 0.44.7
 
 Fixed:

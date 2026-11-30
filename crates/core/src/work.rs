@@ -23,8 +23,14 @@ pub struct Work {
     /// In byline order. Empty means "not provided", not "anonymous".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<Person>,
+    /// The earliest date the work appeared, usually online first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issued: Option<PartialDate>,
+    /// When the work appeared in print, as its journal issue: Crossref's
+    /// `published-print`, else Europe PMC's issue date. As precise as the
+    /// source gives; often later than `issued`, even a year later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_print: Option<PartialDate>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub work_type: Option<WorkType>,
     /// Journal, proceedings or book title.
@@ -986,6 +992,7 @@ mod tests {
         let w = Work {
             title: Some("Attention Is All You Need".into()),
             issued: Some(PartialDate::from_year(2017)),
+            issued_print: PartialDate::new(2017, Some(12), None),
             work_type: Some(WorkType::ConferencePaper),
             authors: vec![Person::new("Ashish", "Vaswani")],
             ..Work::default()
@@ -997,10 +1004,17 @@ mod tests {
                 "title": "Attention Is All You Need",
                 "authors": [{"given": "Ashish", "family": "Vaswani"}],
                 "issued": "2017",
+                "issued_print": "2017-12",
                 "type": "paper-conference",
             })
         );
         assert_eq!(serde_json::from_value::<Work>(json).unwrap(), w);
+        // Stored before 0.45, without a print date: it reads as none.
+        let mut old = serde_json::to_value(&w).unwrap();
+        old.as_object_mut().unwrap().remove("issued_print");
+        let read: Work = serde_json::from_value(old).unwrap();
+        assert_eq!(read.issued_print, None);
+        assert_eq!(read.issued, w.issued);
     }
 
     #[test]

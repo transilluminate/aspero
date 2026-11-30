@@ -44,7 +44,7 @@ mod rank;
 
 use merge::assess;
 pub use merge::compare;
-pub(crate) use merge::merge_notices;
+pub(crate) use merge::{merge_notices, print_date};
 use rank::rank;
 
 /// Claims verified at once in batches. Providers pace themselves, so this

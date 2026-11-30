@@ -299,6 +299,8 @@ mod tests {
         late.work.volume = Some("521".into());
         let mut registered = work(&["10.1038/nature14539"], "Deep learning", &lecun, 2015);
         registered.work.volume = Some("522".into());
+        // In the May issue: shown on OpenAlex's record too.
+        registered.work.issued_print = aspero_core::PartialDate::new(2015, Some(5), None);
         let engine = engine(vec![
             Scripted::new("openalex", vec![late]),
             Scripted::new("crossref", vec![registered]).registry(),

@@ -70,6 +70,14 @@ pub struct Work {
     /// The work's language, as a language tag (`en`, `en-GB`).
     #[uniffi(default = None)]
     pub language: Option<String>,
+    /// When the work appeared in print, as its journal issue (`2017`,
+    /// `2017-02` or `2017-02-15`): Crossref's, else Europe PMC's; none for
+    /// a work published only online. Often later than `issued`, the
+    /// earliest date (usually online first), and sometimes in the next
+    /// year. Known only where Crossref's or Europe PMC's record was read:
+    /// a full lookup reads both.
+    #[uniffi(default = None)]
+    pub issued_print: Option<String>,
 }
 
 impl Work {
@@ -113,6 +121,7 @@ impl Work {
             json: aspero_json::work(record, true).to_string(),
             accessed: w.accessed.map(|d| d.to_string()),
             language: w.language.clone(),
+            issued_print: w.issued_print.map(|d| d.to_string()),
         }
     }
 
@@ -310,6 +319,7 @@ impl Work {
         w.url.clone_from(&self.url);
         w.accessed = self.accessed.as_deref().and_then(|d| d.parse().ok());
         w.language.clone_from(&self.language);
+        w.issued_print = self.issued_print.as_deref().and_then(|d| d.parse().ok());
         let ids = self.ids.iter().filter_map(|id| id.parse().ok()).collect();
         (w, ids)
     }

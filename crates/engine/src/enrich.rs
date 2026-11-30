@@ -3,13 +3,13 @@
 
 use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
-use crate::{Engine, Entry, LookupReport, LookupResult, cited, resolve};
+use crate::{Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
 
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
     /// provider supplied, from the providers that report them in detail
-    /// (Crossref), then, for works with a PMID or PMCID, from the index
-    /// that lists PubMed's corrections (Europe PMC): an original then lists
+    /// (Crossref), then from the index that lists PubMed's corrections
+    /// (Europe PMC), asked by PMID, PMCID or DOI: an original then lists
     /// its corrections and retractions, a correction the work it corrects.
     /// Notices are typed as such and dated by when they appeared; one
     /// PubMed names by reference alone is found in the registry by its
@@ -27,16 +27,23 @@ impl Engine {
             }
         }
         // PubMed's corrections, which the registry may lack, from the
-        // index that lists them (Europe PMC), asked by PMID, else PMCID.
+        // index that lists them (Europe PMC), asked by PMID, else PMCID,
+        // else DOI: a notice's own record says what it corrects, though
+        // the record found names no PMID.
         let lists = |e: &&Entry| {
             e.provider.capabilities().corrections && !e.provider.capabilities().notices
         };
         let mut cited = Vec::new();
         for entry in self.entries.iter().filter(lists) {
             let provider = entry.provider.id();
+            let kinds = &entry.provider.capabilities().lookup_kinds;
             let indexed = |r: &SourceRecord| {
                 let of = |kind| r.ids.iter().find(|id| id.kind() == kind);
-                of(IdKind::Pmid).or_else(|| of(IdKind::Pmcid)).cloned()
+                let doi = || of(IdKind::Doi).filter(|_| kinds.contains(&IdKind::Doi));
+                of(IdKind::Pmid)
+                    .or_else(|| of(IdKind::Pmcid))
+                    .or_else(doi)
+                    .cloned()
             };
             // Its own records name their notices already.
             for (i, record) in found_records(&report.results, |r| r.source == provider) {
@@ -53,8 +60,15 @@ impl Engine {
             let answers = self
                 .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
-            for ((i, _), (_, found)) in wanted.into_iter().zip(answers) {
-                let (Some(record), Some(found)) = (report.results[i].record.as_mut(), found) else {
+            for ((i, asked), (_, found)) in wanted.into_iter().zip(answers) {
+                let Some(record) = report.results[i].record.as_mut() else {
+                    continue;
+                };
+                // Found by DOI, the index's record may be another work's
+                // that gives the DOI (an erratum's, in PubMed).
+                let Some(found) = found.filter(|f| {
+                    asked.kind() != IdKind::Doi || registry::disagreements(record, f).is_empty()
+                }) else {
                     continue;
                 };
                 cited.extend(cited::cited_in(i, &found));

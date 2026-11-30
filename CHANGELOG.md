@@ -25,6 +25,12 @@ Fixed:
   dated by its own record where that is earlier. A month or year that
   covers the date known no longer replaces it (the Lancet's 1995-07 for
   1995-07-22).
+- `lookup --full` asks Europe PMC by DOI about a record with no PMID or
+  PMCID. A notice found by DOI alone then says what it corrects:
+  10.1093/bjsopen/zrae034, when Crossref answers, is typed `erratum`,
+  with its guideline in `notice_for`. Europe PMC's record is taken only
+  where it agrees with the record found: PubMed's record of an erratum
+  can give the DOI of the work it corrects.
 
 ## 0.44.7
 

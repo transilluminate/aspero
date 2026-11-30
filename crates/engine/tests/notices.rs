@@ -230,3 +230,57 @@ async fn an_erratum_cited_by_reference(listed: Option<PartialDate>) {
     let work = &report.results[0].record.as_ref().unwrap().work;
     assert_eq!(work.notices.len(), 1, "{:?}", work.notices);
 }
+
+/// The hernia guidelines' corrigendum (10.1093/bjsopen/zrae034, PMID 38484113),
+/// found by DOI alone: Europe PMC's record says what it corrects. Another
+/// record giving the DOI (an erratum's, in PubMed) says nothing of it.
+#[tokio::test]
+async fn a_notice_found_by_doi_alone_says_what_it_corrects() {
+    let doi = "10.1093/bjsopen/zrae034";
+    let title = "Corrigendum to: Update of the international HerniaSurge guidelines";
+    let mut found = work("crossref", &[doi], title, &[], 2024);
+    found.work.volume = Some("8".into());
+    found.work.page = Some("zrae034".into());
+    let mut crossref = Scripted::new("crossref").with(vec![found.clone()]);
+    crossref.caps.notices = true;
+
+    let mut indexed = work("europepmc", &[doi, "pmid:38484113"], title, &[], 2024);
+    indexed.work.volume = Some("8".into());
+    indexed.work.page = Some("zrae034".into());
+    indexed.work.notice_for = vec![NoticeFor::new(
+        NoticeKind::Correction,
+        id("10.1093/bjsopen/zrad080"),
+    )];
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed.clone()]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+
+    let engine = engine(vec![Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(doi)], FieldSet::DEFAULT).await;
+    assert_eq!(
+        report.results[0].record.as_ref().unwrap().source.as_str(),
+        "crossref"
+    );
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notice_for.len(), 1);
+    assert_eq!(work.notice_for[0].work, id("10.1093/bjsopen/zrad080"));
+    assert_eq!(
+        work.work_type,
+        Some(aspero_core::WorkType::Other("erratum".into()))
+    );
+
+    // Another work's record giving the DOI: elsewhere in another volume.
+    indexed.work.volume = Some("7".into());
+    indexed.work.page = Some("zrad080".into());
+    let mut crossref = Scripted::new("crossref").with(vec![found]);
+    crossref.caps.notices = true;
+    let mut europepmc = Scripted::new("europepmc").with(vec![indexed]);
+    europepmc.caps.lookup_kinds = vec![aspero_core::IdKind::Pmid, aspero_core::IdKind::Doi];
+    europepmc.caps.corrections = true;
+    let engine = self::engine(vec![Arc::new(crossref), Arc::new(europepmc)]);
+    let mut report = engine.lookup(&[id(doi)], FieldSet::DEFAULT).await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert!(work.notice_for.is_empty(), "{:?}", work.notice_for);
+}

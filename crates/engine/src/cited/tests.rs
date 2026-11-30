@@ -215,3 +215,70 @@ fn of_corrections_sharing_a_page_the_one_titled_as_the_work() {
     );
     assert!(pick(&c, &[id(alive)], Some(title), Some(nejm), &[&others[0]]).is_none());
 }
+
+/// ADJUST-PE (10.1001/jama.2014.2135): "Erratum in: JAMA. 2014 Apr
+/// 23-30;311(16):1694", a page with two of JAMA's notices, each titled by
+/// what it corrects and neither saying which article (Crossref,
+/// 2026-11-30). Only one title reads as a notice's; that doesn't make it
+/// the only notice, so neither is taken.
+#[test]
+fn of_notices_titled_by_what_they_correct_none_is_guessed() {
+    let parent = "10.1001/jama.2014.2135";
+    let c = cited(parent, "JAMA", "JAMA. 2014 Apr 23-30;311(16):1694");
+    let own = [id(parent), id("pmid:24643601")];
+    let title =
+        "Age-adjusted D-dimer cutoff levels to rule out pulmonary embolism: the ADJUST-PE study";
+    let jama = |doi: &str, title: &str| {
+        let mut h = hit(doi, "JAMA", "311", "1694", &[]);
+        h.work.title = Some(title.into());
+        h.work.issued = PartialDate::new(2014, Some(4), Some(23));
+        h
+    };
+    let affiliation = jama("10.1001/jama.2014.3868", "Incorrect Author Affiliation");
+    let language = jama("10.1001/jama.2014.2023", "Incorrect Language");
+    let essay = jama("10.1001/jama.2013.285939", "Piano Teacher");
+    let hits = [&language, &affiliation, &essay];
+    assert!(pick(&c, &own, Some(title), Some("JAMA"), &hits).is_none());
+    // Without the other notice, the one titled as a notice is it.
+    let hits = [&affiliation, &essay];
+    let picked = pick(&c, &own, Some(title), Some("JAMA"), &hits);
+    assert_eq!(picked.map(|h| &h.ids[0]), Some(&affiliation.ids[0]));
+    // Nor is a lone notice whose title doesn't say it is one.
+    assert!(pick(&c, &own, Some(title), Some("JAMA"), &[&language]).is_none());
+}
+
+/// The Collaborative Eclampsia Trial (10.1016/s0140-6736(95)91034-4):
+/// "Erratum in: Lancet 1995 Jul 22;346(8969):258", the Department of
+/// Error beside two letters (Crossref, 2026-11-30). Letters aren't
+/// notices, so it is still the one; beside an untitled record, it isn't.
+#[test]
+fn a_notice_beside_letters_on_its_page_is_the_one() {
+    let parent = "10.1016/s0140-6736(95)91034-4";
+    let c = cited(parent, "Lancet", "Lancet 1995 Jul 22;346(8969):258");
+    let lancet = |doi: &str, title: Option<&str>| {
+        let mut h = hit(doi, "The Lancet", "346", "258", &[]);
+        h.work.title = title.map(Into::into);
+        h.work.issued = PartialDate::new(1995, Some(7), None);
+        h
+    };
+    let error = lancet("10.1016/s0140-6736(95)91312-2", Some("DEPARTMENT OF ERROR"));
+    let letters = [
+        lancet(
+            "10.1016/s0140-6736(95)91311-4",
+            Some("Pathologist or laboratory physician?"),
+        ),
+        lancet(
+            "10.1016/s0140-6736(95)91310-6",
+            Some(
+                "Histoprognostic grade in tumours from families with hereditary predisposition to breast cancer",
+            ),
+        ),
+    ];
+    let own = [id(parent)];
+    let hits = [&error, &letters[0], &letters[1]];
+    let picked = pick(&c, &own, None, Some("Lancet"), &hits);
+    assert_eq!(picked.map(|h| &h.ids[0]), Some(&error.ids[0]));
+    // An untitled record on the page may be another notice.
+    let untitled = lancet("10.1000/untitled", None);
+    assert!(pick(&c, &own, None, Some("Lancet"), &[&error, &untitled]).is_none());
+}

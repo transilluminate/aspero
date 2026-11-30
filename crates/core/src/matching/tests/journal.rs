@@ -676,3 +676,33 @@ fn a_sister_journal_cited_is_another_journal() {
         assert!(a.confidence >= VERIFIED, "{claim}: {a:?}");
     }
 }
+
+/// A supplement's mark either side of the page number is one page:
+/// Crossref's "53ii-59" for the BTS chest-drain guideline in Thorax's
+/// supplement is the "ii53-ii59" cited. A page without the mark is
+/// another.
+#[test]
+fn a_supplement_page_matches_with_its_mark_either_side() {
+    let record = placed(
+        &["10.1136/thorax.58.suppl_2.ii53"],
+        "BTS guidelines for the insertion of a chest drain",
+        &["D Laws", "E Neville", "J Duffy"],
+        2003,
+        ("Thorax", "58", "53ii-59"),
+    );
+    let cite = |pages: &str| {
+        format!(
+            "Laws D, Neville E, Duffy J. BTS guidelines for the insertion of a chest drain. \
+             Thorax. 2003;58:{pages}."
+        )
+    };
+    for pages in ["ii53-ii59", "ii53-9"] {
+        let a = assess(&Claim::from_text(cite(pages)), &record);
+        assert_eq!(a.page.agreement, Agreement::Match, "{pages}");
+        assert!(a.confidence >= VERIFIED, "{pages}: {a:?}");
+    }
+    for pages in ["53-59", "ii54-ii59", "iii53-iii59"] {
+        let a = assess(&Claim::from_text(cite(pages)), &record);
+        assert_eq!(a.page.agreement, Agreement::Mismatch, "{pages}");
+    }
+}

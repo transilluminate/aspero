@@ -27,7 +27,7 @@ pub(crate) fn cited_in(_: usize, _: &SourceRecord) -> Vec<(usize, CitedNotice)> 
 #[cfg(feature = "europepmc")]
 mod resolve {
     use aspero_core::matching::{WorkKind, derivative_work_kind, normalise};
-    use aspero_core::publication::{first_page, same_journal};
+    use aspero_core::publication::{first_page, same_journal, same_page};
     use aspero_core::{FieldSet, IdKind, PageReq, SearchQuery, SourceRecord, WorkId, YearRange};
 
     use super::CitedNotice;
@@ -128,7 +128,9 @@ mod resolve {
     /// updating another. A page may hold several (the Lancet's, NEJM's
     /// corrections, each under the title of the article it corrects), so
     /// of those, the one whose record says it updates the work, else the
-    /// only one titled as the work, else the only one titled as a notice.
+    /// only one titled as the work, else the only one that may be a notice
+    /// ([`may_be_notice`]), if it is titled as one. Otherwise none: a
+    /// notice left without its DOI beats one named wrong.
     pub(super) fn pick<'a>(
         c: &CitedNotice,
         own: &[WorkId],
@@ -157,7 +159,7 @@ mod resolve {
                         .is_some_and(|v| v.trim().eq_ignore_ascii_case(&c.volume))
                     && w.page
                         .as_deref()
-                        .is_some_and(|p| first_page(p).eq_ignore_ascii_case(&c.first_page))
+                        .is_some_and(|p| same_page(first_page(p), &c.first_page))
                     && w.issued.is_none_or(|d| years.contains(&d.year()))
                     && h.ids.iter().any(|id| id.kind() == IdKind::Doi)
                     && !h.ids.iter().any(|id| among(own, id))
@@ -177,7 +179,72 @@ mod resolve {
             }
         };
         let as_work = |t: &str| title.is_some_and(|own| titled_as(t, own));
-        only(&as_work).or_else(|| only(&titled_notice))
+        if let Some(ours) = only(&as_work) {
+            return Some(ours);
+        }
+        // The only notice on the page, not merely the only one titled as
+        // one: JAMA titles its notices by what they correct ("Incorrect
+        // Author Affiliation", "Incorrect Language", both on 311:1694),
+        // and not every such title reads as a notice.
+        let maybe: Vec<&SourceRecord> = placed
+            .iter()
+            .copied()
+            .filter(|h| h.work.title.as_deref().is_none_or(may_be_notice))
+            .collect();
+        match maybe.as_slice() {
+            [only] if only.work.title.as_deref().is_some_and(titled_notice) => Some(only),
+            _ => None,
+        }
+    }
+
+    /// Words a notice's title may be made of, beyond those that mark one
+    /// ([`titled_notice`]): JAMA's "Incorrect Language", "Omitted Funding
+    /// Information", "Error in Quote", "Clarification of Results".
+    const NOTICE_WORDS: &[&str] = &[
+        "addendum",
+        "clarification",
+        "clarifications",
+        "corrected",
+        "correction",
+        "corrections",
+        "corrigenda",
+        "corrigendum",
+        "errata",
+        "erratum",
+        "erroneous",
+        "error",
+        "errors",
+        "inaccuracies",
+        "inaccuracy",
+        "inaccurate",
+        "incorrect",
+        "incorrectly",
+        "misattributed",
+        "mislabeled",
+        "mislabelled",
+        "misspelled",
+        "misspelling",
+        "missing",
+        "notice",
+        "omission",
+        "omissions",
+        "omitted",
+        "retracted",
+        "retraction",
+        "update",
+        "updated",
+        "wrong",
+    ];
+
+    /// Whether `title` may be a notice's, to count the notices on a page
+    /// before taking the only one: one marked as a notice, or with any of
+    /// [`NOTICE_WORDS`]. Generous, since one too many only leaves the
+    /// notice without its DOI, as it was.
+    fn may_be_notice(title: &str) -> bool {
+        titled_notice(title)
+            || normalise(title)
+                .split(' ')
+                .any(|w| NOTICE_WORDS.contains(&w))
     }
 
     /// Whether `title` is the work's `own`, alone or after a notice's

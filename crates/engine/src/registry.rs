@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use aspero_core::id::another_works_doi;
 use aspero_core::matching::{normalise, same_work_id, title_similarity};
-use aspero_core::publication::first_page;
+use aspero_core::publication::{first_page, same_page};
 use aspero_core::{
     FieldSet, IdKind, Notice, NoticeKind, PartialDate, Person, ProviderId, SourceRecord, Work,
     WorkId,
@@ -87,7 +87,7 @@ pub fn disagreements(record: &SourceRecord, registry: &SourceRecord) -> Vec<Disa
         differ("volume", a.clone(), b.clone());
     }
     if let (Some(a), Some(b)) = (&w.page, &r.page)
-        && !first_page(a).eq_ignore_ascii_case(first_page(b))
+        && !same_page(first_page(a), first_page(b))
     {
         differ("page", a.clone(), b.clone());
     }

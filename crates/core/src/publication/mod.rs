@@ -25,7 +25,7 @@ mod journal;
 mod locator;
 
 pub use journal::{other_journal, same_journal, sister_journal};
-pub use locator::first_page;
+pub use locator::{first_page, same_page};
 
 pub(crate) use bibtex::{bibtex_field, delatex};
 pub(crate) use cited_journal::{cited_journal, cited_journals};

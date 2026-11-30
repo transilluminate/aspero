@@ -18,6 +18,32 @@ pub fn first_page(pages: &str) -> &str {
     &pages[..end]
 }
 
+/// Whether two first pages are the same page: alike but for case, or a
+/// supplement's mark written before the number in one and after it in the
+/// other. Crossref's Thorax supplement page "53ii" is the "ii53" cited; a
+/// record's "12S" is "S12". The mark is a supplement's roman number or
+/// "S" only: "12a" is no "a12". A page with its mark and one without
+/// ("ii53" and "53", "e123" and "123") are different pages.
+pub fn same_page(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    a.eq_ignore_ascii_case(b)
+        || supplement_first(a).is_some_and(|a| a.eq_ignore_ascii_case(b))
+        || supplement_first(b).is_some_and(|b| b.eq_ignore_ascii_case(a))
+}
+
+/// A page with its supplement's mark after the number ("53ii", "12S"),
+/// the mark put first ("ii53", "S12").
+fn supplement_first(page: &str) -> Option<String> {
+    let digits = page.find(|c: char| !c.is_ascii_digit())?;
+    let (number, mark) = page.split_at(digits);
+    let roman = (1..=4).contains(&mark.len())
+        && mark
+            .chars()
+            .all(|c| matches!(c.to_ascii_lowercase(), 'i' | 'v' | 'x'));
+    let supplement = roman || mark.eq_ignore_ascii_case("s");
+    (!number.is_empty() && supplement).then(|| format!("{mark}{number}"))
+}
+
 /// Volume and first page as a reference gives them, and its pages as
 /// written ("762-774", "e1117").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -519,6 +545,34 @@ mod tests {
             "Smith, J. (2020). Title. Journal, 146, 106274 and more",
         ] {
             assert_eq!(placed(text), Locator::default(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_supplement_mark_may_follow_the_page_number() {
+        for (a, b) in [
+            ("ii53", "53ii"),
+            ("53ii", "ii53"),
+            ("S12", "12S"),
+            ("s12", "12S"),
+            ("iv7", "7iv"),
+            ("e1117", "E1117"),
+            ("1402", "1402"),
+        ] {
+            assert!(same_page(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("ii53", "53"),
+            ("53ii", "53"),
+            ("e123", "123"),
+            ("123e", "e123"),
+            ("12a", "a12"),
+            ("ii53", "iii53"),
+            ("S12", "12"),
+            ("53ii", "54ii"),
+            ("ii", "ii"),
+        ] {
+            assert_eq!(same_page(a, b), a.eq_ignore_ascii_case(b), "{a} {b}");
         }
     }
 

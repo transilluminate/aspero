@@ -512,3 +512,27 @@ async fn another_providers_record_contradicting_the_registry_merges_as_before() 
     assert_eq!(best.record.source.as_str(), "europepmc");
     assert!(best.ids.contains(&id(doi)) && best.ids.contains(&id("pmid:24169944")));
 }
+
+/// A supplement's page with its mark after the number (Crossref's "53ii-59"
+/// for Thorax's supplement) is the same page as one with it before
+/// (OpenAlex's "ii53-ii59"): no disagreement. Another page still is one.
+#[test]
+fn a_supplement_page_written_either_way_is_no_disagreement() {
+    let at = |source: &'static str, page: &str| {
+        let mut r = work(
+            source,
+            &["10.1136/thorax.58.suppl_2.ii53"],
+            "BTS guidelines for the insertion of a chest drain",
+            &["D Laws"],
+            2003,
+        );
+        r.work.volume = Some("58".into());
+        r.work.page = Some(page.into());
+        r
+    };
+    let registry = at("crossref", "53ii-59");
+    assert!(aspero_engine::disagreements(&at("openalex", "ii53-ii59"), &registry).is_empty());
+    let other = aspero_engine::disagreements(&at("openalex", "53-59"), &registry);
+    let fields: Vec<&str> = other.iter().map(|d| d.field).collect();
+    assert_eq!(fields, ["page"]);
+}

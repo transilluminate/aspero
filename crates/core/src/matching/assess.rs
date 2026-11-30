@@ -26,7 +26,7 @@ use super::version;
 use super::written;
 use super::{Agreement, Assessment, Claim, FieldCheck};
 use crate::id::{IdKind, is_digits};
-use crate::publication::{self, first_page, journal_in, other_journal, same_journal};
+use crate::publication::{self, first_page, journal_in, other_journal, same_journal, same_page};
 use crate::record::SourceRecord;
 use crate::work::WorkType;
 
@@ -458,10 +458,11 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     // the journal, at the record's own place.
     let same_text = |c: Option<&str>, a: Option<&str>| matches!((c, a), (Some(c), Some(a)) if c.eq_ignore_ascii_case(a));
     let at_its_place = same_text(cited_place.volume.as_deref(), work.volume.as_deref())
-        && same_text(
-            cited_place.page.as_deref(),
-            work.page.as_deref().map(first_page),
-        );
+        && cited_place
+            .page
+            .as_deref()
+            .zip(work.page.as_deref().map(first_page))
+            .is_some_and(|(c, a)| same_page(c, a));
     let container = match &work.container_title {
         Some(actual)
             if journals.iter().any(|cited| {
@@ -556,18 +557,20 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
         volume
     };
     // A record's page with a part number ("698.1", BMJ's) is the page
-    // cited as "698".
-    let page = same(
-        located.page.as_deref(),
-        work.page.as_deref().map(first_page).map(|p| {
-            match (p.split_once('.'), located.page.as_deref()) {
-                (Some((page, part)), Some(cited)) if is_digits(part) && !cited.contains('.') => {
-                    page
-                }
-                _ => p,
-            }
-        }),
-    );
+    // cited as "698"; a supplement's mark may come either side of the
+    // number ("53ii" for "ii53": `same_page`).
+    let record_page = work.page.as_deref().map(first_page).map(|p| {
+        match (p.split_once('.'), located.page.as_deref()) {
+            (Some((page, part)), Some(cited)) if is_digits(part) && !cited.contains('.') => page,
+            _ => p,
+        }
+    });
+    let page = match (located.page.as_deref(), record_page) {
+        (Some(c), Some(a)) if !c.trim().is_empty() && !a.trim().is_empty() => {
+            FieldCheck::exact(same_page(c, a))
+        }
+        _ => FieldCheck::UNKNOWN,
+    };
 
     // Citing the exact place: volume and first page.
     let located = volume.agreement == Agreement::Match && page.agreement == Agreement::Match;

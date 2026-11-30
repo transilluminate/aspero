@@ -242,7 +242,7 @@ ids (`CallId`), cache hits and each request's op and attempt in
 - **Work** (`crates/core/src/work.rs`): CSL-shaped, all-optional, plus
   `notices` (retractions, corrections, newer versions: `Notice`,
   `NoticeKind`), `notice_for` (a notice's own link to what it updates:
-  `NoticeFor`), `other_years`, `open_access`. One name for a notice
+  `NoticeFor`), `other_years`, `open_access`, `issued_print`. One name for a notice
   everywhere (#160); the cache stores the two under their names before
   0.35 (`updates`, `update_to`), so caches read across versions. "Note"
   is kept for what people write about a work: a bibliography entry's
@@ -752,6 +752,16 @@ things. None is renamed: each is a contract to Swift callers.
   `Reason.invalidClaim` is a stored reason only: the JSON says verdict
   `invalid`.
 - **`Work`**: a found work (a paper, a book), `work` in the JSON.
+- **`Work.issued`** is the earliest date a work appeared, usually online
+  first; **`Work.issuedPrint`** (`issued_print`) its print issue's date:
+  Crossref's `published-print`, else Europe PMC's issue date (none where
+  PubMed says the work was published online only), which merging
+  prefers Crossref's over. Each is as precise as its source
+  (`2017`, `2017-02`, `2017-02-15`), and the two may differ in year.
+  OpenAlex gives none, so a work it alone found has none; a full lookup
+  reads Crossref's and Europe PMC's records anyway (for notices) and
+  takes it from them. Verification reads neither: a cited year is
+  matched against every year in `other_years`.
 - **reference** has four senses. `Reference`, `LineReference` and
   `splitReferences` are entries of a pasted list. `readReferences` reads a
   BibTeX, RIS or CSL file into a `Bibliography`. `references(id)`,

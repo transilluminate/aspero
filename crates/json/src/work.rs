@@ -25,6 +25,8 @@ pub fn work(record: &SourceRecord, full: bool) -> Value {
         put("authors", Some(json!(authors)));
     }
     put("issued", w.issued.map(|d| json!(d.to_string())));
+    // The print issue's date, beside `issued` (the earliest, often online).
+    put("issued_print", w.issued_print.map(|d| json!(d.to_string())));
     put("type", w.work_type.as_ref().map(|t| json!(t.as_csl())));
     put("container", w.container_title.as_ref().map(|c| json!(c)));
     // Often what tells near-identical hits apart.

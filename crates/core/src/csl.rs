@@ -41,6 +41,8 @@ pub struct CslItem {
     pub author: Vec<CslName>,
     pub issued: Option<CslDate>,
     pub published: Option<CslDate>,
+    /// Crossref's, beyond CSL: the print issue's date.
+    pub published_print: Option<CslDate>,
     pub accessed: Option<CslDate>,
     pub language: Option<String>,
     pub publisher: Option<String>,
@@ -384,6 +386,7 @@ impl CslItem {
                 .as_ref()
                 .and_then(CslDate::to_partial)
                 .or_else(|| self.published.as_ref().and_then(CslDate::to_partial)),
+            issued_print: self.published_print.as_ref().and_then(CslDate::to_partial),
             work_type: self.item_type.as_deref().map(work_type),
             container_title: first(&self.container_title).map(plain_text),
             publisher: self.publisher.clone(),
@@ -434,12 +437,14 @@ mod tests {
             "container-title": "Nature",
             "author": [{"given": "Yann", "family": "LeCun", "sequence": "first"}],
             "issued": {"date-parts": [[2015, 5, 27]]},
+            "published-print": {"date-parts": [[2015, 5, 28]]},
             "volume": "521", "page": "436-444",
             "is-referenced-by-count": 79265
         }))
         .to_work();
         assert_eq!(w.work_type, Some(WorkType::JournalArticle));
         assert_eq!(w.issued.unwrap().to_string(), "2015-05-27");
+        assert_eq!(w.issued_print.unwrap().to_string(), "2015-05-28");
         assert_eq!(w.authors[0].display_name().as_deref(), Some("Yann LeCun"));
         assert_eq!(w.cited_by_count, Some(79265));
     }

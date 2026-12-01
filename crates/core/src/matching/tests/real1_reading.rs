@@ -36,3 +36,27 @@ fn initials_run_into_a_name_still_name_its_author() {
     let a = assess(&claim, &r);
     assert_ne!(a.authors.agreement, Agreement::Match, "{a:?}");
 }
+
+/// real-1 #1032: a diaeresis set beside its letter, as a spacing
+/// character ("Hy¨vonsalo" for Hyvönsalo): one word, the name's.
+#[test]
+fn an_accent_set_beside_its_letter_is_part_of_the_word() {
+    let mut r = placed(
+        &[],
+        "Spectral bounds for shift operators over analytic symbols",
+        &["Olli Hyvönsalo", "Mikael Bergström", "Ilmari Niemi"],
+        2014,
+        ("Journal of Functional Analysis", "266", "1750-1778"),
+    );
+    r.work.work_type = Some(crate::work::WorkType::JournalArticle);
+    let claim = Claim::from_text(
+        "[13] O. Hy¨vonsalo, M. Bergst¨rom, I. Niemi, Spectral bounds for shift operators over \
+         analytic symbols, J. Funct. Anal. 266 (2014) 1750-1778.",
+    );
+    let a = assess(&claim, &r);
+    assert_eq!(a.authors.agreement, Agreement::Match, "{a:?}");
+    assert!(a.confidence >= VERIFIED, "{a:?}");
+    // A spacing accent standing alone is no letter's.
+    assert_eq!(text::normalise("a ¨ b"), "a b");
+    assert_eq!(text::normalise("Gr¨obner bases"), "grobner bases");
+}

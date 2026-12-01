@@ -18,6 +18,7 @@ const AUTHORS_COMPARED: usize = 3;
 
 /// Lowercase ASCII-folded words: accents dropped, punctuation as spaces.
 pub fn normalise(s: &str) -> String {
+    let s = without_loose_accents(s);
     let folded: String = s
         .nfkd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
@@ -51,6 +52,33 @@ fn glued_initials(written: &str) -> Option<usize> {
     .then_some(n)
 }
 
+/// Accents a PDF's reader set apart from their letters, as spacing
+/// characters: "Hy¨vonsalo", "Bergst¨rom" (real-1 #1032), the diaeresis
+/// beside the letter it belongs over, not on it.
+const LOOSE_ACCENTS: &[char] = &['\u{A8}', '\u{2C6}', '\u{2C7}', '\u{2DA}', '\u{2DC}'];
+
+/// Whether `c`, at byte `at` of `s`, is a [`LOOSE_ACCENTS`] accent between
+/// two letters: part of the word, as its letter's accent is.
+fn loose_accent(s: &str, at: usize, c: char) -> bool {
+    LOOSE_ACCENTS.contains(&c)
+        && s[..at].chars().next_back().is_some_and(char::is_alphabetic)
+        && s[at + c.len_utf8()..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic)
+}
+
+/// `s` without its [`loose_accent`]s.
+fn without_loose_accents(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains(LOOSE_ACCENTS) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    s.char_indices()
+        .filter(|&(at, c)| !loose_accent(s, at, c))
+        .map(|(_, c)| c)
+        .collect()
+}
+
 /// [`normalise`]'s words, each with where it stands in `s` (a byte
 /// range, in order and not overlapping), so what surrounds a word can be
 /// read as written.
@@ -58,6 +86,9 @@ pub(super) fn spanned_words(s: &str) -> Vec<(String, Range<usize>)> {
     let mut found: Vec<(String, Range<usize>)> = Vec::new();
     let mut open = false;
     for (at, c) in s.char_indices() {
+        if loose_accent(s, at, c) {
+            continue;
+        }
         let folded: String = c
             .nfkd()
             .filter(|c| !unicode_normalization::char::is_combining_mark(*c))

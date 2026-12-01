@@ -103,3 +103,33 @@ pub fn same_work(a: &SourceRecord, b: &SourceRecord) -> bool {
     };
     same_first && near_years
 }
+
+/// Whether the claim gives an old arXiv identifier without its archive
+/// ("arXiv:0612345" for `math/0612345`, real-1 #109): the record's, written
+/// wrong. Only seven digits, as old identifiers have, not a new one's
+/// "0612.3451".
+pub(super) fn arxiv_archive_dropped(claim: &super::Claim, record: &SourceRecord) -> bool {
+    let Some(text) = claim.text.as_deref() else {
+        return false;
+    };
+    let lower = text.to_ascii_lowercase();
+    let cited: Vec<&str> = lower
+        .match_indices("arxiv:")
+        .filter_map(|(at, _)| {
+            let rest = lower[at + 6..].trim_start();
+            let digits = rest.get(..7)?;
+            let after = rest[7..].chars().next();
+            (digits.bytes().all(|b| b.is_ascii_digit())
+                && !after.is_some_and(|c| c.is_ascii_digit() || c == '.'))
+            .then_some(digits)
+        })
+        .collect();
+    !cited.is_empty()
+        && record.ids.iter().any(|id| {
+            id.kind() == IdKind::Arxiv
+                && id
+                    .to_string()
+                    .rsplit_once('/')
+                    .is_some_and(|(_, number)| cited.contains(&number))
+        })
+}

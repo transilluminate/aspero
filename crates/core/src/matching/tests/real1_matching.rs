@@ -279,6 +279,32 @@ fn a_symbols_parts_set_apart_are_not_a_broken_word() {
     );
 }
 
+/// real-1 #109: an old arXiv identifier cited without its archive
+/// ("arXiv:0612345" for math/0612345) is the record's, written wrong:
+/// plausible, the identifier to check.
+#[test]
+fn an_arxiv_identifier_without_its_archive_is_written_wrong() {
+    let r = arxiv_preprint(
+        "arXiv:math/0612345",
+        "Cluster structures and canonical bases for unipotent groups",
+        &["Christa Geller", "Bruno Leduc"],
+        2007,
+    );
+    let claim = Claim::from_text(
+        "Christa Geller and Bruno Leduc. Cluster structures and canonical bases for unipotent \
+         groups. arXiv:0612345, 2007.",
+    );
+    let a = assess(&claim, &r);
+    assert_eq!(a.ids, Agreement::Partial, "{a:?}");
+    assert!(!verified(&a) && a.confidence >= PLAUSIBLE, "{a:?}");
+    // Written whole, it's the record's.
+    let claim = Claim::from_text(
+        "Christa Geller and Bruno Leduc. Cluster structures and canonical bases for unipotent \
+         groups. arXiv:math/0612345, 2007.",
+    );
+    assert!(verified(&assess(&claim, &r)));
+}
+
 /// holdout-3 #111, wild-2 #548: a journal after a dash ("… negation
 /// reflex — Psychosis") or an identifier after a colon ("…: 2406.14737")
 /// is no subtitle.

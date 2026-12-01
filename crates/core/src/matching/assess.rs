@@ -19,7 +19,7 @@ use super::label;
 use super::mended;
 use super::preprint::{names_preprint, preprint_server, preprint_version_claimed};
 use super::record_title::record_title;
-use super::same_work::{id_agreement, same_work_id};
+use super::same_work::{arxiv_archive_dropped, id_agreement, same_work_id};
 use super::subtitle;
 use super::text::{self, Normalised, content_words, is_url, words};
 use super::titles::{self, title_similarity, unmarked};
@@ -74,6 +74,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     // (a Cochrane review's), names that version, not this one.
     let ids = match id_agreement(&claim.ids, &record.ids) {
         Agreement::Match if version::earlier_id_claimed(claim, record) => Agreement::Partial,
+        Agreement::Unknown if arxiv_archive_dropped(claim, record) => Agreement::Partial,
         agreement => agreement,
     };
     let named = matches!(ids, Agreement::Match | Agreement::Partial);

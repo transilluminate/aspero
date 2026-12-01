@@ -517,7 +517,10 @@ pub(super) fn record_kind(input: &KindInputs<'_>) -> RecordKind {
     RecordKind {
         book_cited_with_issue,
         not_the_article: journal_less || unconfirmable || book_for_article,
-        edition: work.work_type == Some(WorkType::Book)
+        // Not a book named in an article's title, the article cited in its
+        // journal (real-1 #950).
+        edition: (work.work_type == Some(WorkType::Book)
+            && !((journal_less || unconfirmable) && cites_journal))
             || (work.work_type == Some(WorkType::Chapter) && (cites_book || reprint)),
         part_for_whole: chapter_for_book || book_for_chapter || data_for_work,
         volume_for_paper,

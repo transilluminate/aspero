@@ -237,6 +237,38 @@ fn a_datasets_record_does_not_verify_a_book() {
     assert!(verified(&a), "{a:?}");
 }
 
+/// real-1 #950: a book named in an article's title, cited in its journal
+/// at a volume and pages, isn't another edition of the article.
+#[test]
+fn a_book_named_in_an_articles_title_is_not_its_edition() {
+    let mut r = record(&[], "The glass orchard", &["Rana Qadir"], 2013);
+    r.work.work_type = Some(WorkType::Book);
+    let claim = Claim::from_text(
+        "Ali, S., & Noor, B. (2022). Light and shade: A stylistic reading of Qadir's The Glass \
+         Orchard. Journal of Literary Notes, 21(1), 30-44.",
+    );
+    assert!(rejected(&assess(&claim, &r)));
+}
+
+/// real-1 #954: a chapter cited in its book, APA's way ("In A book of
+/// hours … (pp. 3-25)"), isn't a book of the chapter's title published
+/// years before.
+#[test]
+fn a_chapter_cited_in_its_book_is_not_a_book_of_its_title() {
+    let mut r = record(
+        &["isbn:9780000000002"],
+        "Lattice: Introduction",
+        &["Gilles Dumont", "Félix Garnier"],
+        1976,
+    );
+    r.work.work_type = Some(WorkType::Book);
+    let claim = Claim::from_text(
+        "Dumont, G., & Garnier, F. (1987). Introduction: Lattice. In A thousand meadows: \
+         Essays on growth (pp. 3-25). Prairie University Press.",
+    );
+    assert!(rejected(&assess(&claim, &r)));
+}
+
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's
 /// flattened markup ("IP 3", "p p") aren't a word broken at a line's end.
 #[test]

@@ -297,7 +297,8 @@ impl Claim {
 }
 
 /// Whether a reference cites a chapter in a book: "In: Jones K, ed. …",
-/// "In K. Jones (Ed.), …", "In Handbook of Sepsis, edited by …".
+/// "In K. Jones (Ed.), …", "In Handbook of Sepsis, edited by …", "In A
+/// book of hours (pp. 3-25)".
 pub(super) fn cites_chapter(text: &str) -> bool {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     tokens.iter().enumerate().any(|(i, t)| {
@@ -306,6 +307,12 @@ pub(super) fn cites_chapter(text: &str) -> bool {
                 && tokens[i + 1..]
                     .iter()
                     .any(|t| t.starts_with("(Ed") || *t == "edited"))
+            // APA's chapter in a book: "In A book of hours (pp. 3-25)".
+            || (*t == "In"
+                && i > 0
+                && tokens[i - 1].ends_with('.')
+                && tokens.get(i + 1).is_some_and(|n| n.starts_with(char::is_uppercase))
+                && tokens[i + 1..].iter().any(|t| *t == "(pp." || *t == "(p."))
     })
 }
 

@@ -663,6 +663,23 @@ dagger glued to their end, 8 are books, 4 grey literature and 2 other
 better on a harder corpus. No corpus file or API response seen in this
 round contained instruction-like text.
 
+## real-1: reference lists from published papers (2026-12-01, aspero 0.45.0 and 0.45.1)
+
+The corpora above measure the hard tail. real-1 measures **typical
+input**: reference-list entries as a PDF reader read them from 85 openly
+licensed published papers, judged against free sources (see
+[real-1.md](real-1.md)). Its "wrong" entries are the papers' own slips
+(a dropped editor, a missing journal), not near-misses of other works.
+0.45.1's fixes were tuned on it, so the 0.45.1 column is not held out.
+
+```
+real-1 (replayed from the live recording)  0.45.0             0.45.1
+real -> verified                     371/438 (84.7%)    398/438 (90.9%)    >= 85%
+real -> verified or plausible        426/438 (97.3%)    429/438 (97.9%)    >= 95%
+real -> mismatch or not_found         12/438 (2.7%)       6/438 (1.4%)     <= 3%
+wrong -> verified                       2/48 (4.2%)        3/48 (6.3%)     <= 2%
+```
+
 ## Failures (`failures.jsonl`)
 
 Every false VERIFIED from the corpus (31) and the adversarial round (48),

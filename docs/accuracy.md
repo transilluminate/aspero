@@ -174,8 +174,26 @@ recorded fixture), so it stays fixed without the network.
 
 ## Results
 
-These are the hardest cases (see the note at the top), not typical
-input.
+**Typical input: real-1 (0.45.1).** `bench/redteam/real-1.jsonl` holds
+486 reference-list entries from 85 openly licensed published papers,
+as a PDF reader read them, judged against free sources (see
+[real-1.md](../bench/redteam/real-1.md)). This is what aspero meets in
+use, not the hard tail. 0.45.1's fixes were tuned on it (a held-out
+sample is being measured):
+
+| Criterion | 0.45.0 | 0.45.1 | Target |
+|---|---|---|---|
+| Correct → `verified` | 371/438 (84.7%) | 398/438 (90.9%) | ≥ 85% |
+| Correct → `verified` or `plausible` | 426/438 (97.3%) | 429/438 (97.9%) | ≥ 95% |
+| Correct → `mismatch` or `not_found` | 12/438 (2.7%) | 6/438 (1.4%) | ≤ 3% |
+| A reference with a slip → `verified` | 2/48 | 3/48 | ≤ 2% |
+
+The three references with a slip that verify on 0.45.1 each name the
+right work with one field wrong (a running head read into the title, a
+dropped editor, a missing journal name).
+
+The rounds below are the hardest cases (see the note at the top), not
+typical input.
 
 **Round 9 (0.43.1), real model output, held out** —
 `bench/redteam/wild-6.jsonl`. It measures the hard tail on purpose, and

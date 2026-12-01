@@ -3,6 +3,50 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- References copied from a PDF match their records again where the
+  page broke their words. A word broken at a line's end ("Com-parison",
+  "fic- tion", "cor relation") counts as the record's word when the
+  record has it whole, in the title or a name ("Black-well"); a word the
+  record hyphenates and the reference doesn't ("Non-communicable") too.
+  An accent set apart from its letter ("Ramı ´rez", "Gonc¸alo",
+  "Ha ¨ kka ¨", "Rodr� ıguez") reads as the letters. Such references were
+  only plausible; now they verify. Two words a record's markup set apart
+  ("IP 3", "p p") aren't joined.
+- A family name of two names ("Lindqvist Berga") is found when a
+  reference cites one of them ("Berga, M. L."); and a trial's record
+  whose byline is its group alone ("The … Investigators",
+  "Collaborators", "Consortium") no longer counts as other authors than
+  the people a reference names. A repository's copy or a letter about
+  the trial no longer outranks the article.
+- A record that is another work under the cited one's heading is no
+  longer taken for it: the same main title with a subtitle that shares
+  none of the cited subtitle's words (another paper of a series:
+  "Prognosis and prognostic research: what, why, and how?" for "…:
+  application and impact …"), or another RFC of the same title ("RFC
+  7159" cited, RFC 8259 found). The paper whose subtitle is cited ranks
+  first; without it, the verdict is a mismatch, not a plausible match
+  naming the wrong paper.
+- A dataset's record (PsycEXTRA's, say) no longer verifies a reference
+  that names no data: a book of the same title and author ranks above
+  it, and alone it is plausible at most.
+- A book named in an article's title is no longer plausible as another
+  edition of the article cited in its journal, and a book of a
+  chapter's title is no longer taken for the chapter cited "In <book>
+  (pp. …)", APA's way.
+- An old arXiv identifier cited without its archive ("arXiv:0612345"
+  for math/0612345) is the work's identifier written wrong: plausible,
+  the identifier to check, no longer verified.
+- More journal abbreviations are their journals: one ending in a joining
+  word's abbreviation ("Curr Pharm Des"), Portuguese names' joining
+  words ("Memórias do Instituto Oswaldo Cruz"), a name before a dash and
+  a subtitle describing it ("Pflügers Archiv - European Journal of
+  Physiology"), and a hyphenated word written whole ("Eur Arch
+  Otorhinolaryngol").
+
 ## 0.45.0
 
 Added:

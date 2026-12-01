@@ -207,6 +207,26 @@ fn shortened(name: &str, parts: &[&str], authors: &[Person]) -> bool {
         })
 }
 
+/// Whether a record's byline is a study's group alone ("The EINSTEIN–PE
+/// Investigators", "… Collaborators"): it neither names nor contradicts
+/// the people a reference cites, its writing committee's. Not an
+/// organisation's own report ("World Bank Group"), which people didn't
+/// write.
+pub(super) fn group_byline(authors: &[Person]) -> bool {
+    const STUDY_GROUPS: &[&str] = &[
+        "investigators",
+        "collaborators",
+        "collaboration",
+        "consortium",
+        "trialists",
+    ];
+    !authors.is_empty()
+        && authors.iter().all(|p| {
+            p.display_name()
+                .is_some_and(|n| words(&n).iter().any(|w| STUDY_GROUPS.contains(&w.as_str())))
+        })
+}
+
 /// Whether a claimed author is an organisation ("Committee on Infectious
 /// Diseases", "EVER-ILD investigators"): neither found nor missed among a
 /// record's people.

@@ -28,6 +28,7 @@
 //!
 //! [`matching::shared_title`]: aspero_core::matching::shared_title
 
+use aspero_core::matching::PLAUSIBLE;
 use aspero_core::{
     Assessment, Claim, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId,
 };
@@ -277,25 +278,59 @@ fn settle_alternatives(claim: &Claim, report: &mut ResolveReport) -> Claim {
     let lookup = |id: &WorkId| report.lookups.iter().find(|l| l.id == *id);
     let missing = |id: &WorkId| lookup(id).is_some_and(LookupResult::is_not_found);
     let mut settled: Vec<(WorkId, WorkId)> = Vec::new();
+    // The most confident candidate's confidence among those `id` names.
+    let confidence = |id: &WorkId| {
+        report
+            .candidates
+            .iter()
+            .filter(|c| c.ids.contains(id))
+            .map(|c| c.assessment.confidence)
+            .reduce(f64::max)
+    };
     for a in &claim.alternatives {
         if missing(&a.claimed) && lookup(&a.alternative).is_some_and(|l| l.record.is_some()) {
+            settled.push((a.claimed.clone(), a.alternative.clone()));
+            continue;
+        }
+        // A DOI as read cut short at a `.` where a line break became a
+        // space, its first part another work's DOI or none (`10.1016/j` of
+        // `10.1016/j. techsoc.2021.101500`, real-1 #707), beside the
+        // reading that goes on: taken when that reading exists, or its
+        // work, found by the citation's text, matches the citation at
+        // least plausibly, and no work the DOI as read names does. (A
+        // DOI printed whole that exists, beside another reading, was
+        // meant.)
+        let extends = a
+            .alternative
+            .to_string()
+            .starts_with(&format!("{}.", a.claimed));
+        let resolves = lookup(&a.alternative).is_some_and(|l| l.record.is_some())
+            || confidence(&a.alternative).is_some_and(|c| c >= PLAUSIBLE);
+        if extends && resolves && confidence(&a.claimed).is_none_or(|c| c < PLAUSIBLE) {
             settled.push((a.claimed.clone(), a.alternative.clone()));
         }
     }
     // A DOI that doesn't exist, and a work found by the citation's text
     // whose DOI starts with it: the same DOI, cut short at a line break
-    // (#39).
+    // (#39). Or whose DOI is it without one of its hyphens: one a line
+    // break put in a word and the reading kept (`10.1161/CIRCULA-TIONAHA…`,
+    // real-1 #182).
     for id in claim
         .ids
         .iter()
         .filter(|id| id.kind() == IdKind::Doi && missing(id))
     {
         let cited = id.to_string();
-        let longer = report
-            .candidates
-            .iter()
-            .flat_map(|c| &c.ids)
-            .find(|c| c.kind() == IdKind::Doi && c.to_string().starts_with(&cited) && *c != id);
+        let unhyphenated = |doi: &str| {
+            doi.len() + 1 == cited.len()
+                && cited
+                    .match_indices('-')
+                    .any(|(at, _)| doi.starts_with(&cited[..at]) && doi.ends_with(&cited[at + 1..]))
+        };
+        let longer = report.candidates.iter().flat_map(|c| &c.ids).find(|c| {
+            let doi = c.to_string();
+            c.kind() == IdKind::Doi && (doi.starts_with(&cited) || unhyphenated(&doi)) && *c != id
+        });
         if let Some(longer) = longer
             && !settled.iter().any(|(from, _)| from == id)
         {

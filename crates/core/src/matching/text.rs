@@ -7,6 +7,7 @@ use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
 use super::caps::{EXTENDED_TITLE, SHORT_TITLE_WORDS};
+use super::slips::{glued_initials, loose_accent, without_loose_accents};
 use super::titles::{
     first_sentence, main_title, opposite, probable_title, replaced, significant_word,
     significant_words, unmarked,
@@ -18,6 +19,7 @@ const AUTHORS_COMPARED: usize = 3;
 
 /// Lowercase ASCII-folded words: accents dropped, punctuation as spaces.
 pub fn normalise(s: &str) -> String {
+    let s = without_loose_accents(s);
     let folded: String = s
         .nfkd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
@@ -41,6 +43,9 @@ pub(super) fn spanned_words(s: &str) -> Vec<(String, Range<usize>)> {
     let mut found: Vec<(String, Range<usize>)> = Vec::new();
     let mut open = false;
     for (at, c) in s.char_indices() {
+        if loose_accent(s, at, c) {
+            continue;
+        }
         let folded: String = c
             .nfkd()
             .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
@@ -191,7 +196,7 @@ pub(super) struct Normalised {
     pub(super) spans: Vec<Range<usize>>,
     /// Which words are inside a link or identifier ("10.1113/jphysiol.
     /// 1974.sp010694"): no year, journal or name is cited there.
-    linked: Vec<bool>,
+    pub(super) linked: Vec<bool>,
 }
 
 /// Where a reference's links and identifiers stand: its tokens that are a
@@ -369,7 +374,7 @@ impl Normalised {
 
     /// Whether the words `from..=to` stand in one sentence: no stop between
     /// them ("… septic shock. JAMA" runs into the journal).
-    fn one_sentence(&self, from: usize, to: usize) -> bool {
+    pub(super) fn one_sentence(&self, from: usize, to: usize) -> bool {
         (from..to).all(|i| {
             let gap = &self.raw[self.spans[i].end..self.spans[i + 1].start];
             !gap.contains(['.', '?', '!', ';'])
@@ -743,12 +748,30 @@ impl Normalised {
     /// its own (0.9), with the next authors a small bonus. Without the first
     /// author, later names count for at most half.
     pub(super) fn author_coverage(&self, families: &[String]) -> f64 {
+        let unglued = self.unglued();
+        // A family name of two names ("Lindqvist Berga", "Lopez
+        // Ortega") is cited by either, its particles aside; not an
+        // organisation's name of more words.
+        let part_cited = |f: &String| {
+            let parts: Vec<&str> = f
+                .split(' ')
+                .filter(|p| !crate::work::is_particle(p))
+                .collect();
+            parts.len() == 2
+                && parts
+                    .iter()
+                    .any(|part| part.chars().count() >= 4 && self.words.iter().any(|w| w == part))
+        };
         let present = |f: &String| {
             self.padded.contains(&format!(" {f} "))
+                || unglued
+                    .as_ref()
+                    .is_some_and(|u| u.contains(&format!(" {f} ")))
                 || self
                     .words
                     .iter()
                     .any(|w| super::authors::umlaut_spelling(w, f))
+                || part_cited(f)
         };
         let Some((first, rest)) = families.split_first() else {
             return 0.0;
@@ -762,6 +785,31 @@ impl Normalised {
             (false, 0) => 0.0,
             (false, n) => 0.5 * rest_present as f64 / n as f64,
         }
+    }
+
+    /// The words space-padded as in `padded`, but with initials a reading
+    /// ran into the family name before them split off: `Di RossiF,
+    /// BertocchiM` (real-1 #355) as "di russo f berchicci m". A word
+    /// written in lower case but for one to three capitals ending it.
+    /// `None` when no word is.
+    fn unglued(&self) -> Option<String> {
+        let mut any = false;
+        let words: Vec<String> = self
+            .words
+            .iter()
+            .zip(&self.spans)
+            .map(
+                |(word, span)| match glued_initials(&self.raw[span.clone()]) {
+                    Some(n) if n < word.len() => {
+                        any = true;
+                        let (family, initials) = word.split_at(word.len() - n);
+                        format!("{family} {initials}")
+                    }
+                    _ => word.clone(),
+                },
+            )
+            .collect();
+        any.then(|| format!(" {} ", words.join(" ")))
     }
 
     /// Whether the reference gives no title: every word is accounted for
@@ -883,6 +931,19 @@ impl Normalised {
                     && month.is_some_and(|m| (1..=12).contains(&m))
                     && !rest.starts_with(|c: char| c.is_alphanumeric() && c != 'v'))
         };
+        // A page range numbered like years, after its volume and a comma
+        // or colon ("Org. Lett. 8, 2131 – 2134", "2006;8:2131-34"): pages.
+        let between = |i: usize| self.raw[self.spans[i - 1].end..self.spans[i].start].trim();
+        let first_page = |i: usize| {
+            i > 0
+                && i + 1 < self.words.len()
+                && self.words[i - 1].len() <= 4
+                && self.words[i - 1].bytes().all(|b| b.is_ascii_digit())
+                && matches!(between(i), "," | ":")
+                && matches!(between(i + 1), "-" | "–" | "—")
+                && self.words[i + 1].bytes().all(|b| b.is_ascii_digit())
+        };
+        let paged = |i: usize| first_page(i) || (i > 0 && first_page(i - 1));
         let years = |skip: &Range<usize>| -> Vec<i16> {
             self.words
                 .iter()
@@ -893,6 +954,7 @@ impl Normalised {
                         && !skip.contains(i)
                         && !self.linked[*i]
                         && !decimal(*i)
+                        && !paged(*i)
                 })
                 .filter_map(|(_, w)| w.parse::<i16>().ok())
                 .filter(|y| PLAUSIBLE_YEARS.contains(y))

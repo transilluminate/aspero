@@ -16,6 +16,7 @@ mod claim;
 mod editions;
 mod journal;
 mod publisher;
+mod real1_reading;
 mod redteam;
 mod redteam_holdouts;
 mod redteam_round6;
@@ -187,3 +188,4 @@ fn chapter(title: &str, authors: &[&str], year: i16, book: &str) -> SourceRecord
     r.work.container_title = Some(book.into());
     r
 }
+mod real1_matching;

@@ -129,10 +129,12 @@ pub(crate) fn cites_journal_place(text: &str) -> bool {
 
 /// The reference with the spaces that styles put around their separators
 /// dropped, so each locator is one token: "2014; 370 : 1402" →
-/// "2014;370:1402", "376 (9734)" → "376(9734)".
+/// "2014;370:1402", "376 (9734)" → "376(9734)". Full-width forms, as
+/// Chinese and Japanese text sets its punctuation ("2020， 391： 122001"),
+/// are read as their ASCII.
 pub(super) fn compact(text: &str) -> String {
     let mut compact = String::with_capacity(text.len());
-    for c in text.chars() {
+    for c in text.chars().map(half_width) {
         if c.is_whitespace() && compact.ends_with([';', ':']) {
             continue;
         }
@@ -159,6 +161,16 @@ pub(super) fn compact(text: &str) -> String {
     compact
 }
 
+/// A full-width form as its ASCII ("，" → ","), and the ideographic
+/// space as a space.
+fn half_width(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        '\u{3000}' => ' ',
+        _ => c,
+    }
+}
+
 /// The first styled locator among a compacted reference's tokens, with the
 /// index of the token it starts at: what comes before it is the journal.
 pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
@@ -174,7 +186,10 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
         // MLA: volume.issue (year): page[-end], "77.4 (2005): 1321-1373".
         if let Some((head, pages)) = token.split_once(':') {
             let volume = head.rsplit(';').next().unwrap_or(head);
-            let styled = head.contains([';', '(']) || pages.contains(['-', '–', '—']);
+            // GB/T 7714's "Journal, 2020, 391: 122001": the year and its
+            // comma before.
+            let dated = i > 0 && tokens[i - 1].strip_suffix(',').is_some_and(is_year);
+            let styled = head.contains([';', '(']) || pages.contains(['-', '–', '—']) || dated;
             if styled
                 && let (Some(volume), Some(page)) = (
                     volume_number(volume).or_else(|| mla_volume(volume)),
@@ -220,13 +235,22 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
         }
         // Nature's single page, "Nature 530, 484 (2016)", only right after
         // the journal's word, abbreviated or not ("J. Org. Chem. 101, 6301
-        // (1994)").
+        // (1994)"), set off by a comma or not ("J. Phys. Chem. B, 114, 910
+        // (2008)"). Physics glues a journal's series letter to its volume:
+        // "Phys. Rev. D86, 052001 (2011)".
+        let journal_word = |t: &str| {
+            let t = t.strip_suffix(',').unwrap_or(t);
+            name_word(t.strip_suffix('.').unwrap_or(t))
+        };
         if tokens[i].ends_with(',')
-            && let Some(volume) = volume_number(token)
+            && let Some(volume) = volume_number(token).or_else(|| {
+                (i > 0 && name_word(tokens[i - 1].strip_suffix('.').unwrap_or(tokens[i - 1])))
+                    .then(|| series_volume(token))
+                    .flatten()
+            })
             && let Some((pages, year)) = next_page.and_then(|p| p.split_once('('))
             && bracketed_year(year)
-            && (ranged(pages)
-                || (i > 0 && name_word(tokens[i - 1].strip_suffix('.').unwrap_or(tokens[i - 1]))))
+            && (ranged(pages) || (i > 0 && journal_word(tokens[i - 1])))
             && let Some(page) = page_number(pages)
         {
             return Some((i, at(volume, page, pages)));
@@ -406,6 +430,13 @@ fn mla_volume(s: &str) -> Option<String> {
         .flatten()
 }
 
+/// A physics journal's volume with its series' letter ("D83" of "Phys.
+/// Rev. D83"): the number.
+fn series_volume(s: &str) -> Option<String> {
+    let number = s.strip_prefix(|c: char| c.is_ascii_uppercase())?;
+    volume_number(number)
+}
+
 /// "376" or "376(26)": the volume number.
 pub(super) fn volume_number(s: &str) -> Option<String> {
     let volume = s.split('(').next().unwrap_or(s);
@@ -573,6 +604,60 @@ mod tests {
             ("ii", "ii"),
         ] {
             assert_eq!(same_page(a, b), a.eq_ignore_ascii_case(b), "{a} {b}");
+        }
+    }
+
+    /// Title-less references (real-1 #556, #561, #667–#673, #940, #945):
+    /// physics' series letter glued to the volume, its comma after the
+    /// journal, and GB/T 7714's year before the volume, its punctuation
+    /// full-width. Invented places.
+    #[test]
+    fn untitled_physics_and_chinese_references_give_their_place() {
+        let loc = |v: &str, p: &str| (Some(v.to_owned()), Some(p.to_owned()));
+        let placed = |text: &str| {
+            let found = locator(text);
+            (found.volume, found.page)
+        };
+        for (text, place) in [
+            (
+                "[3] A. Smith et al., Phys. Rev. D84, 072006 (2012).",
+                loc("84", "072006"),
+            ),
+            (
+                "[4] B. Jones et al., Nucl. Instrum. Meth. A822, 152 (2017).",
+                loc("822", "152"),
+            ),
+            (
+                "[5] C. Lee et.al., J. Phys. Chem. B., 113, 803 (2009)",
+                loc("113", "803"),
+            ),
+            (
+                "[6] D. Wu, Biochim. Biophys. Acta – Biomembranes, 1667, 63 (2005)",
+                loc("1667", "63"),
+            ),
+            (
+                "［9］ Li Q， Wang D， et al. J Hazard Mater， 2021， 424： 127147",
+                loc("424", "127147"),
+            ),
+            (
+                "［10］ Zhao Y， Chen K. Environ Sci Technol， 2023， 57（27）： 12401",
+                loc("57", "12401"),
+            ),
+            (
+                "［15］ Sun R， Hu Y. Int J Environ Res Public Health， 2009， 6 （3）： 98",
+                loc("6", "98"),
+            ),
+        ] {
+            assert_eq!(placed(text), place, "{text}");
+        }
+        // A letter and number not after a journal's word, a time of day
+        // after a year without its comma, no bracketed year: no place.
+        for text in [
+            "Smith J, see D86, 052001 (2011).",
+            "Meeting, 2021 at 10:30",
+            "Phys. Rev. D86, 052001.",
+        ] {
+            assert_eq!(placed(text), (None, None), "{text}");
         }
     }
 

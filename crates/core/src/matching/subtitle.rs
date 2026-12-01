@@ -1,7 +1,9 @@
 //! Another work under one heading: a reference giving a record's main
 //! title, then a subtitle of its own ("Prognosis and prognostic research:
-//! application and impact …" for "…: what, why, and how?").
+//! application and impact …" for "…: what, why, and how?"); or another
+//! number of a numbered series ("RFC 7159" for RFC 8259).
 
+use super::Claim;
 use super::authors::near;
 use super::text::{Normalised, content_words, normalise, words};
 use super::titles::{main_title, unmarked};
@@ -60,4 +62,41 @@ pub(super) fn other_subtitle(text: &Normalised, title: &str) -> bool {
                     .iter()
                     .all(|w| !own.iter().any(|o| o == w || near(o, w)))
         })
+}
+
+/// Whether the claim cites a Request for Comments by its number ("RFC
+/// 7159", ".../html/rfc7159") and the record is another of them: RFCs
+/// obsoleted by a later one keep their title (RFC 8259 is "The JavaScript
+/// Object Notation (JSON) Data Interchange Format", as 7159 and 7158 are).
+pub(super) fn other_number(claim: &Claim, record: &crate::record::SourceRecord) -> bool {
+    let number = |s: &str| -> Option<String> {
+        let at = s.find("rfc")? + 3;
+        let digits: String = s[at..]
+            .trim_start_matches([' ', '-'])
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        (!digits.is_empty()).then_some(digits)
+    };
+    let Some(own) = record.ids.iter().find_map(|id| {
+        id.to_string()
+            .strip_prefix("doi:10.17487/")
+            .and_then(number)
+    }) else {
+        return false;
+    };
+    let text = claim
+        .text
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut cited = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("rfc") {
+        if let Some(n) = number(&rest[at..]) {
+            cited.push(n);
+        }
+        rest = &rest[at + 3..];
+    }
+    !cited.is_empty() && !cited.contains(&own)
 }

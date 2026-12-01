@@ -302,6 +302,8 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
             .then_some(false),
         _ => None,
     };
+    // Or another number of a numbered series cited ("RFC 7159" for 8259).
+    let reworded = reworded.or_else(|| subtitle::other_number(claim, record).then_some(true));
     let substituted = reworded.is_some();
     // Or cut off, not at a subtitle (`Normalised::cut_off`, wild-5 #353,
     // #762): the words dropped may be what the work found.

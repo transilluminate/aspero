@@ -6,6 +6,7 @@
 
 use super::super::mended::{detached_accents_out, rejoin_broken};
 use super::*;
+use crate::work::WorkType;
 
 fn verified(a: &Assessment) -> bool {
     a.confidence >= VERIFIED
@@ -185,6 +186,31 @@ fn a_main_title_with_another_subtitle_is_another_work_of_the_series() {
     // The main title alone cited stays partly the record's.
     let claim = Claim::from_text("Tellez R, Ward J. Fracture care in practice. BMJ 2011;342.");
     assert!(!rejected(&assess(&claim, &sibling)));
+}
+
+/// real-1 #334: an RFC cited by its number is not another RFC of the same
+/// title (an obsoleted one's successor keeps it).
+#[test]
+fn another_rfc_of_the_same_title_is_another_document() {
+    let rfc = |n: &str, year| {
+        let mut r = record(
+            &[&format!("10.17487/rfc{n}")],
+            "The Example Object Notation Data Interchange Format",
+            &[],
+            year,
+        );
+        r.work.work_type = Some(WorkType::Report);
+        r
+    };
+    let claim = Claim::from_text(
+        "Doe, T. The Example Object Notation Data Interchange Format. Available online: \
+         https://tools.ietf.org/html/rfc9001 (accessed on 2 May 2016).",
+    );
+    let a = assess(&claim, &rfc("9002", 2016));
+    assert_eq!(a.title.agreement, Agreement::Mismatch, "{a:?}");
+    assert!(rejected(&a), "{a:?}");
+    let a = assess(&claim, &rfc("9001", 2016));
+    assert_eq!(a.title.agreement, Agreement::Match, "{a:?}");
 }
 
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's

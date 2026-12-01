@@ -16,6 +16,7 @@ mod claim;
 mod editions;
 mod journal;
 mod publisher;
+mod real1_reading;
 mod redteam;
 mod redteam_holdouts;
 mod redteam_round6;

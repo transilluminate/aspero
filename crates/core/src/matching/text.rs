@@ -34,6 +34,23 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() && c != '\u{2bc}'
 }
 
+/// How many capitals end `written`, a name with initials run into it
+/// ("RossiF", "LeeKW", "ChenXY"): one to three ASCII capitals after a
+/// lowercase letter, the word before them capitalised and at least two
+/// letters long.
+fn glued_initials(written: &str) -> Option<usize> {
+    let n = written.len()
+        - written
+            .trim_end_matches(|c: char| c.is_ascii_uppercase())
+            .len();
+    let stem = &written[..written.len() - n];
+    ((1..=3).contains(&n)
+        && stem.chars().count() >= 2
+        && stem.starts_with(char::is_uppercase)
+        && stem.chars().skip(1).all(char::is_lowercase))
+    .then_some(n)
+}
+
 /// [`normalise`]'s words, each with where it stands in `s` (a byte
 /// range, in order and not overlapping), so what surrounds a word can be
 /// read as written.
@@ -743,8 +760,12 @@ impl Normalised {
     /// its own (0.9), with the next authors a small bonus. Without the first
     /// author, later names count for at most half.
     pub(super) fn author_coverage(&self, families: &[String]) -> f64 {
+        let unglued = self.unglued();
         let present = |f: &String| {
             self.padded.contains(&format!(" {f} "))
+                || unglued
+                    .as_ref()
+                    .is_some_and(|u| u.contains(&format!(" {f} ")))
                 || self
                     .words
                     .iter()
@@ -762,6 +783,31 @@ impl Normalised {
             (false, 0) => 0.0,
             (false, n) => 0.5 * rest_present as f64 / n as f64,
         }
+    }
+
+    /// The words space-padded as in `padded`, but with initials a reading
+    /// ran into the family name before them split off: `Di RossiF,
+    /// BertocchiM` (real-1 #355) as "di russo f berchicci m". A word
+    /// written in lower case but for one to three capitals ending it.
+    /// `None` when no word is.
+    fn unglued(&self) -> Option<String> {
+        let mut any = false;
+        let words: Vec<String> = self
+            .words
+            .iter()
+            .zip(&self.spans)
+            .map(
+                |(word, span)| match glued_initials(&self.raw[span.clone()]) {
+                    Some(n) if n < word.len() => {
+                        any = true;
+                        let (family, initials) = word.split_at(word.len() - n);
+                        format!("{family} {initials}")
+                    }
+                    _ => word.clone(),
+                },
+            )
+            .collect();
+        any.then(|| format!(" {} ", words.join(" ")))
     }
 
     /// Whether the reference gives no title: every word is accounted for

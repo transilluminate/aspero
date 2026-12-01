@@ -312,18 +312,25 @@ fn settle_alternatives(claim: &Claim, report: &mut ResolveReport) -> Claim {
     }
     // A DOI that doesn't exist, and a work found by the citation's text
     // whose DOI starts with it: the same DOI, cut short at a line break
-    // (#39).
+    // (#39). Or whose DOI is it without one of its hyphens: one a line
+    // break put in a word and the reading kept (`10.1161/CIRCULA-TIONAHA…`,
+    // real-1 #182).
     for id in claim
         .ids
         .iter()
         .filter(|id| id.kind() == IdKind::Doi && missing(id))
     {
         let cited = id.to_string();
-        let longer = report
-            .candidates
-            .iter()
-            .flat_map(|c| &c.ids)
-            .find(|c| c.kind() == IdKind::Doi && c.to_string().starts_with(&cited) && *c != id);
+        let unhyphenated = |doi: &str| {
+            doi.len() + 1 == cited.len()
+                && cited
+                    .match_indices('-')
+                    .any(|(at, _)| doi.starts_with(&cited[..at]) && doi.ends_with(&cited[at + 1..]))
+        };
+        let longer = report.candidates.iter().flat_map(|c| &c.ids).find(|c| {
+            let doi = c.to_string();
+            c.kind() == IdKind::Doi && (doi.starts_with(&cited) || unhyphenated(&doi)) && *c != id
+        });
         if let Some(longer) = longer
             && !settled.iter().any(|(from, _)| from == id)
         {

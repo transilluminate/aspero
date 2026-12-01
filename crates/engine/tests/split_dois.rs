@@ -1,6 +1,7 @@
 //! `verify` of a citation whose DOI a PDF's reader broke: a line break
 //! read as a space after a `.`, its first part another work's DOI
-//! (real-1 #707, #1095, #1136). Invented citations of the same shapes.
+//! (real-1 #707, #1095, #1136), or a line-break hyphen kept inside it
+//! (real-1 #182). Invented citations of the same shapes.
 
 mod common;
 
@@ -104,4 +105,38 @@ async fn a_split_doi_joined_to_another_work_is_still_wrong() {
     let crossref = Arc::new(Scripted::new("crossref").with(vec![junk()]));
     let v = engine(vec![crossref]).verify(&claim, 5).await;
     assert_ne!(v.verdict, Verdict::Verified, "{}", v.reason_text);
+}
+
+#[tokio::test]
+async fn a_doi_with_a_line_break_hyphen_kept_is_the_work_without_it() {
+    // real-1 #182: `CIRCULA-TIONAHA`, the hyphen a line break put in.
+    let claim = Claim::from_text(format!("{CITED} DOI: 10.1016/J.TECH-SOC.2021.101500"));
+    let crossref = Arc::new(
+        Scripted::new("crossref")
+            .matcher(vec![heat()])
+            .with(vec![heat()]),
+    );
+    let v = engine(vec![crossref]).verify(&claim, 5).await;
+    assert_eq!(
+        v.verdict,
+        Verdict::Verified,
+        "{:?}: {}",
+        v.reason,
+        v.reason_text
+    );
+    // A DOI differing otherwise is still another.
+    let claim = Claim::from_text(format!("{CITED} DOI: 10.1016/j.tech-soc.2021.101509"));
+    let crossref = Arc::new(
+        Scripted::new("crossref")
+            .matcher(vec![heat()])
+            .with(vec![heat()]),
+    );
+    let v = engine(vec![crossref]).verify(&claim, 5).await;
+    assert_eq!(
+        v.verdict,
+        Verdict::Mismatch,
+        "{:?}: {}",
+        v.reason,
+        v.reason_text
+    );
 }

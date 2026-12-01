@@ -75,7 +75,9 @@ impl Mention {
         }
         joined.push_str(rest);
         if !broken {
-            return self.continued(text, written);
+            return self
+                .continued(text, written)
+                .or_else(|| self.spaced(text, written));
         }
         let joined: String = joined.split_whitespace().collect::<Vec<_>>().join(" ");
         let id: WorkId = scan_clean(&joined)
@@ -116,6 +118,49 @@ impl Mention {
         let joined = format!("{}{token}", written.trim_end_matches(['.', ',', ';']));
         let id = WorkId::parse_as(IdKind::Doi, &joined).ok()?;
         (id != self.id).then_some(id)
+    }
+
+    /// The DOI `written` continued on its line after a space, where a
+    /// line break was read as one (real-1 #707, #1095): it ends in a `.`
+    /// the cleaning dropped (`10.1016/j. techsoc.2021.101500`,
+    /// `10.1073/pnas. 0711034104`), and the words after it hold only what
+    /// a suffix does, each but the last ending in `.` too (`10.1016/j.
+    /// humimm. 2012.04.026`), the first in lower case or a digit (or in
+    /// capitals after capitals) and the last with a digit, as a DOI's end
+    /// has. At most three words.
+    fn spaced(&self, text: &str, written: &str) -> Option<WorkId> {
+        let rest = text.get(self.span.end..)?.strip_prefix('.')?;
+        let line = rest.split('\n').next().unwrap_or(rest);
+        if !line.starts_with([' ', '\t']) {
+            return None;
+        }
+        let capitals = written.ends_with(|c: char| c.is_ascii_uppercase());
+        let mut joined = format!("{written}.");
+        for (k, word) in line.split_whitespace().take(3).enumerate() {
+            let token = clean_pasted(word);
+            let starts = |c: char| {
+                c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || (c.is_ascii_uppercase() && (k > 0 || capitals))
+            };
+            let suffix = |c: char| c.is_ascii_alphanumeric() || "._-()/".contains(c);
+            if !token.starts_with(starts)
+                || !token.chars().all(suffix)
+                || crate::references::key_label(word)
+            {
+                return None;
+            }
+            joined.push_str(token);
+            if token.contains(|c: char| c.is_ascii_digit()) {
+                let id = WorkId::parse_as(IdKind::Doi, &joined).ok()?;
+                return (id != self.id).then_some(id);
+            }
+            if !word.ends_with('.') {
+                return None;
+            }
+            joined.push('.');
+        }
+        None
     }
 }
 
@@ -976,6 +1021,52 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    /// real-1 #131, #707, #1095, #1136: a line break inside a DOI read as
+    /// a space, after a `.` (invented DOIs).
+    #[test]
+    fn dois_split_by_a_space_after_a_dot_have_the_joined_alternative() {
+        let alternative = |text: &str| {
+            let m = &scan(text)[0];
+            m.alternative(text).map(|id| id.to_string())
+        };
+        for (text, joined) in [
+            (
+                "Soc. 72:1. doi: 10.1016/j. techsoc.2021.10216",
+                "doi:10.1016/j.techsoc.2021.10216",
+            ),
+            (
+                "(doi:10.1073/pnas. 0711034104)",
+                "doi:10.1073/pnas.0711034104",
+            ),
+            (
+                "(doi:10.1103/PhysRevE. 68.026114)",
+                "doi:10.1103/physreve.68.026114",
+            ),
+            (
+                "DOI: 10.1016/j. humimm. 2012.04.026.",
+                "doi:10.1016/j.humimm.2012.04.026",
+            ),
+            (
+                "https://doi.org/10.1097/01. brs.0000251751.20508.85.",
+                "doi:10.1097/01.brs.0000251751.20508.85",
+            ),
+        ] {
+            assert_eq!(alternative(text).as_deref(), Some(joined), "{text}");
+        }
+        // A sentence after the DOI, a word without a digit, the next
+        // reference or a label: none.
+        for text in [
+            "doi:10.1016/j.cell.2020.01.001. Epub 2020 Jan 5.",
+            "doi:10.1016/j.cell.2020.01.001. See also 12.",
+            "doi:10.1016/j.cell.2020.01.001. 2020;5:12",
+            "doi:10.1016/j.cell.2020.01.001.\n21. Smith J.",
+            "doi:10.1016/j.cell.2020.01.001. PMID: 31",
+            "doi:10.1016/j.cell.2020.01.001 2020",
+        ] {
+            assert_eq!(alternative(text), None, "{text}");
+        }
     }
 
     #[test]

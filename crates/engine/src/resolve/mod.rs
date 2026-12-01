@@ -28,6 +28,7 @@
 //!
 //! [`matching::shared_title`]: aspero_core::matching::shared_title
 
+use aspero_core::matching::PLAUSIBLE;
 use aspero_core::{
     Assessment, Claim, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId,
 };
@@ -277,8 +278,35 @@ fn settle_alternatives(claim: &Claim, report: &mut ResolveReport) -> Claim {
     let lookup = |id: &WorkId| report.lookups.iter().find(|l| l.id == *id);
     let missing = |id: &WorkId| lookup(id).is_some_and(LookupResult::is_not_found);
     let mut settled: Vec<(WorkId, WorkId)> = Vec::new();
+    // The most confident candidate's confidence among those `id` names.
+    let confidence = |id: &WorkId| {
+        report
+            .candidates
+            .iter()
+            .filter(|c| c.ids.contains(id))
+            .map(|c| c.assessment.confidence)
+            .reduce(f64::max)
+    };
     for a in &claim.alternatives {
         if missing(&a.claimed) && lookup(&a.alternative).is_some_and(|l| l.record.is_some()) {
+            settled.push((a.claimed.clone(), a.alternative.clone()));
+            continue;
+        }
+        // A DOI as read cut short at a `.` where a line break became a
+        // space, its first part another work's DOI or none (`10.1016/j` of
+        // `10.1016/j. techsoc.2021.101500`, real-1 #707), beside the
+        // reading that goes on: taken when that reading exists, or its
+        // work, found by the citation's text, matches the citation at
+        // least plausibly, and no work the DOI as read names does. (A
+        // DOI printed whole that exists, beside another reading, was
+        // meant.)
+        let extends = a
+            .alternative
+            .to_string()
+            .starts_with(&format!("{}.", a.claimed));
+        let resolves = lookup(&a.alternative).is_some_and(|l| l.record.is_some())
+            || confidence(&a.alternative).is_some_and(|c| c >= PLAUSIBLE);
+        if extends && resolves && confidence(&a.claimed).is_none_or(|c| c < PLAUSIBLE) {
             settled.push((a.claimed.clone(), a.alternative.clone()));
         }
     }

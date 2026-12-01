@@ -16,6 +16,7 @@ use super::claim::{byline, cites_chapter, title_region, untitled_byline};
 use super::derivative::{self, WorkKind, record_derivative_kind};
 use super::edition;
 use super::label;
+use super::mended;
 use super::preprint::{names_preprint, preprint_server, preprint_version_claimed};
 use super::record_title::record_title;
 use super::same_work::{id_agreement, same_work_id};
@@ -43,32 +44,28 @@ const QUOTED_TITLE_SHARE: f64 = 2.0 / 3.0;
 #[allow(clippy::too_many_lines)]
 pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     let work = &record.work;
-    // A BibTeX entry's accents read as letters (`Veli{\v{c}}kovi{\'c}`);
-    // acronyms of the record's title's words read as its words ("LLMs").
-    let text = claim.text.as_deref().map(|t| {
-        let t = if t.trim_start().starts_with('@') {
-            publication::delatex(t)
-        } else {
-            t.to_owned()
-        };
-        let t = work
-            .title
-            .as_deref()
-            .and_then(|title| super::acronyms::expand_acronyms(&t, title))
-            .unwrap_or(t);
-        Normalised::new(&t)
-    });
+    // The reference's text and the record's title, each mended against
+    // the other ([`mended`]).
+    let text = claim
+        .text
+        .as_deref()
+        .map(|t| Normalised::new(&mended::claim_text(t, work)));
     // A placeholder record's "title" may be a URL (a registration agency's
     // notice page): no title at all.
     // Markup and a record's furniture the citation doesn't give taken out
     // ("tt¯H", ", 14th Edition", "(Verso Classics, 10)").
     let work_title = work.title.as_deref().filter(|t| !is_url(t)).map(|t| {
         let cited = claim.title.as_deref().or(claim.text.as_deref());
-        record_title(
+        let t = record_title(
             t,
             cited.unwrap_or_default(),
             work.work_type == Some(WorkType::Book),
-        )
+        );
+        let cited = claim
+            .title
+            .as_deref()
+            .or(text.as_ref().map(|x| x.raw.as_str()));
+        mended::record_title(t, cited)
     });
     // A claimed identifier names the work, even beside another (a PMID)
     // that is another's: identified, though not confirmed (#148).
@@ -90,10 +87,14 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
 
     // A BibTeX entry's title is the title cited, not words elsewhere in it
     // (a booktitle that is a proceedings' title).
-    let claimed_title = claim.title.clone().or_else(|| {
-        text.as_ref()
-            .and_then(|t| publication::bibtex_field(&t.raw, "title"))
-    });
+    let claimed_title = claim
+        .title
+        .as_deref()
+        .map(|claimed| mended::claimed_title(claimed, work))
+        .or_else(|| {
+            text.as_ref()
+                .and_then(|t| publication::bibtex_field(&t.raw, "title"))
+        });
     let title = match (&claimed_title, &work_title, &text) {
         (Some(claimed), Some(actual), _) => FieldCheck::scored(title_similarity(claimed, actual)),
         // A title quoted that is the work's main title with one word put

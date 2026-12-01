@@ -43,6 +43,8 @@
 //! - `derivative.rs`: replies, corrections and notices about a work.
 //! - `same_work.rs`: identifier agreement, and whether two records are one
 //!   work.
+//! - `subtitle.rs`: a record's main title cited with a subtitle of the
+//!   reference's own: another work under one heading.
 //! - `title_layout.rs`: a book's reference around its title: a
 //!   publisher's name, notes of an editor or translator, a byline's
 //!   initials; and "Name, Title, Publisher, City Year" references.
@@ -68,6 +70,7 @@ mod preprint;
 mod publisher;
 mod record_title;
 mod same_work;
+mod subtitle;
 mod text;
 mod title_layout;
 mod titles;

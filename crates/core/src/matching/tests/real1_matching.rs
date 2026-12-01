@@ -11,6 +11,10 @@ fn verified(a: &Assessment) -> bool {
     a.confidence >= VERIFIED
 }
 
+fn rejected(a: &Assessment) -> bool {
+    a.confidence < PLAUSIBLE
+}
+
 /// real-1 #125, #299, #1240: a word broken at a line's end, its hyphen
 /// kept ("Com-parison", "Lin-ear", "Me-diated") or a space left ("cor
 /// relation"), is the record's word.
@@ -147,6 +151,42 @@ fn a_groups_byline_neither_names_nor_contradicts_the_people_cited() {
     assert!(verified(&a), "{a:?}");
 }
 
+/// real-1 #439, #83, #190: a record's main title cited with a subtitle of
+/// the reference's own, none of the record's words, is another work under
+/// one heading (a paper of a series); the one whose subtitle is cited
+/// matches.
+#[test]
+fn a_main_title_with_another_subtitle_is_another_work_of_the_series() {
+    let at = ("BMJ", "342", "b375");
+    let sibling = placed(
+        &["10.1000/bmj.b375"],
+        "Fracture care in practice: what, why, and how?",
+        &["Rosa Tellez", "Jon Ward"],
+        2011,
+        at,
+    );
+    let cited = placed(
+        &["10.1000/bmj.b606"],
+        "Fracture care in practice: application and impact of splinting rules in clinics",
+        &["Rosa Tellez", "Jon Ward"],
+        2011,
+        ("BMJ", "342", "b606"),
+    );
+    let claim = Claim::from_text(
+        "Tellez R, Ward J: Fracture care in practice: application and impact of splinting rules \
+         in clinics. BMJ 2011, 342:2210–2214.",
+    );
+    let a = assess(&claim, &sibling);
+    assert_eq!(a.title.agreement, Agreement::Mismatch, "{a:?}");
+    assert!(rejected(&a), "{a:?}");
+    let a = assess(&claim, &cited);
+    assert_eq!(a.title.agreement, Agreement::Match, "{a:?}");
+    assert!(a.confidence >= PLAUSIBLE, "{a:?}");
+    // The main title alone cited stays partly the record's.
+    let claim = Claim::from_text("Tellez R, Ward J. Fracture care in practice. BMJ 2011;342.");
+    assert!(!rejected(&assess(&claim, &sibling)));
+}
+
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's
 /// flattened markup ("IP 3", "p p") aren't a word broken at a line's end.
 #[test]
@@ -155,6 +195,23 @@ fn a_symbols_parts_set_apart_are_not_a_broken_word() {
         rejoin_broken("the IP 3 receptor in p p collisions", "IP3 pp"),
         None
     );
+}
+
+/// holdout-3 #111, wild-2 #548: a journal after a dash ("… negation
+/// reflex — Psychosis") or an identifier after a colon ("…: 2406.14737")
+/// is no subtitle.
+#[test]
+fn a_journal_or_an_identifier_after_the_main_title_is_no_subtitle() {
+    let r = record(
+        &[],
+        "Resist the denial habit: lessons from the clinic",
+        &["Ann Arnold", "Vera Vakh"],
+        2016,
+    );
+    let claim = Claim::from_text("Arnold and Vakh (2016) — Resist the denial habit — Psychosis.");
+    assert_ne!(assess(&claim, &r).title.agreement, Agreement::Mismatch);
+    let claim = Claim::from_text("Arnold et al., Resist the denial habit: 2406.14737");
+    assert_ne!(assess(&claim, &r).title.agreement, Agreement::Mismatch);
 }
 
 /// holdout-4 #1054: an organisation's name isn't a family name of two

@@ -191,7 +191,7 @@ pub(super) struct Normalised {
     pub(super) spans: Vec<Range<usize>>,
     /// Which words are inside a link or identifier ("10.1113/jphysiol.
     /// 1974.sp010694"): no year, journal or name is cited there.
-    linked: Vec<bool>,
+    pub(super) linked: Vec<bool>,
 }
 
 /// Where a reference's links and identifiers stand: its tokens that are a
@@ -369,7 +369,7 @@ impl Normalised {
 
     /// Whether the words `from..=to` stand in one sentence: no stop between
     /// them ("… septic shock. JAMA" runs into the journal).
-    fn one_sentence(&self, from: usize, to: usize) -> bool {
+    pub(super) fn one_sentence(&self, from: usize, to: usize) -> bool {
         (from..to).all(|i| {
             let gap = &self.raw[self.spans[i].end..self.spans[i + 1].start];
             !gap.contains(['.', '?', '!', ';'])

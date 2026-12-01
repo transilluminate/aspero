@@ -20,6 +20,7 @@ use super::mended;
 use super::preprint::{names_preprint, preprint_server, preprint_version_claimed};
 use super::record_title::record_title;
 use super::same_work::{id_agreement, same_work_id};
+use super::subtitle;
 use super::text::{self, Normalised, content_words, is_url, words};
 use super::titles::{self, title_similarity, unmarked};
 use super::venue;
@@ -290,9 +291,10 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
                         .then_some(false)
                 })
         }
-        (Some(actual), Some(text)) if found && main_only && claim.title.is_none() => {
-            text.substitutes_in(actual)
-        }
+        // Or a subtitle of its own after it (`subtitle.rs`, real-1 #439).
+        (Some(actual), Some(text)) if found && main_only && claim.title.is_none() => text
+            .substitutes_in(actual)
+            .or_else(|| subtitle::other_subtitle(text, actual).then_some(true)),
         (Some(actual), _) if found => claim
             .title
             .as_deref()

@@ -3,6 +3,30 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A DOI split by a space after a dot, where a PDF's line break was read
+  as one (`10.1016/j. techsoc.2021.101500`), is read whole. The part
+  before the space is often a DOI of its own, so such a citation was
+  called a mismatch; the joined DOI is now taken when it exists, or when
+  the work found by the citation's text has it and matches. A DOI
+  printed whole that exists is still taken as meant.
+- A DOI that doesn't exist because a line-break hyphen was kept inside
+  it (`10.1161/CIRCULA-TIONAHA.115.012345`) is the DOI of the work found
+  by the citation's text when that is the same DOI without the hyphen.
+- References without a title are found by their place in more styles:
+  physics' series letter on the volume ("Phys. Rev. D86, 052001
+  (2011)"), a comma after the journal ("J. Phys. Chem. B., 114, 910
+  (2008)"), and Chinese GB/T 7714's year before the volume ("J Hazard
+  Mater, 2020, 391: 122001"), full-width punctuation included.
+- A family name with its initials run in ("Di RossiF, BertocchiM") still
+  names its author, and an accent a PDF set beside its letter
+  ("Hy¨vonsalo") no longer splits the name.
+- Four-digit pages after a volume ("Org. Lett. 8, 2131 – 2134") are no
+  longer read as the years cited.
+
 ## 0.45.0
 
 Added:

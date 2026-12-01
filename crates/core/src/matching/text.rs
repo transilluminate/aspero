@@ -743,12 +743,26 @@ impl Normalised {
     /// its own (0.9), with the next authors a small bonus. Without the first
     /// author, later names count for at most half.
     pub(super) fn author_coverage(&self, families: &[String]) -> f64 {
+        // A family name of two names ("Lindqvist Berga", "Lopez
+        // Ortega") is cited by either, its particles aside; not an
+        // organisation's name of more words.
+        let part_cited = |f: &String| {
+            let parts: Vec<&str> = f
+                .split(' ')
+                .filter(|p| !crate::work::is_particle(p))
+                .collect();
+            parts.len() == 2
+                && parts
+                    .iter()
+                    .any(|part| part.chars().count() >= 4 && self.words.iter().any(|w| w == part))
+        };
         let present = |f: &String| {
             self.padded.contains(&format!(" {f} "))
                 || self
                     .words
                     .iter()
                     .any(|w| super::authors::umlaut_spelling(w, f))
+                || part_cited(f)
         };
         let Some((first, rest)) = families.split_first() else {
             return 0.0;

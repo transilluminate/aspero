@@ -101,6 +101,31 @@ fn an_accent_set_apart_from_its_letter_is_read_as_the_letters() {
     assert!(verified(&a), "{a:?}");
 }
 
+/// real-1 #425: a family name of two names ("Lindqvist Berga") cited by
+/// its last: the article's record, not a repository's copy of it whose
+/// byline reads the name whole, ranks first.
+#[test]
+fn a_family_name_of_two_names_is_cited_by_either() {
+    let mut r = placed(
+        &["10.1000/journal.pone.0170001"],
+        "Screening for reading difficulty with eye movements",
+        &[],
+        2016,
+        ("PLOS ONE", "12", "e0170001"),
+    );
+    r.work.authors = vec![
+        Person::new("Maja", "Lindqvist Berga"),
+        Person::new("Gustaf", "Öqvist Seimyr"),
+    ];
+    let claim = Claim::from_text(
+        "Berga, M. L. et al. Screening for reading difficulty with eye movements. PLOS ONE \
+         12, e0170001 (2017).",
+    );
+    let a = assess(&claim, &r);
+    assert_eq!(a.authors.agreement, Agreement::Match, "{a:?}");
+    assert!(verified(&a), "{a:?}");
+}
+
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's
 /// flattened markup ("IP 3", "p p") aren't a word broken at a line's end.
 #[test]
@@ -108,6 +133,22 @@ fn a_symbols_parts_set_apart_are_not_a_broken_word() {
     assert_eq!(
         rejoin_broken("the IP 3 receptor in p p collisions", "IP3 pp"),
         None
+    );
+}
+
+/// holdout-4 #1054: an organisation's name isn't a family name of two
+/// names, found by any of its words.
+#[test]
+fn an_organisations_name_is_not_a_family_name_of_two_names() {
+    let mut editorial = record(&[], "Teen vaping: a sweet target", &[], 2023);
+    editorial.work.authors = vec![Person::new("The", "Lancet Child & Adolescent Health")];
+    let claim = Claim::from_text(
+        "Quill, F. (2023). Teen vaping and school absence: findings from the child health \
+         survey. Adolescent Institute.",
+    );
+    assert_ne!(
+        assess(&claim, &editorial).authors.agreement,
+        Agreement::Match
     );
 }
 

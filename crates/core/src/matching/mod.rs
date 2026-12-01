@@ -64,6 +64,7 @@ mod preprint;
 mod publisher;
 mod record_title;
 mod same_work;
+mod slips;
 mod text;
 mod title_layout;
 mod titles;

@@ -213,6 +213,30 @@ fn another_rfc_of_the_same_title_is_another_document() {
     assert_eq!(a.title.agreement, Agreement::Match, "{a:?}");
 }
 
+/// real-1 #320: a dataset's record of a book's title and author (a talk
+/// on the book, kept as data) doesn't verify the book; a reference to
+/// data does.
+#[test]
+fn a_datasets_record_does_not_verify_a_book() {
+    let mut r = record(
+        &["10.1000/e412952005-009"],
+        "On The Example Instinct",
+        &["Stella A. Pinto"],
+        1994,
+    );
+    r.work.work_type = Some(WorkType::Dataset);
+    let a = assess(
+        &Claim::from_text("Pinto, S. (1994). The example instinct. Harbour Perennial"),
+        &r,
+    );
+    assert!(!verified(&a) && a.confidence >= PLAUSIBLE, "{a:?}");
+    let a = assess(
+        &Claim::from_text("Pinto, S. (1994). On the example instinct [Data set]. Harbour."),
+        &r,
+    );
+    assert!(verified(&a), "{a:?}");
+}
+
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's
 /// flattened markup ("IP 3", "p p") aren't a word broken at a line's end.
 #[test]

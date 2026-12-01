@@ -339,6 +339,33 @@ pub(super) struct KindInputs<'a> {
     pub(super) actual_years: &'a [i16],
 }
 
+/// Words a reference to data gives: what it is, where it's kept.
+const DATA_WORDS: &[&str] = &[
+    "data",
+    "dataset",
+    "datasets",
+    "database",
+    "databases",
+    "corpus",
+    "corpora",
+    "repository",
+    "zenodo",
+    "figshare",
+    "dryad",
+    "dataverse",
+    "pangaea",
+    "ldc",
+    "version",
+    "software",
+    "code",
+    "github",
+    "archive",
+    "collection",
+    "survey",
+    "census",
+    "registry",
+];
+
 /// What [`record_kind`] decides: facts about the record's kind against
 /// the work cited, which [`super::assess()`] caps or floors in its order.
 pub(super) struct RecordKind {
@@ -349,7 +376,8 @@ pub(super) struct RecordKind {
     pub(super) not_the_article: bool,
     /// A book, or a chapter that may be another edition of the work cited.
     pub(super) edition: bool,
-    /// A chapter cited as its book, or a book with a chapter of it quoted.
+    /// A chapter cited as its book, or a book with a chapter of it quoted;
+    /// or a dataset's record for a work cited as no data.
     pub(super) part_for_whole: bool,
     /// A proceedings' own record, cited at a paper's page.
     pub(super) volume_for_paper: bool,
@@ -479,12 +507,19 @@ pub(super) fn record_kind(input: &KindInputs<'_>) -> RecordKind {
                 })
             }))
         && !named;
+    // A dataset's record for a reference that names no data (PsycEXTRA's
+    // "dataset" of a talk on a book, for the book; real-1 #320): the
+    // record holds something else of the work's title and author. Not
+    // when the claim's identifier names it.
+    let data_for_work = work.work_type == Some(WorkType::Dataset)
+        && !named
+        && text.is_some_and(|t| !t.words.iter().any(|w| DATA_WORDS.contains(&w.as_str())));
     RecordKind {
         book_cited_with_issue,
         not_the_article: journal_less || unconfirmable || book_for_article,
         edition: work.work_type == Some(WorkType::Book)
             || (work.work_type == Some(WorkType::Chapter) && (cites_book || reprint)),
-        part_for_whole: chapter_for_book || book_for_chapter,
+        part_for_whole: chapter_for_book || book_for_chapter || data_for_work,
         volume_for_paper,
     }
 }

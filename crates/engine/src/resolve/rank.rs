@@ -16,7 +16,10 @@ const SITE_MARGIN: f64 = 0.05;
 
 /// Most confident first; on a tie the one confirming more of the journal,
 /// volume and page the claim cites (the article over a copy that can't
-/// check them), then the earliest-published (an original precedes its
+/// check them), then, of two confirming part of it, the one whose title
+/// agrees better (of a series' papers in one volume, each capped alike,
+/// the one whose subtitle is cited: real-1 #439; not a reprint over its
+/// original where nothing places them), then the earliest-published (an original precedes its
 /// reprints, abstracts and corrections), then the one more providers agree
 /// on. A notice first, for a claim citing the work it's about, gives way
 /// to that work ([`prefer_original`]). Then the first may give way to a
@@ -37,11 +40,17 @@ pub(super) fn rank(candidates: &mut [Candidate], claim: &Claim) -> bool {
             .filter(|f| f.agreement == Agreement::Match)
             .count()
     };
+    let title = |c: &Candidate| c.assessment.title.score.unwrap_or(0.0);
     candidates.sort_by(|a, b| {
         b.assessment
             .confidence
             .total_cmp(&a.assessment.confidence)
             .then(confirmed(b).cmp(&confirmed(a)))
+            .then(if confirmed(a) > 0 {
+                title(b).total_cmp(&title(a))
+            } else {
+                std::cmp::Ordering::Equal
+            })
             .then(issued(a).cmp(&issued(b)))
             .then(b.sightings.len().cmp(&a.sightings.len()))
     });
@@ -302,6 +311,38 @@ mod tests {
         let (dois, chosen) = ranked(&claim("Stroke care", &["Jones"], None, site), &records);
         assert_eq!(dois[0], "doi:10.7897/x");
         assert!(!chosen);
+    }
+
+    /// real-1 #439: a series' papers in one volume, each at another page
+    /// than the one cited and so capped alike; the one whose whole title
+    /// is cited goes first.
+    #[test]
+    fn of_papers_tied_at_one_place_the_one_whose_title_is_cited() {
+        let paper = |doi: &str, title: &str, page: &str| {
+            let mut r = titled(doi, title, &["Tellez", "Ward"], 2011);
+            r.work.container_title = Some("BMJ".into());
+            r.work.volume = Some("342".into());
+            r.work.page = Some(page.into());
+            r
+        };
+        let records = [
+            paper(
+                "10.1000/bmj.b604",
+                "Fracture care: developing a splinting rule",
+                "b604",
+            ),
+            paper(
+                "10.1000/bmj.b606",
+                "Fracture care: applying splinting rules in clinics",
+                "b606",
+            ),
+        ];
+        let cited = Claim::from_text(
+            "Tellez R, Ward J. Fracture care: applying splinting rules in clinics. BMJ 2011, \
+             342:2210–2214.",
+        );
+        let (dois, _) = ranked(&cited, &records);
+        assert_eq!(dois[0], "doi:10.1000/bmj.b606");
     }
 
     #[test]

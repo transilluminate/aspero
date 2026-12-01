@@ -305,6 +305,48 @@ fn an_arxiv_identifier_without_its_archive_is_written_wrong() {
     assert!(verified(&assess(&claim, &r)));
 }
 
+/// real-1 #113, #177, #257, #482: a journal abbreviated with a joining
+/// word last ("Curr Pharm Des"), a Portuguese name's joining word
+/// ("Memórias do Instituto …"), a name before a dash and a subtitle
+/// describing it ("Pflügers Archiv - European Journal of Physiology"), or
+/// a hyphenated word written whole ("Otorhinolaryngol") is the journal.
+#[test]
+fn journal_abbreviations_real_lists_write_are_the_journal() {
+    for (cited, actual) in [
+        ("Curr Pharm Des", "Current Pharmaceutical Design"),
+        (
+            "Mem Inst Oswaldo Cruz",
+            "Memórias do Instituto Oswaldo Cruz",
+        ),
+        (
+            "Pflugers Arch",
+            "Pflügers Archiv - European Journal of Physiology",
+        ),
+        (
+            "Eur Arch Otorhinolaryngol",
+            "European Archives of Oto-Rhino-Laryngology",
+        ),
+    ] {
+        assert!(
+            publication::same_journal(cited, actual),
+            "{cited} / {actual}"
+        );
+        assert!(
+            !publication::other_journal(cited, actual),
+            "{cited} / {actual}"
+        );
+    }
+    // Another journal stays another.
+    assert!(!publication::same_journal(
+        "Curr Pharm Biotechnol",
+        "Current Pharmaceutical Design"
+    ));
+    assert!(publication::other_journal(
+        "Eur Arch Psychiatry",
+        "European Archives of Oto-Rhino-Laryngology"
+    ));
+}
+
 /// holdout-3 #111, wild-2 #548: a journal after a dash ("… negation
 /// reflex — Psychosis") or an identifier after a colon ("…: 2406.14737")
 /// is no subtitle.

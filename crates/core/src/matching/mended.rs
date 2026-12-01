@@ -3,6 +3,9 @@
 //! - A word broken at a line's end ("Com-parison", "fic- tion", "cor
 //!   relation") is joined where the other side has it whole
 //!   ([`rejoin_broken`]).
+//! - An accent set apart from its letter ("Ramı ´rez", "Gonc¸alo",
+//!   "Rodr� ıguez") is taken out, so the name reads as its letters
+//!   ([`detached_accents_out`]).
 
 use std::collections::HashSet;
 
@@ -11,7 +14,8 @@ use crate::publication;
 use crate::work::{Person, Work};
 
 /// A reference's text as it is compared with `work`: a BibTeX entry's
-/// accents read as letters (`Veli{\v{c}}kovi{\'c}`); acronyms of the record's
+/// accents read as letters (`Veli{\v{c}}kovi{\'c}`), and a page's set
+/// apart from them ([`detached_accents_out`]); acronyms of the record's
 /// title's words read as its words ("LLMs"); and its words broken at a
 /// line's end joined where the record's title or byline has them whole
 /// ([`rejoin_broken`]).
@@ -19,7 +23,7 @@ pub(super) fn claim_text(text: &str, work: &Work) -> String {
     let t = if text.trim_start().starts_with('@') {
         publication::delatex(text)
     } else {
-        text.to_owned()
+        detached_accents_out(text).unwrap_or_else(|| text.to_owned())
     };
     let t = work
         .title
@@ -123,4 +127,84 @@ pub(super) fn rejoin_broken(text: &str, other: &str) -> Option<String> {
         out.push_str(&text[copied..]);
         out
     })
+}
+
+/// Accents a page's text may set apart from their letters, as spacing
+/// marks, or as a replacement character where the font's was lost.
+const DETACHED: &[char] = &[
+    '\u{b4}', '\u{a8}', '\u{b8}', '\u{2d8}', '`', '\u{2c6}', '\u{2dc}', '\u{2c7}', '\u{2da}',
+    '\u{2dd}', '\u{2d9}', '\u{2db}', '\u{fffd}',
+];
+
+/// `text` with each accent set apart from its letter taken out, and the
+/// word it broke joined: "Ramı ´rez" reads "Ramirez", "Gonc¸alo"
+/// "Goncalo", "Ma ¨ kela ¨" "Makela", "Rodr� ıguez" "Rodriguez".
+/// A dotless "ı" beside one is the "i" the accent sat on. Only between a
+/// letter and a small letter, or after a word's last letter; a quote
+/// opened with two grave accents isn't one. `None` when there is none.
+pub(super) fn detached_accents_out(text: &str) -> Option<String> {
+    if !text.contains(DETACHED) {
+        return None;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if DETACHED.contains(&c) {
+            // The letter before it, a space between at most.
+            let before = {
+                let mut back = out.chars().rev();
+                match back.next() {
+                    Some(' ') => back.next(),
+                    last => last,
+                }
+            };
+            let after_at = if chars.get(i + 1) == Some(&' ') {
+                i + 2
+            } else {
+                i + 1
+            };
+            let after = chars.get(after_at).copied();
+            let marks_next = |c: Option<char>| c.is_some_and(|c| DETACHED.contains(&c));
+            let letter_before = before.is_some_and(char::is_alphabetic);
+            // Not an apostrophe set so ("women´s", "don´t").
+            let apostrophe = matches!(c, '\u{b4}' | '`')
+                && !out.ends_with(' ')
+                && after_at == i + 1
+                && matches!(after, Some('s' | 't'))
+                && !chars.get(i + 2).is_some_and(|c| c.is_alphabetic());
+            let small_after = after.is_some_and(char::is_lowercase) && !apostrophe;
+            let word_end = after.is_none_or(|c| matches!(c, ',' | '.' | ';' | ')' | ' '));
+            if letter_before
+                && !marks_next(chars.get(i + 1).copied())
+                && !matches!(chars.get(i.wrapping_sub(1)), Some('`'))
+                && !apostrophe
+                && (small_after || (word_end && c != '`'))
+            {
+                if out.ends_with(' ') {
+                    out.pop();
+                }
+                if out.ends_with('ı') {
+                    out.pop();
+                    out.push('i');
+                }
+                changed = true;
+                if small_after {
+                    i = after_at;
+                    if chars[i] == 'ı' {
+                        out.push('i');
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    changed.then_some(out)
 }

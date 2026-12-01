@@ -4,7 +4,7 @@
 //! a group's byline, or a dataset of the cited work's title. Every
 //! citation here is invented, in the pattern of a real-1 row.
 
-use super::super::mended::rejoin_broken;
+use super::super::mended::{detached_accents_out, rejoin_broken};
 use super::*;
 
 fn verified(a: &Assessment) -> bool {
@@ -67,6 +67,38 @@ fn a_word_the_record_breaks_is_the_references_whole_word() {
     );
     let a = assess(&claim, &r);
     assert_eq!(a.title.agreement, Agreement::Match, "{a:?}");
+}
+
+/// real-1 #220, #245, #553, #902: an accent a page sets apart from its
+/// letter ("Ramı ´rez", "Gonc¸alo", "Ha ¨ kka ¨", "Andr� e") reads as
+/// the letters, so the name is the record's.
+#[test]
+fn an_accent_set_apart_from_its_letter_is_read_as_the_letters() {
+    assert_eq!(
+        detached_accents_out("Ramı ´rez-Ruiz A, Ha ¨ kka ¨ , J., Gonc¸alo P, Rodr� ıguez L")
+            .as_deref(),
+        Some("Ramirez-Ruiz A, Hakka , J., Goncalo P, Rodriguez L")
+    );
+    // An apostrophe set as an accent, or a quote, isn't one.
+    assert_eq!(
+        detached_accents_out("women´s health in ``rural'' areas"),
+        None
+    );
+
+    let r = placed(
+        &["10.1000/sport.2015.394"],
+        "Training load and fitness change in professional rowers",
+        &["Ana Ramírez-Ruiz", "Jukka Häkkä", "Gonçalo Petit"],
+        2015,
+        ("Journal of Rowing Science", "14", "394-401"),
+    );
+    let claim = Claim::from_text(
+        "Ramı ´rez-Ruiz A, Ha ¨ kka ¨ J, Gonc¸alo P. Training load and fitness change in \
+         professional rowers. J Rowing Sci. 2015;14:394-401.",
+    );
+    let a = assess(&claim, &r);
+    assert_eq!(a.authors.agreement, Agreement::Match, "{a:?}");
+    assert!(verified(&a), "{a:?}");
 }
 
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's

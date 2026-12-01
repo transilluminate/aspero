@@ -917,6 +917,19 @@ impl Normalised {
                     && month.is_some_and(|m| (1..=12).contains(&m))
                     && !rest.starts_with(|c: char| c.is_alphanumeric() && c != 'v'))
         };
+        // A page range numbered like years, after its volume and a comma
+        // or colon ("Org. Lett. 8, 2131 – 2134", "2006;8:2131-34"): pages.
+        let between = |i: usize| self.raw[self.spans[i - 1].end..self.spans[i].start].trim();
+        let first_page = |i: usize| {
+            i > 0
+                && i + 1 < self.words.len()
+                && self.words[i - 1].len() <= 4
+                && self.words[i - 1].bytes().all(|b| b.is_ascii_digit())
+                && matches!(between(i), "," | ":")
+                && matches!(between(i + 1), "-" | "–" | "—")
+                && self.words[i + 1].bytes().all(|b| b.is_ascii_digit())
+        };
+        let paged = |i: usize| first_page(i) || (i > 0 && first_page(i - 1));
         let years = |skip: &Range<usize>| -> Vec<i16> {
             self.words
                 .iter()
@@ -927,6 +940,7 @@ impl Normalised {
                         && !skip.contains(i)
                         && !self.linked[*i]
                         && !decimal(*i)
+                        && !paged(*i)
                 })
                 .filter_map(|(_, w)| w.parse::<i16>().ok())
                 .filter(|y| PLAUSIBLE_YEARS.contains(y))

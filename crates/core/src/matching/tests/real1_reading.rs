@@ -60,3 +60,26 @@ fn an_accent_set_beside_its_letter_is_part_of_the_word() {
     assert_eq!(text::normalise("a ¨ b"), "a b");
     assert_eq!(text::normalise("Gr¨obner bases"), "grobner bases");
 }
+
+/// real-1 #1028: pages numbered like years after their volume ("Org.
+/// Lett. 8, 2131 – 2134") are no years cited, beside the year that is.
+#[test]
+fn pages_numbered_like_years_are_not_cited_years() {
+    for (text, years) in [
+        (
+            "52. Kurt N, Sadik MR. 2005 One-pot reactions in water. Org. Lett. 7, 2131 – 2134.",
+            vec![2005],
+        ),
+        (
+            "Kurt N. One-pot reactions. Org Lett. 2005;7:2131-34.",
+            vec![2005],
+        ),
+        // A range of years is still years.
+        (
+            "Smith J. Trends in rural care. Health Rep. 2019–2020;31:5.",
+            vec![2019, 2020],
+        ),
+    ] {
+        assert_eq!(Normalised::new(text).years_beside(None), years, "{text}");
+    }
+}

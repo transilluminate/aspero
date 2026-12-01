@@ -6,7 +6,7 @@ use crate::matching::normalise;
 /// Words a journal abbreviation leaves out.
 pub(super) const JOURNAL_STOPWORDS: &[&str] = &[
     "the", "of", "and", "for", "in", "on", "de", "der", "des", "du", "la", "le", "und", "fur",
-    "fuer", "et", "y", "di", "del", "della", "voor",
+    "fuer", "et", "y", "di", "del", "della", "voor", "do", "da", "dos", "das",
 ];
 
 /// A journal's names, where a record gives several apart by a slash: one
@@ -44,8 +44,19 @@ pub fn same_journal(a: &str, b: &str) -> bool {
     if let Some(any) = over_names(a, b, same_journal, false) {
         return any;
     }
-    let (a, b) = (significant(a), significant(b));
-    !a.is_empty() && (a == b || abbreviates(&a, &b) || abbreviates(&b, &a))
+    // Or one is the other's name before a subtitle describing it
+    // ("Pflugers Arch" for "Pflügers Archiv - European Journal of
+    // Physiology"), or with a hyphenated word written whole, in a name of
+    // more ("Eur Arch Otorhinolaryngol" for "… Oto-Rhino-Laryngology";
+    // "Neuron" is not "Neuro-Oncology").
+    let main = |x: &str, y: &str| {
+        main_name(y).is_some_and(|m| m != y && same_journal(x, m))
+            || (y.contains('-') && significant(x).len() > 1 && same_journal(x, &y.replace('-', "")))
+    };
+    let (sa, sb) = (significant(a), significant(b));
+    (!sa.is_empty() && (sa == sb || abbreviates(&sa, &sb) || abbreviates(&sb, &sa)))
+        || main(a, b)
+        || main(b, a)
 }
 
 /// Whether `cited` is clearly another journal than `actual`, not just
@@ -203,7 +214,7 @@ fn initials_head(cited: &str, actual: &str) -> bool {
 /// Gynaecology", "Physical review. B" of "Physical review. B, Condensed
 /// matter".
 fn main_name(name: &str) -> Option<&str> {
-    let (at, rest) = [": ", " : ", ". ", ", "]
+    let (at, rest) = [": ", " : ", ". ", ", ", " - "]
         .iter()
         .filter_map(|sep| name.find(sep).map(|i| (i, &name[i + sep.len()..])))
         .min_by_key(|(i, _)| *i)?;
@@ -518,10 +529,13 @@ pub(crate) fn significant(name: &str) -> Vec<String> {
             && i + 1 < words.len()
             && !(i > 0 && STRUCTURAL_WORDS.contains(&words[i - 1].as_str()))
     };
+    // A joining word doesn't end a name: last, it's an abbreviation
+    // ("Des" of "Curr Pharm Des", Current Pharmaceutical Design).
+    let last = words.len().saturating_sub(1);
     words
         .iter()
         .enumerate()
-        .filter(|&(i, w)| !JOURNAL_STOPWORDS.contains(&w.as_str()) && !article(i))
+        .filter(|&(i, w)| (i == last || !JOURNAL_STOPWORDS.contains(&w.as_str())) && !article(i))
         .map(|(_, w)| w.clone())
         .collect()
 }

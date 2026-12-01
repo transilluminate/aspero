@@ -126,10 +126,6 @@ fn a_title_with_words_added_is_not_the_records() {
             hallmarks(),
         ),
         (
-            "Hanahan D, Weinberg RA. Hallmarks of cancer: implications for therapy. Cell. 2011.",
-            hallmarks(),
-        ),
-        (
             "Hanahan D, Weinberg RA. Colorectal hallmarks of cancer: the next generation. Cell. \
              2011.",
             hallmarks(),
@@ -147,6 +143,11 @@ fn a_title_with_words_added_is_not_the_records() {
             "{text}: {a:?}"
         );
     }
+    // Its main title with a subtitle of its own, none of the record's
+    // words, is another work under one heading (real-1 #439): a mismatch.
+    let text = "Hanahan D, Weinberg RA. Hallmarks of cancer: implications for therapy. Cell. 2011.";
+    let a = assess(&Claim::from_text(text), &hallmarks());
+    assert_eq!(a.title.agreement, Agreement::Mismatch, "{a:?}");
     let claim = Claim {
         title: Some("Deep learning: a primer for clinicians".into()),
         authors: vec!["LeCun, Y.".into(), "Bengio, Y.".into()],

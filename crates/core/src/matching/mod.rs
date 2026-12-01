@@ -31,6 +31,9 @@
 //!   ed.)", "(Original work published 1969)").
 //! - `label.rs`: a label for a work beside its identifier ("Gated SAEs:
 //!   2404.16014"), not a title cited.
+//! - `mended.rs`: a reference's text mended where a printed page broke its
+//!   words: a line's end ("Com-parison"), an accent set apart ("Ramı
+//!   ´rez").
 //! - `publisher.rs`: the publisher a book's citation names, and whether its
 //!   editions know it.
 //! - `record_title.rs`: a record's title cleaned of markup and provider
@@ -40,6 +43,8 @@
 //! - `derivative.rs`: replies, corrections and notices about a work.
 //! - `same_work.rs`: identifier agreement, and whether two records are one
 //!   work.
+//! - `subtitle.rs`: a record's main title cited with a subtitle of the
+//!   reference's own: another work under one heading.
 //! - `title_layout.rs`: a book's reference around its title: a
 //!   publisher's name, notes of an editor or translator, a byline's
 //!   initials; and "Name, Title, Publisher, City Year" references.
@@ -60,11 +65,13 @@ mod claim;
 mod derivative;
 mod edition;
 mod label;
+mod mended;
 mod preprint;
 mod publisher;
 mod record_title;
 mod same_work;
 mod slips;
+mod subtitle;
 mod text;
 mod title_layout;
 mod titles;

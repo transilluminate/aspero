@@ -120,6 +120,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
         (None, Some(actual), Some(text)) => text.title_span(actual),
         _ => None,
     };
+    let group_byline = authors::group_byline(&work.authors);
     let authors = if families.is_empty() {
         FieldCheck::UNKNOWN
     } else if !claim.authors.is_empty() {
@@ -131,10 +132,11 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
             .filter(|a| !authors::is_body(a))
             .cloned()
             .collect();
-        if people.is_empty() {
+        let overlap = author_overlap(&people, &families);
+        if people.is_empty() || (group_byline && overlap == 0.0) {
             FieldCheck::UNKNOWN
         } else {
-            FieldCheck::scored(author_overlap(&people, &families))
+            FieldCheck::scored(overlap)
         }
     } else if let Some(text) = &text {
         // A reference that names no one ("Injury 47 (2016) 797–804", a
@@ -168,7 +170,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
                     }))
         };
         match text.author_coverage(&families) {
-            0.0 if !others() => FieldCheck::UNKNOWN,
+            0.0 if group_byline || !others() => FieldCheck::UNKNOWN,
             coverage => FieldCheck::scored(coverage),
         }
     } else {

@@ -126,6 +126,27 @@ fn a_family_name_of_two_names_is_cited_by_either() {
     assert!(verified(&a), "{a:?}");
 }
 
+/// real-1 #1058: a trial's record whose byline is its group alone ("The
+/// EXAMPLE–PE Investigators") neither names nor contradicts the writing
+/// committee a reference cites: its title and place verify it.
+#[test]
+fn a_groups_byline_neither_names_nor_contradicts_the_people_cited() {
+    let r = placed(
+        &["10.1000/nejmoa1100001"],
+        "Oral warfarin substitutes for the treatment of symptomatic venous thrombosis",
+        &["The EXAMPLE–VT Investigators"],
+        2013,
+        ("New England Journal of Medicine", "368", "1401-1410"),
+    );
+    let claim = Claim::from_text(
+        "Okoro HR, Lind MH, Varga F, et al. Oral warfarin substitutes for the treatment of \
+         symptomatic venous thrombosis. N Engl J Med 2013;368:1401–10.",
+    );
+    let a = assess(&claim, &r);
+    assert_eq!(a.authors.agreement, Agreement::Unknown, "{a:?}");
+    assert!(verified(&a), "{a:?}");
+}
+
 /// holdout-6 #51, wild-4 #359: a symbol's parts set apart by a record's
 /// flattened markup ("IP 3", "p p") aren't a word broken at a line's end.
 #[test]

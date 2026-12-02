@@ -178,7 +178,7 @@ pub fn bibtex(work: &Work, ids: &[WorkId], key: &str) -> String {
     }
     for id in ids {
         match id {
-            WorkId::Doi(doi) => fields.push(("doi", doi.to_string())),
+            WorkId::Doi(doi) => fields.push(("doi", verbatim(&doi.to_string()))),
             WorkId::Isbn(isbn) => fields.push(("isbn", isbn.to_string())),
             WorkId::Pmid(pmid) => fields.push(("pmid", pmid.to_string())),
             WorkId::Arxiv(arxiv) => {
@@ -197,7 +197,7 @@ pub fn bibtex(work: &Work, ids: &[WorkId], key: &str) -> String {
         }
     } else {
         if let Some(url) = &work.url {
-            fields.push(("url", url.clone()));
+            fields.push(("url", verbatim(url)));
         }
         if let Some(accessed) = work.accessed {
             fields.push(("urldate", accessed.to_string()));
@@ -240,6 +240,9 @@ fn escape(text: &str) -> String {
     for c in text.chars() {
         match c {
             '\\' => out.push_str("\\textbackslash{}"),
+            // Bare, LaTeX reads `~` as a non-breaking space and stops at `^`.
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
             '&' | '%' | '$' | '#' | '_' | '{' | '}' => {
                 out.push('\\');
                 out.push(c);
@@ -248,6 +251,17 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// A DOI or URL for a field the `url` and `doi` packages print verbatim:
+/// kept as written, except `{`, `}` and `#`, percent-encoded. An unbalanced
+/// brace would end the field early, and `#` breaks styles that pass the
+/// value through a macro (SICI DOIs such as `…CO;2-#`). doi.org resolves
+/// the encoded forms; the reader decodes them in a `doi` field.
+pub(crate) fn verbatim(text: &str) -> String {
+    text.replace('{', "%7B")
+        .replace('}', "%7D")
+        .replace('#', "%23")
 }
 
 /// `work` as an RIS record, with the identifiers in `ids` that RIS has
@@ -525,6 +539,32 @@ mod tests {
 }
 "
         );
+    }
+
+    #[test]
+    fn bibtex_tilde_caret_and_verbatim_braces() {
+        let mut w = Work::default();
+        w.title = Some("Mortality at ~30 days, x^2".into());
+        w.url = Some("https://example.org/a{b#c".into());
+        let ids: Vec<WorkId> = vec![
+            "doi:10.1002/(SICI)1097-0258(1998)17:8<857::AID>3.0.CO;2-#{"
+                .parse()
+                .unwrap(),
+        ];
+        let out = bibtex(&w, &ids, "k");
+        assert!(
+            out.contains(
+                "title = {Mortality at \\textasciitilde{}30 days, x\\textasciicircum{}2},"
+            )
+        );
+        assert!(
+            out.contains("doi = {10.1002/(sici)1097-0258(1998)17:8<857::aid>3.0.co;2-%23%7B},"),
+            "{out}"
+        );
+        assert!(out.contains("url = {https://example.org/a%7Bb%23c},"));
+        // The entry still parses, and the DOI reads back as it was.
+        let entries = crate::parse(&out).unwrap();
+        assert_eq!(entries[0].claim.ids[0], ids[0]);
     }
 
     #[test]

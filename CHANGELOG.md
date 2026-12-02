@@ -3,6 +3,18 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- BibTeX export escapes `~` and `^` in text fields (`\textasciitilde{}`,
+  `\textasciicircum{}`): LaTeX read a bare `~` as a non-breaking space
+  and stopped at a bare `^`. In `doi` and `url` fields, `{`, `}` and `#`
+  are percent-encoded (`%7B`, `%7D`, `%23`), so an unbalanced brace no
+  longer ends the field early and a SICI DOI ending in `#` survives
+  styles that pass it through a macro. doi.org resolves the encoded
+  forms, and reading such a `doi` field back decodes them (#260).
+
 ## 0.45.1
 
 Fixed:

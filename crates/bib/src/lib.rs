@@ -173,6 +173,13 @@ fn entry(e: &biblatex::Entry) -> BibEntry {
     claim.page = field("pages");
 
     if let Some(doi) = field("doi") {
+        // aspero's own export percent-encodes these three (write::verbatim).
+        let doi = doi
+            .replace("%7B", "{")
+            .replace("%7b", "{")
+            .replace("%7D", "}")
+            .replace("%7d", "}")
+            .replace("%23", "#");
         ids.doi("doi", &doi);
     }
     let eprint_type = field("eprinttype").or_else(|| field("archiveprefix"));

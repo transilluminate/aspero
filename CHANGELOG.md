@@ -22,6 +22,8 @@ Changed:
   (native behaviour unchanged), and `aspero-store` links SQLite only when
   not built for wasm32, where `SqliteCache`, `SqliteTape` and the HTTP
   tape aren't available.
+- The docs say where `pdftotext` comes from (Poppler: `brew install
+  poppler`, or `apt install poppler-utils`).
 
 ## 0.45.2
 

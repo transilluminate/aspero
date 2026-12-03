@@ -178,8 +178,8 @@ recorded fixture), so it stays fixed without the network.
 486 reference-list entries from 85 openly licensed published papers,
 as a PDF reader read them, judged against free sources (see
 [real-1.md](../bench/redteam/real-1.md)). This is what aspero meets in
-use, not the hard tail. 0.45.1's fixes were tuned on it (a held-out
-sample is being measured):
+use, not the hard tail. 0.45.1's fixes were tuned on it, so its 0.45.1
+column is not held out (real-2, below, is):
 
 | Criterion | 0.45.0 | 0.45.1 | Target |
 |---|---|---|---|
@@ -191,6 +191,28 @@ sample is being measured):
 The three references with a slip that verify on 0.45.1 each name the
 right work with one field wrong (a running head read into the title, a
 dropped editor, a missing journal name).
+
+**Typical input, held out: real-2 (0.45.1).** A second sample from the
+same local set of papers, with no entry in common with real-1: 1,226
+entries from 178 papers, drawn after 0.45.1's fixes and run live once
+on 0.45.1. It was judged the same way: every entry that didn't verify,
+plus a random 120 that did (116 of the 120 were correct citations of the
+work aspero named; the other 4 name the right work too, each with a
+slip or a reading error). Entries judged not scholarly or not in free sources (132) are
+left out. Its text stays local for now (see
+[the bench README](../bench/redteam/README.md#real-2-held-out-2026-12-03-aspero-0451)):
+
+| Criterion | real-1, 0.45.0 | real-1, 0.45.1 (tuned) | real-2, 0.45.1 (held out) | Target |
+|---|---|---|---|---|
+| Correct → `verified` | 84.3% | 91.2% | 893/1009 (88.5%) | ≥ 85% |
+| Correct → `verified` or `plausible` | 96.5% | 98.5% | 988/1009 (97.9%) | ≥ 95% |
+| Correct → `mismatch` or `not_found` | 3.5% | 1.2% | 21/1009 (2.1%) | ≤ 3% |
+| A reference with a slip → `verified` | — | — | 4/85 | ≤ 2% |
+
+The real-1 columns are its full local sample (1,017 correct entries).
+Most of the fix round's gain holds on entries it never saw: 84.3% →
+88.5% verified, against 91.2% on the sample it was tuned on. Among the
+120 verified entries checked by hand, none named the wrong work.
 
 The rounds below are the hardest cases (see the note at the top), not
 typical input.

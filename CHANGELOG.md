@@ -5,6 +5,17 @@ and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
 ## Unreleased
 
+Changed:
+
+- The README is shorter and split by reader: what aspero does, install,
+  a few commands with their output for people, and the MCP tools, JSON
+  output and exit codes for agents. The full command tour, settings,
+  caching and the OpenAlex budget moved to `docs/cli.md`; the Rust crates,
+  Swift bindings and an app's MCP server to `docs/embedding.md`. A test
+  keeps them honest: every `aspero …` command in README.md and docs/
+  must parse, and the README's tool and exit-code tables must match
+  `contracts/tools.json` and `--help`.
+
 Fixed:
 
 - BibTeX export escapes `~` and `^` in text fields (`\textasciitilde{}`,

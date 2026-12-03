@@ -21,26 +21,39 @@ mod tape;
 #[cfg(not(target_arch = "wasm32"))]
 pub use tape::{HttpTape, TAPE_ENV, TAPE_MODE_ENV, TapeClient, TapeError, TapeMode};
 
-/// `HttpClient` over `reqwest` (rustls). One per provider, so each gets its
-/// own attempt timeout and connection pool.
+/// `HttpClient` over `reqwest`: rustls natively, the browser's `fetch` on
+/// wasm32. One per provider, so each gets its own attempt timeout and
+/// connection pool.
 pub struct ReqwestClient {
     client: reqwest::Client,
+    /// The browser's `fetch` has no timeout of its own.
+    #[cfg(target_arch = "wasm32")]
+    attempt_timeout: Duration,
 }
 
 impl ReqwestClient {
+    /// `user_agent` is sent natively; a browser forbids setting it (its
+    /// own goes), so there a contact address goes only where an API takes
+    /// it as a parameter (Crossref's `mailto`).
     pub fn new(user_agent: &str, attempt_timeout: Duration) -> Result<Self, Error> {
+        #[cfg(not(target_arch = "wasm32"))]
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
             .timeout(attempt_timeout)
-            .build()
-            .map_err(Error::network)?;
-        Ok(ReqwestClient { client })
+            .build();
+        #[cfg(target_arch = "wasm32")]
+        let client = {
+            let _ = user_agent;
+            reqwest::Client::builder().build()
+        };
+        Ok(ReqwestClient {
+            client: client.map_err(Error::network)?,
+            #[cfg(target_arch = "wasm32")]
+            attempt_timeout,
+        })
     }
-}
 
-#[async_trait]
-impl HttpClient for ReqwestClient {
-    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
+    fn request(&self, request: HttpRequest) -> reqwest::RequestBuilder {
         let method = match request.method {
             Method::Post => reqwest::Method::POST,
             _ => reqwest::Method::GET,
@@ -52,15 +65,45 @@ impl HttpClient for ReqwestClient {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let resp = builder.send().await.map_err(transport_error)?;
-        let status = resp.status().as_u16();
-        let headers = resp
-            .headers()
-            .iter()
-            .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
-            .collect();
-        let body = resp.bytes().await.map_err(transport_error)?.to_vec();
-        Ok(HttpResponse::new(status, headers, body, Timestamp::now()))
+        builder
+    }
+}
+
+/// Sends `builder`'s request and reads the whole answer.
+async fn fetch(builder: reqwest::RequestBuilder) -> Result<HttpResponse, Error> {
+    let resp = builder.send().await.map_err(transport_error)?;
+    let status = resp.status().as_u16();
+    let headers = resp
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
+        .collect();
+    let body = resp.bytes().await.map_err(transport_error)?.to_vec();
+    Ok(HttpResponse::new(status, headers, body, Timestamp::now()))
+}
+
+#[async_trait]
+impl HttpClient for ReqwestClient {
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
+        fetch(self.request(request)).await
+    }
+
+    /// The browser's `fetch` isn't `Send`: it runs as a task of the page,
+    /// and this waits for its answer, up to the attempt timeout.
+    #[cfg(target_arch = "wasm32")]
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
+        let (answer, answered) = futures::channel::oneshot::channel();
+        let builder = self.request(request);
+        rt::spawn_local(async move {
+            let _ = answer.send(fetch(builder).await);
+        });
+        match rt::timeout(self.attempt_timeout, answered).await {
+            Ok(Ok(result)) => result,
+            // The task never drops its sender unsent.
+            Ok(Err(_)) => Err(Error::network(std::io::Error::other("fetch dropped"))),
+            Err(_) => Err(Error::Timeout),
+        }
     }
 }
 
@@ -274,13 +317,18 @@ pub(crate) fn failure(e: &Error) -> &'static str {
         return e.kind().as_str();
     };
     let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(source.as_ref());
+    // A browser's errors don't say they failed to connect.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut connect = false;
     while let Some(err) = cause {
         if let Some(r) = err.downcast_ref::<reqwest::Error>() {
             if r.is_timeout() {
                 return "timeout";
             }
-            connect |= r.is_connect();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                connect |= r.is_connect();
+            }
             if r.is_body() || r.is_decode() {
                 return "body";
             }

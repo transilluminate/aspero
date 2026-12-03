@@ -533,7 +533,11 @@ pub(super) fn verdict_text(input: &str, v: &Verification) -> String {
         lines.push(format!("  {why}"));
     }
     if let Some(best) = v.best_match {
-        lines.push(output::candidate_text(&v.report.candidates[best], "  "));
+        lines.push(output::candidate_text(
+            &v.report.candidates[best],
+            v.read.pages.as_deref(),
+            "  ",
+        ));
     }
     if v.chosen_by_site {
         let site = v.read.site.as_deref().unwrap_or("the site");

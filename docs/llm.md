@@ -46,7 +46,9 @@ input, claim_key  echoed; claim = the claim as understood; read = fields read fr
 best_match        absent when nothing matched
   .confidence     0..1
   .checks         {title, authors, year, container, volume, page, ids}:
-                  match | partial | mismatch | unknown (unknown = nothing to compare)
+                  match | partial | mismatch | unknown (unknown = nothing to compare);
+                  page is partial when the first page agrees and the last page
+                  differs ("436-50" for 436-444); the verdict doesn't depend on it
   .found_by[]     {provider, via, rank}
   .work           canonical_id, ids[], title, authors[{name, orcid?, openalex_id?}],
                   issued (YYYY[-MM[-DD]]), issued_print?, container, type (CSL),

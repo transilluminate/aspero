@@ -40,6 +40,16 @@ Added:
 
 Changed:
 
+- A citation whose first page is the work's but whose last page isn't
+  ("436-450" for Nature 521, 436-444) now has its `page` check
+  `partial`, not `match`, and the text views say so: `page ~ (it ends
+  444, not 450)`. Abbreviated end pages ("436-44"), any dash, supplement
+  and section marks, and a record's online pages after its print range
+  ("226-232.e1") count as the same last page; a range followed by more
+  pages ("418-20; quiz 421") or an online page or article number is not
+  compared. The verdict and confidence don't change: indexes often differ
+  by a trailing discussion, quiz or blank page, and so do correct
+  citations.
 - For embedders: the engine's timers, clock and tasks go through one seam
   (native behaviour unchanged), and `aspero-store` links SQLite only when
   not built for wasm32, where `SqliteCache`, `SqliteTape` and the HTTP

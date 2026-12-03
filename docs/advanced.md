@@ -216,7 +216,27 @@ Each is a global flag, or its environment variable:
 
 ## In a browser
 
-`just wasm` builds `crates/wasm` (verify, lookup and search as WebAssembly, no cache, OpenAlex only with a visitor's key) into `web/try/pkg/`, and `just try` serves the terminal page in `web/try/`, which any static host can serve.
+The try-it page ([transilluminate.org/aspero](https://transilluminate.org/aspero/)) is `crates/wasm`
+(aspero-wasm: `verify`, `lookup` and `search` as WebAssembly) in a
+terminal page, `web/try/`, which any static host can serve. The Pages
+workflow publishes it from each release's tag.
+
+- **Sources:** the free ones from the browser; OpenAlex only with a key
+  the visitor types, and then never prepaid credit. No PMC free copies.
+- **Patience:** a person is waiting, so each source gets a few seconds
+  and one retry (the engine's interactive patience); one that runs out is
+  named in a warning, and the others' answer stands.
+- **Cache:** answers are kept in the tab's memory (up to 50 MB, least
+  recently used first out) until it's reloaded; `--fresh` asks again and
+  `forget` empties it.
+- **"What it asked":** every request as it happens, with a clock on any
+  still waiting, and aspero's own log (the lines `-v` prints).
+
+To build and serve it locally: `rustup target add wasm32-unknown-unknown`,
+then `just wasm` (it names the `wasm-bindgen-cli` version to install, and
+runs Binaryen's `wasm-opt -O1` if present) and `just try [port]`.
+Embedders get `setLog`, `clearCache` and `cacheSize` besides the three
+commands; see the crate's docs.
 
 ## Licences
 

@@ -111,6 +111,22 @@ claude mcp add aspero -- aspero mcp
 [docs/llm.md](docs/llm.md) is written for the model: the tools, the JSON,
 what each verdict should make it do, and the costs.
 
+## Try it in a browser
+
+**[transilluminate.org/aspero](https://transilluminate.org/aspero/)** runs aspero as
+WebAssembly in a web page, with no server: a terminal where `verify`,
+`lookup` and `search` ask the sources straight from your browser. "What
+it asked", under the terminal, shows each request as it happens, and
+answers are kept in the tab's memory until you reload it.
+
+To run it from a clone of this repository:
+
+```sh
+rustup target add wasm32-unknown-unknown
+just wasm   # says which wasm-bindgen-cli to install, if it's missing
+just try    # then open http://localhost:8000
+```
+
 ## More
 
 - [Advanced guide](docs/advanced.md): every command, output formats,
@@ -120,8 +136,6 @@ what each verdict should make it do, and the costs.
 - [Accuracy](docs/accuracy.md): how verdicts are measured, and the results
 - [Embedding aspero](docs/embedding.md): the Rust crates, Swift bindings,
   and an MCP server inside an app
-- [Try it in a browser](web/try/): `verify`, `lookup` and `search` as
-  WebAssembly in a static page, with no server (`just wasm`, `just try`)
 - [DESIGN.md](DESIGN.md): how it works inside
 
 ## Licence

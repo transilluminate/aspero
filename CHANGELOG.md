@@ -27,6 +27,8 @@ Added:
   (on every target, wasm32 included). The cache tests now run against
   both it and `SqliteCache`, so the two answer alike.
 - The docs and the try page link to OpenAlex's page for a free API key.
+- The try page is published on GitHub Pages (https://transilluminate.org/aspero/) from each
+  release's tag, by a new Pages workflow; the README links it.
 
 Changed:
 

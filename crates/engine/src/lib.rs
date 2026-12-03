@@ -73,6 +73,7 @@ mod options;
 mod registry;
 mod resolve;
 pub mod retry;
+mod rt;
 mod search;
 mod standard;
 pub mod transport;
@@ -244,7 +245,7 @@ pub struct Engine {
     /// One free budget refresh at a time, for the caps.
     refreshing: Arc<tokio::sync::Mutex<()>>,
     /// When a refresh last failed to say the day's use.
-    refreshed: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+    refreshed: Arc<std::sync::Mutex<Option<rt::Instant>>>,
     /// Providers' requests go through an HTTP tape: identifiers are looked
     /// up one per request (see [`EngineBuilder::taped`]).
     taped: bool,

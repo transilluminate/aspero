@@ -201,7 +201,7 @@ impl Engine {
         if !charges(entry.provider.capabilities()) || transport::peeking() {
             return work.await;
         }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        let Some(runtime) = crate::rt::runtime() else {
             return work.await;
         };
         let gate = Arc::new(Gate::default());
@@ -251,7 +251,7 @@ impl Engine {
     /// the requests finish on their own.
     pub async fn settle(&self, timeout: Duration) -> Vec<(ProviderId, Usage)> {
         let mut running = self.background.running.subscribe();
-        if tokio::time::timeout(timeout, running.wait_for(|n| *n == 0))
+        if crate::rt::timeout(timeout, running.wait_for(|n| *n == 0))
             .await
             .is_err()
         {

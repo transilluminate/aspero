@@ -35,8 +35,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::rt::Instant;
 use aspero_core::ProviderId;
-use tokio::time::Instant;
 
 use crate::{Engine, lock};
 

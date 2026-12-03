@@ -12,10 +12,10 @@ use aspero_store::{Pacing, SqliteTape, StoreError, TapeKey};
 use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::sync::Mutex;
-use tokio::time::Instant;
 
 use crate::detach;
 use crate::observe::{self, Usd};
+use crate::rt::{self, Instant};
 
 /// `HttpClient` over `reqwest` (rustls). One per provider, so each gets its
 /// own attempt timeout and connection pool.
@@ -172,7 +172,7 @@ impl HttpClient for Paced {
             None => None,
         };
         let slot = self.claim().await;
-        tokio::time::sleep_until(slot).await;
+        rt::sleep_until(slot).await;
         if !crate::detach::may_send() {
             // A paid call whose caller has gone: it's being cancelled, and
             // this is never sent.

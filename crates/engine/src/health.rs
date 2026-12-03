@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::rt::Instant;
 use aspero_core::{Error, ProviderId, ResiliencePolicy};
 use jiff::Timestamp;
-use tokio::time::Instant;
 
 use crate::lock;
 

@@ -45,6 +45,8 @@ clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
 comfy-table = "8.0.1"
 directories = "6.0.0"
 fastrand = "2.5.0"
+# The browser build (wasm32): timers, the page's clock, its tasks.
+gloo-timers = "0.3.0"
 futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 jiff = { version = "0.2.42", features = ["serde"] }
 percent-encoding = "2.3.2"
@@ -68,6 +70,8 @@ unicode-normalization = "0.1.26"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
 url = "2.5.9"
+wasm-bindgen-futures = "0.4.80"
+web-time = "1.1.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

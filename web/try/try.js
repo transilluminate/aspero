@@ -2,8 +2,55 @@
 // verify, lookup and search, compiled to WebAssembly (`just wasm` builds
 // ./pkg). Everything stays in the page: the OpenAlex key, if one is typed,
 // is read from its field for each command and never stored.
+//
+// "What it asked" shows each command's requests as they go: every fetch
+// the page makes (with a clock on any still waiting) and aspero's own log,
+// the lines `aspero -v` prints (each request, retry and call).
 
-import init, { verify, lookup, search } from './pkg/aspero_wasm.js';
+import init, { verify, lookup, search, setLog } from './pkg/aspero_wasm.js';
+
+// The log of the command running (or last run): its start and its rows.
+const log = { started: 0, rows: [], running: false };
+
+// The sources by host, to name each request.
+const SOURCES = {
+  'api.crossref.org': 'crossref',
+  'api.datacite.org': 'datacite',
+  'doi.org': 'doi.org',
+  'www.ebi.ac.uk': 'europepmc',
+  'openlibrary.org': 'openlibrary',
+  'covers.openlibrary.org': 'openlibrary',
+  'api.openalex.org': 'openalex',
+  'export.arxiv.org': 'arxiv',
+};
+
+// A request's address as shown: no key or contact address.
+function shown(url) {
+  try {
+    const u = new URL(url);
+    for (const k of ['api_key', 'mailto', 'email']) u.searchParams.delete(k);
+    return decodeURIComponent(u.host + u.pathname + u.search);
+  } catch {
+    return String(url);
+  }
+}
+
+// Every fetch the page makes (aspero's included) goes into the log.
+const pageFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  // Only a command's requests (not the page loading aspero itself).
+  if (!log.running) return pageFetch(input, init);
+  const url = typeof input === 'string' ? input : input?.url ?? String(input);
+  let host = '';
+  try { host = new URL(url).host; } catch {}
+  const row = { at: performance.now(), source: SOURCES[host] ?? host, url: shown(url), end: null, result: '' };
+  log.rows.push(row);
+  render();
+  return pageFetch(input, init).then(
+    (resp) => { row.end = performance.now(); row.result = String(resp.status); render(); return resp; },
+    (e) => { row.end = performance.now(); row.result = 'failed'; render(); throw e; },
+  );
+};
 
 const PROMPT = '\x1b[1;34maspero\x1b[0m \x1b[2m$\x1b[0m ';
 const dim = (s) => `\x1b[2m${s}\x1b[0m`;
@@ -60,6 +107,60 @@ window.addEventListener('resize', () => fit.fit());
 
 const status = document.getElementById('status');
 const keyField = document.getElementById('key');
+const logSummary = document.getElementById('log-summary');
+const logRows = document.getElementById('log-rows');
+
+const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+function cell(text, cls) {
+  const td = document.createElement('td');
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+// Redraws the log and its summary: what answered, what's still waiting.
+function render() {
+  const now = performance.now();
+  const fetches = log.rows.filter((r) => r.source !== undefined);
+  const waiting = fetches.filter((r) => r.end === null);
+  if (fetches.length === 0 && !log.running) {
+    logSummary.textContent = 'What it asked';
+  } else {
+    const parts = [`${fetches.length - waiting.length} answered`];
+    if (waiting.length) {
+      parts.push('waiting on ' + waiting.map((r) => `${r.source} (${secs(now - r.at)})`).join(', '));
+    }
+    logSummary.textContent = `What it asked: ${parts.join(' · ')}`;
+  }
+  logRows.replaceChildren(...log.rows.map((r) => {
+    const tr = document.createElement('tr');
+    tr.append(cell(secs(r.at - log.started), 'at'));
+    if (r.source === undefined) {
+      tr.className = 'engine';
+      const td = cell(r.line);
+      td.colSpan = 3;
+      tr.append(cell('aspero', 'who'), td);
+    } else {
+      const done = r.end === null
+        ? `waiting ${secs(now - r.at)}`
+        : `${r.result} in ${secs(r.end - r.at)}`;
+      tr.className = r.end === null ? 'waiting' : (r.result.startsWith('2') ? '' : 'failed');
+      const url = cell(r.url, 'url');
+      url.title = r.url;
+      tr.append(cell(r.source, 'who'), url, cell(done, 'done'));
+    }
+    return tr;
+  }));
+  if (status.dataset.command && log.running) {
+    status.textContent = `Running ${status.dataset.command}… ${secs(now - log.started)}`;
+  }
+}
+
+// A clock for anything still waiting.
+setInterval(() => {
+  if (log.running || log.rows.some((r) => r.end === null)) render();
+}, 250);
 
 let line = '';
 let cursor = 0;
@@ -147,12 +248,21 @@ async function run(input) {
       const { options, rest: text } = parse(rest);
       if (text.length === 0) throw new Error(`${command} needs ${command === 'lookup' ? 'an identifier' : 'some text'} (try help)`);
       const call = { verify, lookup, search }[command];
-      const started = performance.now();
-      status.textContent = `Running ${command}…`;
-      const out = await call(text.join(' '), options);
+      log.started = performance.now();
+      log.rows = [];
+      log.running = true;
+      status.dataset.command = command;
+      render();
+      let out;
+      try {
+        out = await call(text.join(' '), options);
+      } finally {
+        log.running = false;
+        delete status.dataset.command;
+      }
       term.write(out.endsWith('\n') ? out : out + '\n');
-      const seconds = ((performance.now() - started) / 1000).toFixed(1);
-      status.textContent = `${command} took ${seconds} s.`;
+      status.textContent = `${command} took ${secs(performance.now() - log.started)}, asked live: this page keeps no cache.`;
+      render();
       return;
     }
     default:
@@ -240,6 +350,10 @@ term.onData((data) => {
 term.write(bold('aspero') + ' in your browser. Type ' + bold('help') + ' for the commands.\n');
 try {
   await init();
+  setLog((line) => {
+    log.rows.push({ at: performance.now(), line });
+    render();
+  });
   busy = false;
   status.textContent = 'Ready.';
   prompt();

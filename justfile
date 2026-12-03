@@ -51,7 +51,9 @@ fuzz target seconds="600" *args:
     scripts/fuzz.sh {{target}} {{seconds}} {{args}}
 
 # The wasm32-unknown-unknown target and wasm-bindgen-cli at the crate's
-# version are needed; wasm-opt is used if present.
+# version are needed; wasm-opt (Binaryen) is used if present, at -O1: on
+# 2026-12-03 it cut the download (gzip 918 -> 904 KB), while -O2, -O3, -Os
+# and -Oz made the file smaller but its download bigger (gzip ~950 KB).
 # Build the browser package (crates/wasm) into web/try/pkg/
 wasm:
     #!/usr/bin/env bash
@@ -67,7 +69,7 @@ wasm:
     wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
         --out-dir web/try/pkg target/wasm32-unknown-unknown/wasm/aspero_wasm.wasm
     if command -v wasm-opt >/dev/null; then
-        wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+        wasm-opt -O1 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
             --enable-mutable-globals --enable-reference-types --enable-multivalue \
             web/try/pkg/aspero_wasm_bg.wasm -o web/try/pkg/aspero_wasm_bg.wasm
     fi

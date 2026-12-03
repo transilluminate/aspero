@@ -1,0 +1,63 @@
+# Publishes the try-it page (web/try: aspero as WebAssembly in a browser
+# terminal) on GitHub Pages, built from each release's tag once dist's
+# Release workflow has made it, or by hand from a ref.
+name: Pages
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or branch to build the page from (e.g. v0.46.0)
+        required: true
+        default: main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Releases come from tag pushes; Release also runs (planning only) on PRs.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_branch }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # wasm-bindgen-cli must be the version Cargo.lock pins (`just wasm`
+      # checks); Binaryen's wasm-opt is optional and left out.
+      - run: |
+          v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          echo "WASM_BINDGEN=$v" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,wasm-bindgen@${{ env.WASM_BINDGEN }}
+      - run: just wasm
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/try
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -11,6 +11,14 @@ real, and whether its DOI, title, authors and year belong together.
 The DOI in that citation belongs to another paper. aspero says so, names
 the paper the citation really describes, and gives its correct DOI.
 
+## Try it in your browser
+
+**[transilluminate.org/aspero](https://transilluminate.org/aspero/)**:
+aspero in a web page, with nothing to install. Type `help`, or `verify`
+and a reference. It runs as WebAssembly and asks the sources straight from
+your browser, with no server; "What it asked", under the terminal, shows
+each request as it happens.
+
 ## Install
 
 ```sh
@@ -110,22 +118,6 @@ claude mcp add aspero -- aspero mcp
 
 [docs/llm.md](docs/llm.md) is written for the model: the tools, the JSON,
 what each verdict should make it do, and the costs.
-
-## Try it in a browser
-
-**[transilluminate.org/aspero](https://transilluminate.org/aspero/)** runs aspero as
-WebAssembly in a web page, with no server: a terminal where `verify`,
-`lookup` and `search` ask the sources straight from your browser. "What
-it asked", under the terminal, shows each request as it happens, and
-answers are kept in the tab's memory until you reload it.
-
-To run it from a clone of this repository:
-
-```sh
-rustup target add wasm32-unknown-unknown
-just wasm   # says which wasm-bindgen-cli to install, if it's missing
-just try    # then open http://localhost:8000
-```
 
 ## More
 

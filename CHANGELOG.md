@@ -29,6 +29,10 @@ Added:
 - The docs and the try page link to OpenAlex's page for a free API key.
 - The try page is published on GitHub Pages (https://transilluminate.org/aspero/) from each
   release's tag, by a new Pages workflow; the README links it.
+- The try page's line editing works as in a text field: ⌥←/⌥→ (Ctrl
+  elsewhere) by word, ⌘←/⌘→ or Home/End to the ends, ⌥⌫ and ⌘⌫, Delete,
+  Ctrl-A/E/W/U/K, and a click places the cursor; a line that wraps redraws
+  cleanly. The README introduces the page near its top.
 
 Changed:
 

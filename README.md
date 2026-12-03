@@ -65,7 +65,9 @@ A reference list copied from a PDF or a web page works too:
 pbpaste | aspero verify --split -
 ```
 
-And to find out which paper a PDF is, from its first page:
+And to find out which paper a PDF is, from its first page. `pdftotext` comes with
+[Poppler](https://poppler.freedesktop.org): `brew install poppler` on a Mac, or
+`apt install poppler-utils` on Debian and Ubuntu.
 
 ```sh
 pdftotext -l 1 paper.pdf - | aspero identify

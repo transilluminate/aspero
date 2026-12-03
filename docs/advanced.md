@@ -92,7 +92,8 @@ aspero verify --url https://jamanetwork.com/journals/jama/article-abstract/28567
 # record, or a web citation of it
 aspero verify --html page.html --url https://en.wikipedia.org/wiki/Gene_Hackman --format bibtex
 
-# Which paper is this PDF? From its first page's text
+# Which paper is this PDF? From its first page's text. pdftotext comes with
+# Poppler: brew install poppler, or apt install poppler-utils
 pdftotext -l 1 paper.pdf - | aspero identify --title "Deep learning"
 ```
 

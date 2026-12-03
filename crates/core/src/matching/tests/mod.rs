@@ -15,6 +15,7 @@ mod authors;
 mod claim;
 mod editions;
 mod journal;
+mod pages;
 mod publisher;
 mod real1_reading;
 mod redteam;

@@ -170,6 +170,18 @@ impl Claim {
         Some(Place::new(located.volume?, located.page?))
     }
 
+    /// The last page the claim cites and the work's (from its pages,
+    /// `record_pages`), when they differ ([`publication::other_end`]):
+    /// none where its text gives more pages after the range read
+    /// ([`publication::more_pages_after`]).
+    pub fn other_end(&self, record_pages: &str) -> Option<publication::Ends> {
+        let pages = self.locator().pages?;
+        if (self.text.as_deref()).is_some_and(|text| publication::more_pages_after(&pages, text)) {
+            return None;
+        }
+        publication::other_end(&pages, record_pages)
+    }
+
     /// The journal the claim cites: its `container`, else the journal its
     /// text names right before the volume and page, when that can be told
     /// with confidence ("… placenta. Environ Sci Technol. 2021;146:106274"

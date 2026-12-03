@@ -35,9 +35,9 @@ pub(super) fn rank(candidates: &mut [Candidate], claim: &Claim) -> bool {
     };
     let confirmed = |c: &Candidate| {
         let a = &c.assessment;
-        [a.container, a.volume, a.page]
+        [a.container.agreement, a.volume.agreement, a.first_page()]
             .iter()
-            .filter(|f| f.agreement == Agreement::Match)
+            .filter(|g| **g == Agreement::Match)
             .count()
     };
     let title = |c: &Candidate| c.assessment.title.score.unwrap_or(0.0);

@@ -1,7 +1,9 @@
 //! Rendering works, results and usage as terminal text and tables. JSON
 //! shapes are the contract in `aspero-json`, re-exported here.
 
+use aspero_core::Claim;
 use aspero_core::matching::{PLAUSIBLE, VERIFIED};
+use aspero_core::publication::Ends;
 use aspero_core::{
     Agreement, FreeCopyKind, Hit, IdKind, NoticeKind, OpenAccess, ProviderId, SourceRecord, Usage,
     Work, WorkId,
@@ -247,6 +249,15 @@ fn checks(c: &Candidate) -> Vec<(&'static str, Agreement)> {
     .collect()
 }
 
+/// The last pages that differ, for a page check that partly agrees: the
+/// first page the work's, the last another.
+fn other_end_named(c: &Candidate, name: &str, g: Agreement, claim: &Claim) -> Option<Ends> {
+    let record = c.record.work.page.as_deref();
+    (name == "page" && g == Agreement::Partial)
+        .then(|| claim.other_end(record?))
+        .flatten()
+}
+
 /// "crossref citation match", "openalex lookup": how a candidate was found.
 fn found_via(c: &Candidate) -> Vec<String> {
     c.sightings
@@ -255,8 +266,10 @@ fn found_via(c: &Candidate) -> Vec<String> {
         .collect()
 }
 
-/// "confidence 0.97  title ✓  authors ✓  year ✓  id ✓", marks coloured.
-pub fn checks_text(c: &Candidate) -> String {
+/// "confidence 0.97  title ✓  authors ✓  year ✓  id ✓", marks coloured;
+/// a last page that differs from the one `claim` cites named: "page ~
+/// (it ends 444, not 450)".
+pub fn checks_text(c: &Candidate, claim: &Claim) -> String {
     let checks: Vec<String> = checks(c)
         .into_iter()
         .map(|(name, g)| {
@@ -265,7 +278,11 @@ pub fn checks_text(c: &Candidate) -> String {
                 Agreement::Partial => Paint::Warning,
                 _ => Paint::Error,
             };
-            format!("{name} {}", term::paint(mark(g), paint))
+            let check = format!("{name} {}", term::paint(mark(g), paint));
+            match other_end_named(c, name, g, claim) {
+                Some(ends) => format!("{check} ({ends})"),
+                None => check,
+            }
         })
         .collect();
     format!(
@@ -275,13 +292,13 @@ pub fn checks_text(c: &Candidate) -> String {
     )
 }
 
-/// A candidate as terminal text: confidence and checks, the work, and how
-/// it was found.
-pub fn candidate_text(c: &Candidate, indent: &str) -> String {
+/// A candidate as terminal text: confidence and checks (against `claim`),
+/// the work, and how it was found.
+pub fn candidate_text(c: &Candidate, claim: &Claim, indent: &str) -> String {
     let via = format!("via {}", found_via(c).join(", "));
     format!(
         "{indent}{}\n{}\n{indent}{}",
-        checks_text(c),
+        checks_text(c, claim),
         work_text(&c.merged_record(), indent),
         term::paint(&via, Paint::Dim)
     )
@@ -470,6 +487,28 @@ mod tests {
             raw,
             Timestamp::UNIX_EPOCH,
         )
+    }
+
+    #[test]
+    fn a_last_page_that_differs_is_named() {
+        let mut r = record();
+        r.work.volume = Some("521".into());
+        r.work.page = Some("436-444".into());
+        let candidate = |pages: &str| {
+            let text =
+                format!("LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:{pages}.");
+            let claim = aspero_core::Claim::from_text(&text);
+            let c = Candidate {
+                assessment: aspero_core::matching::assess(&claim, &r),
+                record: r.clone(),
+                ids: Vec::new(),
+                sightings: Vec::new(),
+                notices: Vec::new(),
+            };
+            checks_text(&c, &claim.as_read())
+        };
+        assert!(candidate("436-50").contains(" (it ends 444, not 450)"));
+        assert!(!candidate("436-44").contains("it ends"));
     }
 
     #[test]

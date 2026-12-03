@@ -5,7 +5,9 @@
 //! terminal's width (the page's terminal wraps), tables, abstracts and
 //! `--report` links.
 
-use aspero_core::{Agreement, FreeCopyKind, Hit, NoticeKind, ProviderId, SourceRecord, Usage};
+use aspero_core::{
+    Agreement, Claim, FreeCopyKind, Hit, NoticeKind, ProviderId, SourceRecord, Usage,
+};
 use aspero_engine::{
     Candidate, Difference, Looked, Reason, SearchReport, Served, Verdict, Verification,
     describe_notice,
@@ -99,7 +101,7 @@ pub fn verdict(input: &str, v: &Verification) -> String {
         lines.push(format!("  {why}"));
     }
     if let Some(best) = v.best_match {
-        lines.push(candidate(&v.report.candidates[best], "  "));
+        lines.push(candidate(&v.report.candidates[best], &v.read, "  "));
     }
     if v.chosen_by_site {
         let site = v.read.site.as_deref().unwrap_or("the site");
@@ -170,8 +172,9 @@ fn why(v: &Verification) -> Option<String> {
     })
 }
 
-/// A candidate: confidence and checks, the work, and how it was found.
-fn candidate(c: &Candidate, indent: &str) -> String {
+/// A candidate: confidence and checks (against `claim`), the work, and how
+/// it was found.
+fn candidate(c: &Candidate, claim: &Claim, indent: &str) -> String {
     let via: Vec<String> = c
         .sightings
         .iter()
@@ -179,15 +182,16 @@ fn candidate(c: &Candidate, indent: &str) -> String {
         .collect();
     format!(
         "{indent}{}\n{}\n{indent}{}",
-        checks(c),
+        checks(c, claim),
         work(&c.merged_record(), indent),
         paint(&format!("via {}", via.join(", ")), Paint::Dim)
     )
 }
 
 /// "confidence 0.97  title ✓  authors ✓  year ✓  id ✓", marks coloured;
-/// fields that couldn't be compared left out.
-fn checks(c: &Candidate) -> String {
+/// fields that couldn't be compared left out; a last page that differs
+/// from the one `claim` cites named: "page ~ (it ends 444, not 450)".
+fn checks(c: &Candidate, claim: &Claim) -> String {
     let a = &c.assessment;
     let checks: Vec<String> = [
         ("title", a.title.agreement),
@@ -207,7 +211,15 @@ fn checks(c: &Candidate) -> String {
             Agreement::Mismatch => ("✗", Paint::Error),
             Agreement::Unknown => ("?", Paint::Error),
         };
-        format!("{name} {}", paint(mark, colour))
+        let check = format!("{name} {}", paint(mark, colour));
+        let record = c.record.work.page.as_deref();
+        let ends = (name == "page" && g == Agreement::Partial)
+            .then(|| claim.other_end(record?))
+            .flatten();
+        match ends {
+            Some(ends) => format!("{check} ({ends})"),
+            None => check,
+        }
     })
     .collect();
     format!("confidence {:.2}  {}", a.confidence, checks.join("  "))

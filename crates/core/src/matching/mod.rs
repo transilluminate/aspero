@@ -66,6 +66,7 @@ mod derivative;
 mod edition;
 mod label;
 mod mended;
+mod pages;
 mod preprint;
 mod publisher;
 mod record_title;
@@ -157,7 +158,9 @@ pub struct Assessment {
     /// ([`Claim::cited_container`], [`crate::publication::other_journal`]).
     pub container: FieldCheck,
     pub volume: FieldCheck,
-    /// The first page.
+    /// The first page: `Partial` where it agrees and the cited range ends
+    /// on another page than the work's, which decides nothing
+    /// ([`Assessment::first_page`]).
     pub page: FieldCheck,
     /// Whether the claim's identifiers are the record's: `Match` if any
     /// claimed ID is the record's, `Partial` if one is but another (a PMID
@@ -165,6 +168,18 @@ pub struct Assessment {
     /// `Mismatch` if none is and the record has a different ID of the same
     /// kind, else `Unknown`.
     pub ids: Agreement,
+}
+
+impl Assessment {
+    /// Whether the first page agrees: [`Assessment::page`]'s agreement, a
+    /// last page that differs (`Partial`) taken as the `Match` it is for
+    /// the first.
+    pub fn first_page(&self) -> Agreement {
+        match self.page.agreement {
+            Agreement::Partial => Agreement::Match,
+            other => other,
+        }
+    }
 }
 
 #[cfg(test)]

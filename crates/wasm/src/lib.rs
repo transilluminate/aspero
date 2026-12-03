@@ -32,13 +32,14 @@
 //! the lines `aspero -v` prints.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use aspero_core::SearchQuery;
 use aspero_engine::{
     CallOptions, Engine, Extras, InputLookup, MemoryCache, SEARCH_LIMIT, SecretString,
-    StandardConfig,
+    StandardConfig, Verdict, Verification,
 };
 use aspero_json::{ClaimInput, InputClaim};
 use futures::StreamExt;
@@ -157,10 +158,38 @@ thread_local! {
     static CACHE: Arc<MemoryCache> = Arc::new(MemoryCache::new(CACHE_BOUND));
 }
 
-/// Empties the page's cache: the next commands ask the sources again.
+/// The results already given in this page, by what was asked: the same
+/// question gets the same answer at once, in either format, until `fresh`
+/// or [`clear_cache`]. A check no source could answer (`unverifiable`) is
+/// never kept, so asking again tries again.
+#[derive(Default)]
+struct Results {
+    /// By the reference as written and the search limit.
+    verified: HashMap<(String, u32), Verification>,
+    /// By the identifier as written and `full`.
+    looked: HashMap<(String, bool), InputLookup>,
+}
+
+/// Results kept of each kind, at most: past it, they're all forgotten
+/// (the answer cache below still has their sources' answers).
+const RESULTS_KEPT: usize = 2_000;
+
+thread_local! {
+    static RESULTS: RefCell<Results> = RefCell::new(Results::default());
+}
+
+/// Says in the page's log that `what` was answered from this page's
+/// results, with nothing asked.
+fn remembered(what: &str) {
+    to_page(&format!("remembered (asked earlier in this tab): {what}"));
+}
+
+/// Empties the page's cache and the results it has given: the next
+/// commands ask the sources again.
 #[wasm_bindgen(js_name = clearCache)]
 pub fn clear_cache() {
     CACHE.with(|cache| cache.clear());
+    RESULTS.set(Results::default());
 }
 
 /// The bytes the page's cache holds now (each answer counted as its
@@ -231,12 +260,40 @@ async fn verify_with(engine: &Engine, input: &str, options: &Options) -> String 
         }
     }
     let limit = options.limit.unwrap_or(SEARCH_LIMIT);
-    let mut verified = engine.verify_batch(&valid, limit);
+    let show = |claim: &InputClaim, v: &Verification| {
+        let item = aspero_json::verification(claim.echo(), v, options.full);
+        (item, text::verdict(&claim.input, v))
+    };
+    // Claims answered before in this page, unless asked fresh, aren't
+    // asked again.
+    let (mut todo, mut todo_at) = (Vec::new(), Vec::new());
+    for (claim, i) in valid.into_iter().zip(positions) {
+        let key = (claims[i].input.clone(), limit);
+        let kept = if options.fresh {
+            None
+        } else {
+            RESULTS.with_borrow(|r| r.verified.get(&key).cloned())
+        };
+        if let Some(v) = kept {
+            remembered(&claims[i].input);
+            done[i] = Some(show(&claims[i], &v));
+        } else {
+            todo.push(claim);
+            todo_at.push(i);
+        }
+    }
+    let mut verified = engine.verify_batch(&todo, limit);
     while let Some((k, v)) = verified.next().await {
-        let i = positions[k];
-        let claim = &claims[i];
-        let item = aspero_json::verification(claim.echo(), &v, options.full);
-        done[i] = Some((item, text::verdict(&claim.input, &v)));
+        let i = todo_at[k];
+        done[i] = Some(show(&claims[i], &v));
+        if v.verdict != Verdict::Unverifiable {
+            RESULTS.with_borrow_mut(|r| {
+                if r.verified.len() >= RESULTS_KEPT {
+                    r.verified.clear();
+                }
+                r.verified.insert((claims[i].input.clone(), limit), v);
+            });
+        }
     }
     verified.add_usage(&engine.settle(SETTLE).await);
     let usage = verified.into_usage();
@@ -282,7 +339,45 @@ async fn lookup_with(engine: &Engine, ids: &str, options: &Options) -> String {
     let inputs: Vec<String> = ids.split_whitespace().map(str::to_owned).collect();
     let mut extras = Extras::default();
     extras.full = options.full;
-    let report = engine.lookup_inputs(&inputs, extras).await;
+    // Identifiers looked up before in this page, unless asked fresh, aren't
+    // asked again.
+    let mut looked: Vec<Option<InputLookup>> = inputs
+        .iter()
+        .map(|input| {
+            let key = (input.clone(), options.full);
+            let kept = if options.fresh {
+                None
+            } else {
+                RESULTS.with_borrow(|r| r.looked.get(&key).cloned())
+            };
+            if kept.is_some() {
+                remembered(input);
+            }
+            kept
+        })
+        .collect();
+    let todo: Vec<String> = inputs
+        .iter()
+        .zip(&looked)
+        .filter(|(_, kept)| kept.is_none())
+        .map(|(input, _)| input.clone())
+        .collect();
+    let mut report = engine.lookup_inputs(&todo, extras).await;
+    let mut fresh = std::mem::take(&mut report.items).into_iter();
+    for (input, slot) in inputs.iter().zip(&mut looked) {
+        if slot.is_none() {
+            let lookup = fresh.next().expect("one lookup per input asked");
+            RESULTS.with_borrow_mut(|r| {
+                if r.looked.len() >= RESULTS_KEPT {
+                    r.looked.clear();
+                }
+                r.looked
+                    .insert((input.clone(), options.full), lookup.clone());
+            });
+            *slot = Some(lookup);
+        }
+    }
+    report.items = looked.into_iter().flatten().collect();
     let items: Vec<Value> = inputs
         .iter()
         .zip(&report.items)

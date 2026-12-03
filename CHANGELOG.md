@@ -33,6 +33,10 @@ Added:
   elsewhere) by word, ⌘←/⌘→ or Home/End to the ends, ⌥⌫ and ⌘⌫, Delete,
   Ctrl-A/E/W/U/K, and a click places the cursor; a line that wraps redraws
   cleanly. The README introduces the page near its top.
+- The try page remembers the results it has given: the same reference or
+  identifier asked again (in either format) answers at once, even when a
+  source timed out the first time, until `--fresh` or `forget`. A check
+  no source could answer is never kept.
 
 Changed:
 

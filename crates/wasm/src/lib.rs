@@ -1,0 +1,327 @@
+//! aspero in a web page: [`verify`], [`lookup`] and [`search`] as
+//! WebAssembly, asking the scholarly APIs straight from the browser, with
+//! no server.
+//!
+//! Each returns what the CLI prints: its JSON (`format: "json"`, the
+//! default), or its terminal text with ANSI colour (`format: "text"`),
+//! for a terminal on the page such as xterm.js. `options` is a plain
+//! object:
+//!
+//! - `format`: `"json"` or `"text"`;
+//! - `openalexKey`: an OpenAlex API key, kept only in the page's memory.
+//!   Without one, OpenAlex is turned off and the free sources answer
+//!   (Crossref, DataCite, doi.org, Europe PMC, Open Library). With one, no
+//!   prepaid credit is ever spent: only the key's daily allowance;
+//! - `mailto`: a contact address, sent as Crossref's `mailto` (browsers
+//!   don't let a page set the `User-Agent` that carries it natively);
+//! - `full`: everything known, as `--full`;
+//! - `limit`: results per provider search (`verify`) or per page
+//!   (`search`);
+//! - `source`: the provider to search (`search`), as `--source`.
+//!
+//! The browser build has no cache (no SQLite) and no PMC free copies.
+//! One engine is kept per key and contact address, so pacing holds across
+//! calls.
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use aspero_core::SearchQuery;
+use aspero_engine::{Engine, Extras, InputLookup, SEARCH_LIMIT, SecretString, StandardConfig};
+use aspero_json::{ClaimInput, InputClaim};
+use futures::StreamExt;
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::*;
+
+mod text;
+
+/// How long a call waits for paid requests its claims stopped waiting for,
+/// as the CLI does before it exits. In a browser they run in place, so
+/// none are ever left.
+const SETTLE: Duration = Duration::from_secs(10);
+
+/// Hits per search page unless `limit` says otherwise, as the CLI's.
+const SEARCH_PAGE: u32 = 10;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(start)]
+fn start() {
+    // Only for its `js` feature: the page's clock.
+    use jiff as _;
+    console_error_panic_hook::set_once();
+}
+
+/// What a call returns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    #[default]
+    Json,
+    Text,
+}
+
+/// A call's options (see the [crate](crate) docs).
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct Options {
+    format: Format,
+    openalex_key: Option<String>,
+    mailto: Option<String>,
+    full: bool,
+    limit: Option<u32>,
+    source: Option<String>,
+}
+
+impl Options {
+    /// Read from a JS object; `undefined` or `null` for the defaults.
+    fn from_js(options: &JsValue) -> Result<Self, JsError> {
+        if options.is_undefined() || options.is_null() {
+            return Ok(Options::default());
+        }
+        let json = js_sys::JSON::stringify(options)
+            .map_err(|_| JsError::new("options: not a plain object"))?;
+        Self::from_json(&String::from(json)).map_err(|e| JsError::new(&e))
+    }
+
+    fn from_json(json: &str) -> Result<Self, String> {
+        serde_json::from_str(json).map_err(|e| format!("options: {e}"))
+    }
+
+    /// The key, if one was given.
+    fn key(&self) -> Option<&str> {
+        self.openalex_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+    }
+
+    fn mailto(&self) -> Option<&str> {
+        self.mailto
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+    }
+}
+
+/// The key and contact address an engine was built with.
+type EngineId = (Option<String>, Option<String>);
+
+thread_local! {
+    /// The engine for a key and contact address: kept, so its pacing and
+    /// health last across calls.
+    static ENGINE: RefCell<Option<(EngineId, Engine)>> = const { RefCell::new(None) };
+}
+
+/// The engine for `options`' key and contact address.
+fn engine(options: &Options) -> Result<Engine, JsError> {
+    let id = (
+        options.key().map(str::to_owned),
+        options.mailto().map(str::to_owned),
+    );
+    if let Some(engine) = ENGINE.with_borrow(|kept| {
+        kept.as_ref()
+            .filter(|(kept, _)| *kept == id)
+            .map(|(_, engine)| engine.clone())
+    }) {
+        return Ok(engine);
+    }
+    let config = config(options).map_err(|e| JsError::new(&e))?;
+    let engine = aspero_engine::standard(config)
+        .map_err(|e| JsError::new(&format!("could not set up HTTP client: {e}")))?;
+    ENGINE.set(Some((id, engine.clone())));
+    Ok(engine)
+}
+
+/// The browser's sources: every compiled-in one but PMC's free copies,
+/// OpenAlex only with a key, and never prepaid credit.
+fn config(options: &Options) -> Result<StandardConfig, String> {
+    let key = options.key().map(|k| SecretString::from(k.to_owned()));
+    let keyed = key.is_some();
+    let mut config = StandardConfig::all(key);
+    config.mailto = options.mailto().map(str::to_owned);
+    config.pmc = None;
+    config.openalex_daily_credit_cap_usd = Some(0.0);
+    if !keyed {
+        config.disable(&["openalex"]).map_err(|e| e.to_string())?;
+    }
+    Ok(config)
+}
+
+/// Does a citation refer to a real work, with matching details? As
+/// `aspero verify`: one citation, or (several lines) one per line.
+#[wasm_bindgen]
+pub async fn verify(input: String, options: JsValue) -> Result<String, JsError> {
+    let options = Options::from_js(&options)?;
+    let engine = engine(&options)?;
+    Ok(verify_with(&engine, &input, &options).await)
+}
+
+async fn verify_with(engine: &Engine, input: &str, options: &Options) -> String {
+    let claims = claims(input);
+    let (positions, valid) = InputClaim::valid(&claims);
+    let mut done: Vec<Option<(Value, String)>> = claims.iter().map(|_| None).collect();
+    for (i, claim) in claims.iter().enumerate() {
+        if let Err(e) = &claim.claim {
+            let item = aspero_json::invalid_claim(claim.echo(), e);
+            done[i] = Some((item, text::invalid(&claim.input, e)));
+        }
+    }
+    let limit = options.limit.unwrap_or(SEARCH_LIMIT);
+    let mut verified = engine.verify_batch(&valid, limit);
+    while let Some((k, v)) = verified.next().await {
+        let i = positions[k];
+        let claim = &claims[i];
+        let item = aspero_json::verification(claim.echo(), &v, options.full);
+        done[i] = Some((item, text::verdict(&claim.input, &v)));
+    }
+    verified.add_usage(&engine.settle(SETTLE).await);
+    let usage = verified.into_usage();
+    let (items, texts): (Vec<Value>, Vec<String>) = done.into_iter().flatten().unzip();
+    match options.format {
+        Format::Json => pretty(&json!({"results": items, "usage": aspero_json::usage(&usage)})),
+        Format::Text => text::with_usage(&texts.join("\n"), &usage),
+    }
+}
+
+/// One claim from a line of text, or one per line from several (blank
+/// lines and `#` comments skipped), as the CLI reads them.
+fn claims(input: &str) -> Vec<InputClaim> {
+    let lines: Vec<&str> = input
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    if let [line] = lines[..] {
+        let input = ClaimInput {
+            text: Some(line.to_owned()),
+            ..ClaimInput::default()
+        };
+        return vec![InputClaim {
+            input: line.to_owned(),
+            key: None,
+            claim: input.into_claim(),
+        }];
+    }
+    lines.into_iter().map(InputClaim::from_line).collect()
+}
+
+/// Works by identifier, as `aspero lookup`: DOIs, arXiv ids, PMIDs,
+/// ISBNs, … separated by spaces or lines.
+#[wasm_bindgen]
+pub async fn lookup(ids: String, options: JsValue) -> Result<String, JsError> {
+    let options = Options::from_js(&options)?;
+    let engine = engine(&options)?;
+    Ok(lookup_with(&engine, &ids, &options).await)
+}
+
+async fn lookup_with(engine: &Engine, ids: &str, options: &Options) -> String {
+    let inputs: Vec<String> = ids.split_whitespace().map(str::to_owned).collect();
+    let mut extras = Extras::default();
+    extras.full = options.full;
+    let report = engine.lookup_inputs(&inputs, extras).await;
+    let items: Vec<Value> = inputs
+        .iter()
+        .zip(&report.items)
+        .map(|(input, lookup)| aspero_json::input_lookup(input, lookup, options.full))
+        .collect();
+    match options.format {
+        Format::Json => {
+            pretty(&json!({"results": items, "usage": aspero_json::usage(&report.usage)}))
+        }
+        Format::Text => {
+            let texts: Vec<String> = items
+                .iter()
+                .zip(&report.items)
+                .map(|(item, lookup)| match lookup {
+                    InputLookup::Looked(looked) => text::lookup(item, Some(looked)),
+                    InputLookup::Invalid(_) => text::lookup(item, None),
+                })
+                .collect();
+            text::with_usage(&texts.join("\n"), &report.usage)
+        }
+    }
+}
+
+/// A keyword search against one provider, as `aspero search`: `source`,
+/// or the first that can (Crossref, without an OpenAlex key).
+#[wasm_bindgen]
+pub async fn search(query: String, options: JsValue) -> Result<String, JsError> {
+    let options = Options::from_js(&options)?;
+    let engine = engine(&options)?;
+    search_with(&engine, query, &options)
+        .await
+        .map_err(|e| JsError::new(&e))
+}
+
+async fn search_with(engine: &Engine, text: String, options: &Options) -> Result<String, String> {
+    let mut query = SearchQuery::new(text.clone());
+    query.page.limit = options.limit.unwrap_or(SEARCH_PAGE);
+    let report = engine
+        .search(options.source.as_deref(), &query)
+        .await
+        .map_err(|e| e.to_string())?;
+    let next = report.page.next.as_ref().map(|cursor| {
+        let provider = report.provider.as_str();
+        let limit = query.page.limit;
+        let text = text::shell_quote(&text);
+        let cursor = text::shell_quote(&cursor.0);
+        format!("aspero search {text} --source {provider} --limit {limit} --cursor {cursor}")
+    });
+    Ok(match options.format {
+        Format::Json => {
+            let mut doc = aspero_json::search_page(&report, options.full);
+            doc["next_command"] = json!(next);
+            if let Some(u) = &report.usage {
+                doc["usage"] = json!({ report.provider.to_string(): aspero_json::usage_one(u) });
+            }
+            pretty(&doc)
+        }
+        Format::Text => text::search(&report, next.as_deref()),
+    })
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).expect("JSON values serialise")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_read_as_the_page_gives_them() {
+        let o =
+            Options::from_json(r#"{"format": "text", "openalexKey": " ", "limit": 3}"#).unwrap();
+        assert_eq!(o.format, Format::Text);
+        assert_eq!(o.key(), None);
+        assert_eq!(o.limit, Some(3));
+        assert!(Options::from_json(r#"{"formt": "text"}"#).is_err());
+    }
+
+    #[test]
+    fn without_a_key_openalex_is_off_and_pmc_never_asked() {
+        let free = config(&Options::default()).unwrap();
+        assert!(free.openalex.is_none() && free.pmc.is_none());
+        assert_eq!(
+            free.disabled,
+            [aspero_core::ProviderId::from_static("openalex")]
+        );
+        let keyed = Options::from_json(r#"{"openalexKey": "k"}"#).unwrap();
+        let keyed = config(&keyed).unwrap();
+        assert!(keyed.openalex.is_some() && keyed.disabled.is_empty());
+        assert_eq!(keyed.openalex_daily_credit_cap_usd, Some(0.0));
+    }
+
+    #[test]
+    fn one_line_is_one_claim_and_lines_are_one_each() {
+        let one = claims("  LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015.  ");
+        assert_eq!(one.len(), 1);
+        assert_eq!(
+            one[0].input,
+            "LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015."
+        );
+        let many = claims("doi:10.1038/nature14539\n\n# skipped\narXiv:1706.03762\n");
+        let inputs: Vec<&str> = many.iter().map(|c| c.input.as_str()).collect();
+        assert_eq!(inputs, ["doi:10.1038/nature14539", "arXiv:1706.03762"]);
+    }
+}

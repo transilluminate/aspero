@@ -10,6 +10,7 @@ members = [
     "crates/mcp",
     "crates/cli",
     "crates/notices-gen",
+    "crates/wasm",
     "crates/providers/*",
 ]
 
@@ -45,8 +46,6 @@ clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
 comfy-table = "8.0.1"
 directories = "6.0.0"
 fastrand = "2.5.0"
-# The browser build (wasm32): timers, the page's clock, its tasks.
-gloo-timers = "0.3.0"
 futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 jiff = { version = "0.2.42", features = ["serde"] }
 percent-encoding = "2.3.2"
@@ -70,6 +69,13 @@ unicode-normalization = "0.1.26"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
 url = "2.5.9"
+
+# The browser build (crates/wasm, and the engine on wasm32): bindings, the
+# page's timers, clock and tasks, and panics said in its console.
+console_error_panic_hook = "0.1.7"
+gloo-timers = "0.3.0"
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 web-time = "1.1.0"
 
@@ -105,3 +111,11 @@ cast_precision_loss = "allow"
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+# The browser build (`just wasm`): small over fast, as a page downloads it.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false

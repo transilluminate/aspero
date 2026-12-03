@@ -32,6 +32,7 @@ mod browser {
     use std::future::Future;
     use std::time::Duration;
 
+    use futures::channel::oneshot;
     use futures::future::{Either, select};
 
     pub use web_time::Instant;
@@ -67,16 +68,23 @@ mod browser {
     /// The longest `setTimeout` delay: longer ones fire at once.
     const MAX_DELAY_MS: u128 = i32::MAX as u128;
 
+    /// A page timer, cleared if the sleep is dropped first (a deadline
+    /// not reached): one left set would keep Node's event loop alive.
     pub async fn sleep(duration: Duration) {
         // Rounded up, so a sleep is never shorter than asked.
         let ms = duration.as_micros().div_ceil(1000).min(MAX_DELAY_MS);
         let ms = u32::try_from(ms).unwrap_or(u32::MAX);
-        let (done, waited) = futures::channel::oneshot::channel::<()>();
+        let (done, waited) = oneshot::channel::<()>();
+        let (_cancel, cancelled) = oneshot::channel::<()>();
         spawn_local(async move {
-            gloo_timers::future::TimeoutFuture::new(ms).await;
-            let _ = done.send(());
+            let timer = gloo_timers::future::TimeoutFuture::new(ms);
+            // Dropped, the timer is cleared.
+            if let Either::Left(_) = select(timer, cancelled).await {
+                let _ = done.send(());
+            }
         });
-        // The sender is dropped only once it has sent.
+        // `_cancel` is dropped with this future, cancelling the timer if
+        // it's still set.
         let _ = waited.await;
     }
 

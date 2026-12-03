@@ -61,6 +61,17 @@
   h1 { font-size: 1.6rem; margin: 0 0 4px; }
   p { margin: 0 0 12px; color: var(--muted); }
   code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.92em; }
+  .start { color: var(--fg); font-weight: 600; }
+  kbd {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.95em;
+    padding: 1px 8px;
+    border: 1px solid var(--accent);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: var(--accent);
+    background: var(--field);
+  }
   a { color: var(--accent); }
   .key {
     display: flex;
@@ -121,7 +132,9 @@
 <main>
   <h1>Try aspero</h1>
   <p>Check a citation in your browser. aspero runs here as WebAssembly and asks the scholarly
-    APIs directly: there is no server, and nothing is stored. Type <code>help</code> to start.</p>
+    APIs directly: there is no server, and nothing is stored. Nothing is cached either, so asking
+    the same thing again takes as long as the first time.</p>
+  <p class="start">Type <kbd>help</kbd> in the terminal to start.</p>
   <label class="key">
     <span>OpenAlex key (optional, kept in this page only)</span>
     <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="without one, the free sources answer">
@@ -134,7 +147,8 @@
   </details>
   <footer>
     Sources: Crossref, DataCite, doi.org, Europe PMC and Open Library; OpenAlex with a key.
-    <a href="https://github.com/transilluminate/aspero">aspero on GitHub</a> has the command-line tool.
+    <a href="https://github.com/transilluminate/aspero">aspero on GitHub</a> has the command-line tool,
+    which caches answers, so a repeat is instant.
   </footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"

@@ -261,7 +261,7 @@ async function run(input) {
         delete status.dataset.command;
       }
       term.write(out.endsWith('\n') ? out : out + '\n');
-      status.textContent = `${command} took ${secs(performance.now() - log.started)}.`;
+      status.textContent = `${command} took ${secs(performance.now() - log.started)}, asked live: this page keeps no cache.`;
       render();
       return;
     }

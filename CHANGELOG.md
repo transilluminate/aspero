@@ -26,6 +26,7 @@ Added:
 - `aspero-store` has `MemoryCache`, a `Cache` in memory bounded in bytes
   (on every target, wasm32 included). The cache tests now run against
   both it and `SqliteCache`, so the two answer alike.
+- The docs and the try page link to OpenAlex's page for a free API key.
 
 Changed:
 

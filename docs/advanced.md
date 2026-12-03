@@ -19,7 +19,7 @@ It needs no setup. Two optional settings help:
 
 | Variable | Why |
 |---|---|
-| `OPENALEX_API_KEY` | A free [OpenAlex](https://openalex.org) key: enables title searches ($1 a day free; a check costs about $0.001) |
+| `OPENALEX_API_KEY` | A free [OpenAlex key](https://openalex.org/settings/api-key): enables title searches ($1 a day free; a check costs about $0.001) |
 | `ASPERO_MAILTO` | Your email, sent to Crossref's polite pool |
 
 ## Check citations
@@ -193,7 +193,7 @@ Each is a global flag, or its environment variable:
 
 | Flag (variable) | Effect |
 |---|---|
-| (`OPENALEX_API_KEY`) | A free OpenAlex key: enables title searches |
+| (`OPENALEX_API_KEY`) | A free [OpenAlex key](https://openalex.org/settings/api-key): enables title searches |
 | (`ASPERO_MAILTO`) | Your contact address, sent to polite API pools (Crossref) |
 | (`ASPERO_CACHE_DIR`) | Where to keep the answer cache |
 | `--openalex-cap-usd USD` (`ASPERO_OPENALEX_CAP_USD`) | Stop paid calls once today's use reaches this. Lookups go on; checks fall back to the free sources; searches that need OpenAlex fail (exit 5) |

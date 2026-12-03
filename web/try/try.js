@@ -7,7 +7,7 @@
 // the page makes (with a clock on any still waiting) and aspero's own log,
 // the lines `aspero -v` prints (each request, retry and call).
 
-import init, { verify, lookup, search, setLog } from './pkg/aspero_wasm.js';
+import init, { verify, lookup, search, setLog, clearCache, cacheSize } from './pkg/aspero_wasm.js';
 
 // The log of the command running (or last run): its start and its rows.
 const log = { started: 0, rows: [], running: false };
@@ -62,6 +62,7 @@ const HELP = [
   `  verify "<citation>"     does a citation refer to a real work, with matching details?`,
   `  lookup <id> [<id>…]     works by DOI, arXiv id, PMID, PMCID or ISBN`,
   `  search <words>          a keyword search (Crossref, or OpenAlex with a key)`,
+  `  forget                  empty this tab's memory of answers`,
   `  help, clear`,
   '',
   bold('Options'),
@@ -69,13 +70,15 @@ const HELP = [
   `  --full          everything known`,
   `  --limit <n>     results per search`,
   `  --source <name> the source to search: crossref, datacite, europepmc, openlibrary, openalex`,
+  `  --fresh         ask the sources again, past this tab's memory`,
   '',
   bold('Try'),
   `  verify "LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-444."`,
   `  lookup 10.1038/nature14539 arXiv:1706.03762`,
   `  search attention is all you need --limit 5`,
   '',
-  dim('Each command asks the sources live, from your browser; nothing is cached.'),
+  dim("Each command asks the sources from your browser. Answers are kept in this tab's"),
+  dim('memory until you reload or close it, so asking again is instant.'),
 ].join('\n');
 
 const term = new Terminal({
@@ -125,7 +128,9 @@ function render() {
   const fetches = log.rows.filter((r) => r.source !== undefined);
   const waiting = fetches.filter((r) => r.end === null);
   if (fetches.length === 0 && !log.running) {
-    logSummary.textContent = 'What it asked';
+    logSummary.textContent = log.rows.length
+      ? "What it asked: nothing, all from this tab's memory"
+      : 'What it asked';
   } else {
     const parts = [`${fetches.length - waiting.length} answered`];
     if (waiting.length) {
@@ -218,6 +223,7 @@ function parse(args) {
     else if (a === '--full') options.full = true;
     else if (a === '--limit') options.limit = Number.parseInt(args[++i], 10);
     else if (a === '--source') options.source = args[++i];
+    else if (a === '--fresh') options.fresh = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a} (try help)`);
     else rest.push(a);
   }
@@ -242,6 +248,12 @@ async function run(input) {
     case 'clear':
       term.clear();
       return;
+    case 'forget': {
+      const kb = Math.round(cacheSize() / 1000);
+      clearCache();
+      term.write(`Forgot ${kb.toLocaleString()} KB of answers: the next commands ask the sources again.\n`);
+      return;
+    }
     case 'verify':
     case 'lookup':
     case 'search': {
@@ -261,7 +273,10 @@ async function run(input) {
         delete status.dataset.command;
       }
       term.write(out.endsWith('\n') ? out : out + '\n');
-      status.textContent = `${command} took ${secs(performance.now() - log.started)}, asked live: this page keeps no cache.`;
+      const asked = log.rows.some((r) => r.source !== undefined);
+      status.textContent = asked
+        ? `${command} took ${secs(performance.now() - log.started)}.`
+        : `${command} took ${secs(performance.now() - log.started)}, all from this tab's memory.`;
       render();
       return;
     }

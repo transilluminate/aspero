@@ -128,8 +128,8 @@ use aspero_core::{
     SourceRecord, Usage,
 };
 pub use aspero_store::{
-    Cache, Direction, Edges, Pacing, PrepaidDay, PrepaidDays, Stats as CacheStats, StoreError,
-    megabytes,
+    Cache, Direction, Edges, MemoryCache, Pacing, PrepaidDay, PrepaidDays, Stats as CacheStats,
+    StoreError, megabytes,
 };
 /// SQLite, natively only: a browser build runs with no cache or tape.
 #[cfg(not(target_arch = "wasm32"))]

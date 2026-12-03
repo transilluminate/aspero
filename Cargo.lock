@@ -367,6 +367,7 @@ dependencies = [
  "aspero-core",
  "jiff",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

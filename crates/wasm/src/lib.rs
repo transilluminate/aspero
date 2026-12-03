@@ -17,23 +17,28 @@
 //! - `full`: everything known, as `--full`;
 //! - `limit`: results per provider search (`verify`) or per page
 //!   (`search`);
-//! - `source`: the provider to search (`search`), as `--source`.
+//! - `source`: the provider to search (`search`), as `--source`;
+//! - `fresh`: ask the sources again, past the page's cache, as `--fresh`.
 //!
-//! The browser build has no cache (no SQLite) and no PMC free copies.
-//! One engine is kept per key and contact address, so pacing holds across
-//! calls. Someone is waiting for each answer, so each source gets the
-//! engine's interactive patience (a few seconds, one retry), as an app's
-//! would, not a batch's.
+//! Answers are cached in the page's memory ([`MemoryCache`], up to
+//! [`CACHE_BOUND`] bytes, kept until the page is closed or reloaded), so
+//! asking again is instant; [`clear_cache`] empties it. There's no SQLite
+//! and no PMC free copies. One engine is kept per key and contact address,
+//! so pacing holds across calls. Someone is waiting for each answer, so
+//! each source gets the engine's interactive patience (a few seconds, one
+//! retry), as an app's would, not a batch's.
 //!
 //! [`set_log`] hands the page each request, retry and call as it happens:
 //! the lines `aspero -v` prints.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::Duration;
 
 use aspero_core::SearchQuery;
 use aspero_engine::{
-    CallOptions, Engine, Extras, InputLookup, SEARCH_LIMIT, SecretString, StandardConfig,
+    CallOptions, Engine, Extras, InputLookup, MemoryCache, SEARCH_LIMIT, SecretString,
+    StandardConfig,
 };
 use aspero_json::{ClaimInput, InputClaim};
 use futures::StreamExt;
@@ -50,6 +55,9 @@ const SETTLE: Duration = Duration::from_secs(10);
 
 /// Hits per search page unless `limit` says otherwise, as the CLI's.
 const SEARCH_PAGE: u32 = 10;
+
+/// The page's cache, at most: past it, the least recently used answers go.
+pub const CACHE_BOUND: usize = 50_000_000;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
@@ -103,6 +111,7 @@ struct Options {
     full: bool,
     limit: Option<u32>,
     source: Option<String>,
+    fresh: bool,
 }
 
 impl Options {
@@ -143,6 +152,22 @@ thread_local! {
     /// The engine for a key and contact address: kept, so its pacing and
     /// health last across calls.
     static ENGINE: RefCell<Option<(EngineId, Engine)>> = const { RefCell::new(None) };
+
+    /// The page's answers, shared by every engine (a new key keeps them).
+    static CACHE: Arc<MemoryCache> = Arc::new(MemoryCache::new(CACHE_BOUND));
+}
+
+/// Empties the page's cache: the next commands ask the sources again.
+#[wasm_bindgen(js_name = clearCache)]
+pub fn clear_cache() {
+    CACHE.with(|cache| cache.clear());
+}
+
+/// The bytes the page's cache holds now (each answer counted as its
+/// JSON's length).
+#[wasm_bindgen(js_name = cacheSize)]
+pub fn cache_size() -> usize {
+    CACHE.with(|cache| cache.size())
 }
 
 /// The engine for `options`' key and contact address.
@@ -151,19 +176,23 @@ fn engine(options: &Options) -> Result<Engine, JsError> {
         options.key().map(str::to_owned),
         options.mailto().map(str::to_owned),
     );
+    let patience = |engine: Engine| {
+        let mut patience = CallOptions::interactive();
+        patience.fresh = options.fresh;
+        engine.with_options(patience)
+    };
     if let Some(engine) = ENGINE.with_borrow(|kept| {
         kept.as_ref()
             .filter(|(kept, _)| *kept == id)
             .map(|(_, engine)| engine.clone())
     }) {
-        return Ok(engine);
+        return Ok(patience(engine));
     }
     let config = config(options).map_err(|e| JsError::new(&e))?;
     let engine = aspero_engine::standard(config)
-        .map_err(|e| JsError::new(&format!("could not set up HTTP client: {e}")))?
-        .with_options(CallOptions::interactive());
+        .map_err(|e| JsError::new(&format!("could not set up HTTP client: {e}")))?;
     ENGINE.set(Some((id, engine.clone())));
-    Ok(engine)
+    Ok(patience(engine))
 }
 
 /// The browser's sources: every compiled-in one but PMC's free copies,
@@ -173,6 +202,7 @@ fn config(options: &Options) -> Result<StandardConfig, String> {
     let keyed = key.is_some();
     let mut config = StandardConfig::all(key);
     config.mailto = options.mailto().map(str::to_owned);
+    config.cache = Some(CACHE.with(|cache| Arc::clone(cache) as Arc<dyn aspero_engine::Cache>));
     config.pmc = None;
     config.openalex_daily_credit_cap_usd = Some(0.0);
     if !keyed {
@@ -344,6 +374,15 @@ mod tests {
         let keyed = config(&keyed).unwrap();
         assert!(keyed.openalex.is_some() && keyed.disabled.is_empty());
         assert_eq!(keyed.openalex_daily_credit_cap_usd, Some(0.0));
+    }
+
+    #[test]
+    fn every_engine_shares_the_page_cache() {
+        let free = config(&Options::default()).unwrap().cache.unwrap();
+        let keyed = Options::from_json(r#"{"openalexKey": "k", "fresh": true}"#).unwrap();
+        assert!(keyed.fresh);
+        let keyed = config(&keyed).unwrap().cache.unwrap();
+        assert!(Arc::ptr_eq(&free, &keyed));
     }
 
     #[test]

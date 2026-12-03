@@ -32,17 +32,22 @@
 //! [`SqliteTape`] is the HTTP tape for benchmark and red-team runs: whole
 //! responses recorded once and replayed, kept in a file of its own.
 //!
+//! [`MemoryCache`] keeps answers in memory instead, up to a bound in
+//! bytes: for a browser page, or anything that keeps no file.
+//!
 //! A browser build (`wasm32`) has no SQLite: only the traits ([`Cache`],
-//! [`Pacing`], [`PrepaidDays`]) and the values they pass, so an engine
-//! there runs with no store behind them, and no tape.
+//! [`Pacing`], [`PrepaidDays`]), [`MemoryCache`] and the values they pass,
+//! and no tape.
 
 mod cache;
 mod edges;
+mod memory;
 mod pacing;
 mod prepaid;
 
 pub use cache::{Cache, CachedLookup, Entry};
 pub use edges::{Direction, Edges};
+pub use memory::MemoryCache;
 pub use pacing::Pacing;
 pub use prepaid::{PrepaidDay, PrepaidDays};
 

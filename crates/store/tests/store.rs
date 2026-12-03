@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use aspero_core::{FieldSet, Hit, Page, ProviderId, Raw, SearchQuery, SourceRecord, Work, WorkId};
-use aspero_store::{Cache, Direction, Edges, PrepaidDay, PrepaidDays, SqliteCache};
+use aspero_store::{Cache, Direction, Edges, MemoryCache, PrepaidDay, PrepaidDays, SqliteCache};
 use jiff::Timestamp;
 
 const OA: ProviderId = ProviderId::from_static("openalex");
@@ -39,11 +39,7 @@ fn counts(cache: &SqliteCache) -> [u64; 5] {
     [s.records, s.identifiers, s.misses, s.searches, s.edges]
 }
 
-fn get(
-    cache: &SqliteCache,
-    provider: &ProviderId,
-    key: &str,
-) -> Option<aspero_store::CachedLookup> {
+fn get(cache: &dyn Cache, provider: &ProviderId, key: &str) -> Option<aspero_store::CachedLookup> {
     cache
         .get_lookups(provider, &[id(key)])
         .unwrap()
@@ -51,9 +47,7 @@ fn get(
         .unwrap()
 }
 
-#[test]
-fn a_record_is_found_by_every_identifier_it_asserts() {
-    let cache = SqliteCache::open_in_memory().unwrap();
+fn a_record_is_found_by_every_identifier_it_asserts(cache: &dyn Cache) {
     let r = record(
         &[
             "W2626778328",
@@ -73,16 +67,14 @@ fn a_record_is_found_by_every_identifier_it_asserts() {
         "10.48550/arxiv.1706.03762",
         "arXiv:1706.03762v5",
     ] {
-        let entry = get(&cache, &OA, key).unwrap_or_else(|| panic!("{key}"));
+        let entry = get(cache, &OA, key).unwrap_or_else(|| panic!("{key}"));
         assert_eq!(entry.value.as_ref(), Some(&r), "{key}");
         assert_eq!(entry.stored_at, at(10));
     }
-    assert!(get(&cache, &CR, "W2626778328").is_none(), "per provider");
+    assert!(get(cache, &CR, "W2626778328").is_none(), "per provider");
 }
 
-#[test]
-fn batches_answer_every_id_in_order() {
-    let cache = SqliteCache::open_in_memory().unwrap();
+fn batches_answer_every_id_in_order(cache: &dyn Cache) {
     let (a, b, missing, unknown) = (id("W1"), id("W2"), id("10.5555/nope"), id("W3"));
     let (ra, rb) = (record(&["W1"], "A"), record(&["W2"], "B"));
     cache
@@ -114,13 +106,11 @@ fn batches_answer_every_id_in_order() {
     );
 }
 
-#[test]
-fn a_later_find_replaces_a_cached_miss() {
-    let cache = SqliteCache::open_in_memory().unwrap();
+fn a_later_find_replaces_a_cached_miss(cache: &dyn Cache) {
     let doi = id("10.5555/aspero-does-not-exist");
     cache.put_lookups(&CR, &[(&doi, None)], at(0)).unwrap();
     assert_eq!(
-        get(&cache, &CR, "10.5555/aspero-does-not-exist")
+        get(cache, &CR, "10.5555/aspero-does-not-exist")
             .unwrap()
             .value,
         None
@@ -131,29 +121,24 @@ fn a_later_find_replaces_a_cached_miss() {
         .put_lookups(&CR, &[(&doi, Some(&now_real))], at(5))
         .unwrap();
     assert!(
-        get(&cache, &CR, "10.5555/aspero-does-not-exist")
+        get(cache, &CR, "10.5555/aspero-does-not-exist")
             .unwrap()
             .value
             .is_some()
     );
-    assert_eq!(cache.stats().unwrap().misses, 0);
 }
 
-#[test]
-fn freshness_is_judged_from_stored_at() {
-    let cache = SqliteCache::open_in_memory().unwrap();
+fn freshness_is_judged_from_stored_at(cache: &dyn Cache) {
     cache
         .put_lookups(&OA, &[(&id("W1"), Some(&record(&["W1"], "x")))], at(0))
         .unwrap();
-    let entry = get(&cache, &OA, "W1").unwrap();
+    let entry = get(cache, &OA, "W1").unwrap();
     let day = Duration::from_hours(24);
     assert!(entry.is_fresh(at(3600), day));
     assert!(!entry.is_fresh(at(2 * 86_400), day));
 }
 
-#[test]
-fn search_pages_round_trip_by_exact_query() {
-    let cache = SqliteCache::open_in_memory().unwrap();
+fn search_pages_round_trip_by_exact_query(cache: &dyn Cache) {
     let mut query = SearchQuery::new("attention is all you need");
     query.page.limit = 5;
     let page = Page::new(
@@ -169,6 +154,93 @@ fn search_pages_round_trip_by_exact_query() {
         cache.get_search(&OA, &query).unwrap().is_none(),
         "different query"
     );
+}
+
+/// Each scenario above, run against every cache: they must answer alike.
+macro_rules! both_caches {
+    ($($scenario:ident),* $(,)?) => {
+        mod sqlite {
+            $(#[test]
+            fn $scenario() {
+                super::$scenario(&aspero_store::SqliteCache::open_in_memory().unwrap());
+            })*
+        }
+        mod memory {
+            $(#[test]
+            fn $scenario() {
+                super::$scenario(&aspero_store::MemoryCache::new(1 << 20));
+            })*
+        }
+    };
+}
+
+both_caches!(
+    a_record_is_found_by_every_identifier_it_asserts,
+    batches_answer_every_id_in_order,
+    a_later_find_replaces_a_cached_miss,
+    freshness_is_judged_from_stored_at,
+    search_pages_round_trip_by_exact_query,
+    a_newer_miss_wins_over_an_older_record,
+    links_round_trip_by_work_and_direction,
+);
+
+fn a_newer_miss_wins_over_an_older_record(cache: &dyn Cache) {
+    let w = id("W1");
+    cache
+        .put_lookups(&OA, &[(&w, Some(&record(&["W1"], "x")))], at(0))
+        .unwrap();
+    cache.put_lookups(&OA, &[(&w, None)], at(5)).unwrap();
+    let entry = get(cache, &OA, "W1").unwrap();
+    assert_eq!((entry.value, entry.stored_at), (None, at(5)));
+}
+
+fn links_round_trip_by_work_and_direction(cache: &dyn Cache) {
+    let (w, cited) = (id("W1"), Edges::new(vec![id("W2"), id("W3")], true));
+    cache
+        .put_edges(Direction::References, &[(&w, &cited)], at(0))
+        .unwrap();
+    let got = cache
+        .get_edges(Direction::References, &[w.clone(), id("W9")])
+        .unwrap();
+    assert_eq!(got[0].as_ref().map(|e| &e.value), Some(&cited));
+    assert!(got[1].is_none());
+    assert!(cache.get_edges(Direction::CitedBy, &[w]).unwrap()[0].is_none());
+}
+
+#[test]
+fn sqlite_drops_a_miss_a_find_replaces() {
+    let cache = SqliteCache::open_in_memory().unwrap();
+    a_later_find_replaces_a_cached_miss(&cache);
+    assert_eq!(cache.stats().unwrap().misses, 0);
+}
+
+#[test]
+fn memory_forgets_the_least_recently_used_past_its_bound() {
+    let big = |n: usize, title: &str| {
+        let mut r = record(&[&format!("W{n}")], title);
+        r.raw.body = "x".repeat(4_000);
+        r
+    };
+    let cache = MemoryCache::new(10_000);
+    for n in 1..=2 {
+        let r = big(n, "t");
+        cache
+            .put_lookups(&OA, &[(&id(&format!("W{n}")), Some(&r))], at(0))
+            .unwrap();
+    }
+    // W1 used last: W2 is the one to go when W3 comes.
+    assert!(get(&cache, &OA, "W1").is_some());
+    let r3 = big(3, "t");
+    cache
+        .put_lookups(&OA, &[(&id("W3"), Some(&r3))], at(1))
+        .unwrap();
+    assert!(cache.size() <= 10_000, "{}", cache.size());
+    assert!(get(&cache, &OA, "W1").is_some());
+    assert!(get(&cache, &OA, "W2").is_none());
+    assert!(get(&cache, &OA, "W3").is_some());
+    cache.clear();
+    assert_eq!(cache.size(), 0);
+    assert!(get(&cache, &OA, "W1").is_none());
 }
 
 #[test]

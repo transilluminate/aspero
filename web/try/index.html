@@ -132,8 +132,8 @@
 <main>
   <h1>Try aspero</h1>
   <p>Check a citation in your browser. aspero runs here as WebAssembly and asks the scholarly
-    APIs directly: there is no server, and nothing is stored. Nothing is cached either, so asking
-    the same thing again takes as long as the first time.</p>
+    APIs directly: there is no server, and nothing is saved. Answers are kept in this tab's memory
+    until you reload or close it, so asking again is instant.</p>
   <p class="start">Type <kbd>help</kbd> in the terminal to start.</p>
   <label class="key">
     <span>OpenAlex key (optional, kept in this page only)</span>
@@ -148,7 +148,7 @@
   <footer>
     Sources: Crossref, DataCite, doi.org, Europe PMC and Open Library; OpenAlex with a key.
     <a href="https://github.com/transilluminate/aspero">aspero on GitHub</a> has the command-line tool,
-    which caches answers, so a repeat is instant.
+    which keeps its answers on disk between runs.
   </footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"

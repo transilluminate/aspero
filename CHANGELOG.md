@@ -20,6 +20,12 @@ Added:
   named in a warning instead. `setLog` hands the page aspero's log as it
   happens, and the page's "What it asked" panel shows every request live,
   with a clock on any still waiting.
+  The page keeps answers in memory until it's closed or reloaded (up to
+  50 MB, least recently used first out), so asking again is instant;
+  `--fresh` asks the sources again and `forget` empties it.
+- `aspero-store` has `MemoryCache`, a `Cache` in memory bounded in bytes
+  (on every target, wasm32 included). The cache tests now run against
+  both it and `SqliteCache`, so the two answer alike.
 
 Changed:
 

@@ -23,9 +23,11 @@ mod cited_journal;
 mod conference;
 mod journal;
 mod locator;
+mod pages;
 
 pub use journal::{other_journal, same_journal, sister_journal};
 pub use locator::{first_page, same_page};
+pub use pages::{Ends, other_end};
 
 pub(crate) use bibtex::{bibtex_field, delatex};
 pub(crate) use cited_journal::{cited_journal, cited_journals};

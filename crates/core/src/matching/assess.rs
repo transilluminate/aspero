@@ -17,6 +17,7 @@ use super::derivative::{self, WorkKind, record_derivative_kind};
 use super::edition;
 use super::label;
 use super::mended;
+use super::pages;
 use super::preprint::{names_preprint, preprint_server, preprint_version_claimed};
 use super::record_title::record_title;
 use super::same_work::{arxiv_archive_dropped, id_agreement, same_work_id};
@@ -27,7 +28,7 @@ use super::venue;
 use super::version;
 use super::written;
 use super::{Agreement, Assessment, Claim, FieldCheck};
-use crate::id::{IdKind, is_digits};
+use crate::id::IdKind;
 use crate::publication::{self, first_page, journal_in, other_journal, same_journal, same_page};
 use crate::record::SourceRecord;
 use crate::work::WorkType;
@@ -564,21 +565,9 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     } else {
         volume
     };
-    // A record's page with a part number ("698.1", BMJ's) is the page
-    // cited as "698"; a supplement's mark may come either side of the
-    // number ("53ii" for "ii53": `same_page`).
-    let record_page = work.page.as_deref().map(first_page).map(|p| {
-        match (p.split_once('.'), located.page.as_deref()) {
-            (Some((page, part)), Some(cited)) if is_digits(part) && !cited.contains('.') => page,
-            _ => p,
-        }
-    });
-    let page = match (located.page.as_deref(), record_page) {
-        (Some(c), Some(a)) if !c.trim().is_empty() && !a.trim().is_empty() => {
-            FieldCheck::exact(same_page(c, a))
-        }
-        _ => FieldCheck::UNKNOWN,
-    };
+    // The first page decides; a last page that differs is only reported,
+    // on the check returned (`pages::reported`).
+    let page = pages::first(located, work.page.as_deref());
 
     // Citing the exact place: volume and first page.
     let located = volume.agreement == Agreement::Match && page.agreement == Agreement::Match;
@@ -994,7 +983,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
         year,
         container,
         volume,
-        page,
+        page: pages::reported(page, cited_place.pages.as_deref(), work.page.as_deref()),
         ids,
     }
 }

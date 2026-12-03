@@ -640,9 +640,9 @@ fn weigh(claim: &Claim, report: &ResolveReport) -> (Verdict, Reason, Option<usiz
         });
         let placed = skip.is_some_and(|i| {
             let a = &report.candidates[i].assessment;
-            [a.container, a.volume, a.page]
+            [a.container.agreement, a.volume.agreement, a.first_page()]
                 .iter()
-                .all(|f| f.agreement == Agreement::Match)
+                .all(|g| *g == Agreement::Match)
                 && !(a.title.agreement == Agreement::Mismatch
                     && a.authors.agreement == Agreement::Mismatch)
         });

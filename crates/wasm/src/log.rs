@@ -7,6 +7,9 @@
 //! events' version, `v`) and hands the line to a sink. In the browser the
 //! sink is the page's callback ([`set_log`](crate::set_log)).
 
+// Installed only in a browser (`start`); natively only its tests use it.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
 use std::fmt::{self, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
 

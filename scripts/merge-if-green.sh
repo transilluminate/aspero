@@ -11,10 +11,22 @@ pr=${1:?usage: scripts/merge-if-green.sh <pr-number>}
 repo=${MERGE_REPO:-transilluminate/aspero}
 sha=$(gh pr view "$pr" -R "$repo" --json headRefOid -q .headRefOid)
 [ -n "$sha" ] || { echo "NOT MERGING: no head commit"; exit 1; }
+branch=$(gh pr view "$pr" -R "$repo" --json headRefName -q .headRefName)
+# `gh run list --commit` has returned [] while the run existed (2026-12-02),
+# so fall back to the branch's runs, filtered by head commit.
+ci_run() {
+  r=$(gh run list -R "$repo" --workflow CI --commit "$sha" \
+    --json status,conclusion -q '.[0]|"\(.status) \(.conclusion)"' 2>/dev/null)
+  if [ -z "$r" ] && [ -n "$branch" ]; then
+    r=$(gh run list -R "$repo" --workflow CI --branch "$branch" -L 20 \
+      --json headSha,status,conclusion \
+      -q "[.[]|select(.headSha==\"$sha\")][0]|select(.)|\"\\(.status) \\(.conclusion)\"" 2>/dev/null)
+  fi
+  echo "$r"
+}
 run=""
 for _ in $(seq 1 60); do
-  run=$(gh run list -R "$repo" --workflow CI --commit "$sha" \
-    --json status,conclusion -q '.[0]|"\(.status) \(.conclusion)"' 2>/dev/null)
+  run=$(ci_run)
   case "$run" in "completed "*) break ;; esac
   sleep 30
 done

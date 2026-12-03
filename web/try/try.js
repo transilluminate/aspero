@@ -79,6 +79,8 @@ const HELP = [
   '',
   dim("Each command asks the sources from your browser. Answers are kept in this tab's"),
   dim('memory until you reload or close it, so asking again is instant.'),
+  dim('Editing: ⌥← ⌥→ by word, ⌘← ⌘→ to the ends (Ctrl and Home/End elsewhere), click to'),
+  dim('place the cursor, ↑ ↓ for earlier commands.'),
 ].join('\n');
 
 const term = new Terminal({
@@ -173,11 +175,69 @@ let busy = true;
 const history = [];
 let back = 0;
 
-// Redraws the line being edited, the cursor where it is.
+// The prompt's width on screen, without its colours.
+const PROMPT_WIDTH = 'aspero $ '.length;
+// The row the terminal's cursor was left in, counted from the prompt's
+// row: a long line wraps, so redrawing starts that many rows up.
+let drawnRow = 0;
+
+// The row a position on the input sits in, counted from the prompt's
+// row; `end` for the position just written, which stays at a full row's
+// last column until the next character (the terminal's pending wrap).
+function rowOf(at, end = false) {
+  const cols = term.cols;
+  return end && at > 0 && at % cols === 0 ? at / cols - 1 : Math.floor(at / cols);
+}
+
+// Redraws the line being edited, however many rows it wraps onto, and puts
+// the cursor where it is.
 function redraw() {
-  term.write('\r\x1b[2K' + PROMPT + line);
-  const left = line.length - cursor;
-  if (left > 0) term.write(`\x1b[${left}D`);
+  const up = drawnRow;
+  let out = (up ? `\x1b[${up}A` : '') + '\r\x1b[J' + PROMPT + line;
+  const end = PROMPT_WIDTH + line.length;
+  const at = PROMPT_WIDTH + cursor;
+  if (at < end) {
+    const rows = rowOf(end, true) - rowOf(at);
+    const col = at % term.cols;
+    out += (rows ? `\x1b[${rows}A` : '') + '\r' + (col ? `\x1b[${col}C` : '');
+    drawnRow = rowOf(at);
+  } else {
+    drawnRow = rowOf(end, true);
+  }
+  term.write(out);
+}
+
+// Edits the line: `text` in place of what's between `from` and `to`, the
+// cursor after it.
+function edit(from, to, text = '') {
+  line = line.slice(0, from) + text + line.slice(to);
+  cursor = from + text.length;
+  redraw();
+}
+
+function moveTo(at) {
+  cursor = Math.max(0, Math.min(line.length, at));
+  redraw();
+}
+
+// The start of the word before the cursor, and the end of the one after.
+function wordLeft() {
+  let i = cursor;
+  while (i > 0 && line[i - 1] === ' ') i--;
+  while (i > 0 && line[i - 1] !== ' ') i--;
+  return i;
+}
+function wordRight() {
+  let i = cursor;
+  while (i < line.length && line[i] === ' ') i++;
+  while (i < line.length && line[i] !== ' ') i++;
+  return i;
+}
+
+// Leaves the line being edited: the cursor to its end, then a new line.
+function leaveLine() {
+  moveTo(line.length);
+  term.write('\r\n');
 }
 
 function prompt() {
@@ -185,6 +245,7 @@ function prompt() {
   cursor = 0;
   back = 0;
   term.write('\r\n' + PROMPT);
+  drawnRow = 0;
 }
 
 // Shell-like words: spaces split, quotes group, a backslash escapes.
@@ -287,7 +348,7 @@ async function run(input) {
 
 async function enter() {
   const input = line.trim();
-  term.write('\r\n');
+  leaveLine();
   if (input) {
     history.push(input);
     busy = true;
@@ -302,14 +363,60 @@ async function enter() {
   prompt();
 }
 
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+// Keys with modifiers, as a text field takes them: ⌥ or Ctrl with ← → by
+// word, ⌘ ← → or Home and End to the ends, ⌥ or Ctrl with ⌫ a word back,
+// ⌘⌫ to the start, Delete forward. Anything else goes on to the terminal.
+term.attachCustomKeyEventHandler((ev) => {
+  if (ev.type !== 'keydown' || busy) return true;
+  const word = MAC ? ev.altKey : ev.ctrlKey;
+  const whole = MAC && ev.metaKey;
+  let act = null;
+  switch (ev.key) {
+    case 'ArrowLeft':
+      act = () => moveTo(whole ? 0 : word ? wordLeft() : cursor - 1);
+      break;
+    case 'ArrowRight':
+      act = () => moveTo(whole ? line.length : word ? wordRight() : cursor + 1);
+      break;
+    case 'Home':
+      act = () => moveTo(0);
+      break;
+    case 'End':
+      act = () => moveTo(line.length);
+      break;
+    case 'Backspace':
+      if (whole) act = () => edit(0, cursor);
+      else if (word) act = () => edit(wordLeft(), cursor);
+      break;
+    case 'Delete':
+      act = () => edit(cursor, word ? wordRight() : Math.min(line.length, cursor + 1));
+      break;
+  }
+  if (!act) return true;
+  ev.preventDefault();
+  act();
+  return false;
+});
+
+// A click on the line being edited puts the cursor there.
+term.element.addEventListener('click', (ev) => {
+  const buf = term.buffer.active;
+  if (busy || term.hasSelection() || buf.viewportY !== buf.baseY) return;
+  const screen = term.element.querySelector('.xterm-screen').getBoundingClientRect();
+  const col = Math.floor((ev.clientX - screen.left) / (screen.width / term.cols));
+  const row = Math.floor((ev.clientY - screen.top) / (screen.height / term.rows));
+  const start = buf.cursorY - drawnRow;
+  if (row < start || row > start + rowOf(PROMPT_WIDTH + line.length, true)) return;
+  moveTo((row - start) * term.cols + col - PROMPT_WIDTH);
+});
+
 term.onData((data) => {
   if (busy) return;
   // A paste or a key: one at a time, a pasted line break as a space.
   if (data.length > 1 && !data.startsWith('\x1b')) {
-    const text = data.replace(/\r\n|\r|\n/g, ' ');
-    line = line.slice(0, cursor) + text + line.slice(cursor);
-    cursor += text.length;
-    redraw();
+    edit(cursor, cursor, data.replace(/\r\n|\r|\n/g, ' '));
     return;
   }
   switch (data) {
@@ -317,48 +424,55 @@ term.onData((data) => {
       enter();
       return;
     case '\x7f': // backspace
-      if (cursor > 0) {
-        line = line.slice(0, cursor - 1) + line.slice(cursor);
-        cursor -= 1;
-        redraw();
-      }
+      if (cursor > 0) edit(cursor - 1, cursor);
       return;
     case '\x03': // Ctrl+C
+      moveTo(line.length);
       term.write('^C');
       prompt();
       return;
     case '\x0c': // Ctrl+L
       term.clear();
+      term.write('\x1b[H\x1b[J');
+      drawnRow = 0;
       redraw();
       return;
     case '\x1b[D':
-      if (cursor > 0) { cursor -= 1; term.write(data); }
+      moveTo(cursor - 1);
       return;
     case '\x1b[C':
-      if (cursor < line.length) { cursor += 1; term.write(data); }
+      moveTo(cursor + 1);
       return;
     case '\x1b[A':
     case '\x1b[B': {
       back = Math.max(0, Math.min(history.length, back + (data === '\x1b[A' ? 1 : -1)));
-      line = back ? history[history.length - back] : '';
-      cursor = line.length;
-      redraw();
+      const text = back ? history[history.length - back] : '';
+      edit(0, line.length, text);
       return;
     }
+    case '\x1bb': // ⌥← where the terminal sends it as Meta+b
+      moveTo(wordLeft());
+      return;
+    case '\x1bf': // ⌥→, as Meta+f
+      moveTo(wordRight());
+      return;
     case '\x01': // Ctrl+A
-      cursor = 0;
-      redraw();
+      moveTo(0);
       return;
     case '\x05': // Ctrl+E
-      cursor = line.length;
-      redraw();
+      moveTo(line.length);
+      return;
+    case '\x17': // Ctrl+W: the word before the cursor
+      edit(wordLeft(), cursor);
+      return;
+    case '\x15': // Ctrl+U: everything before the cursor
+      edit(0, cursor);
+      return;
+    case '\x0b': // Ctrl+K: everything after it
+      edit(cursor, line.length);
       return;
     default:
-      if (data >= ' ' && !data.startsWith('\x1b')) {
-        line = line.slice(0, cursor) + data + line.slice(cursor);
-        cursor += data.length;
-        redraw();
-      }
+      if (data >= ' ' && !data.startsWith('\x1b')) edit(cursor, cursor, data);
   }
 });
 

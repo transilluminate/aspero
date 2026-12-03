@@ -2,8 +2,8 @@
 
 use std::future::Future;
 
+use crate::rt::{self, Instant};
 use aspero_core::{Error, ResiliencePolicy};
-use tokio::time::Instant;
 
 /// Returns a random number from 0 to 1 that scales each backoff sleep: 0
 /// means retry immediately, 1 means sleep the full ceiling. Swappable so
@@ -35,7 +35,7 @@ where
                 // Boxed, so an attempt the deadline cuts off is dropped
                 // here, its requests saying why.
                 let mut attempt = Box::pin(op());
-                match tokio::time::timeout_at(deadline, &mut attempt).await {
+                match rt::timeout_at(deadline, &mut attempt).await {
                     Ok(Ok(value)) => return Ok(value),
                     Ok(Err(e)) => e,
                     Err(_elapsed) => {
@@ -74,7 +74,7 @@ where
             call = crate::observe::call_id(), "retry"
         );
         tracing::debug!(target: "aspero::net", error = %error, "retry_error");
-        tokio::time::sleep(delay).await;
+        rt::sleep(delay).await;
         retry += 1;
     }
 }

@@ -6,6 +6,7 @@ use aspero_core::WorkId;
 /// keeps the rest of the cache (a rebuild drops and recreates them too).
 /// One row per work and direction: the ids it cites (`references`), or a
 /// page of those citing it (`cited_by`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EDGES: &str = "
 CREATE TABLE IF NOT EXISTS edges (
     work       TEXT NOT NULL,      -- the work's id (an OpenAlex work id)

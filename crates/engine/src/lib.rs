@@ -73,6 +73,7 @@ mod options;
 mod registry;
 mod resolve;
 pub mod retry;
+mod rt;
 mod search;
 mod standard;
 pub mod transport;
@@ -127,15 +128,19 @@ use aspero_core::{
     SourceRecord, Usage,
 };
 pub use aspero_store::{
-    Cache, Direction, Edges, Pacing, PrepaidDay, PrepaidDays, SqliteCache, SqliteTape,
-    Stats as CacheStats, StoreError, megabytes,
+    Cache, Direction, Edges, Pacing, PrepaidDay, PrepaidDays, Stats as CacheStats, StoreError,
+    megabytes,
 };
+/// SQLite, natively only: a browser build runs with no cache or tape.
+#[cfg(not(target_arch = "wasm32"))]
+pub use aspero_store::{SqliteCache, SqliteTape};
 pub use inputs::{Extras, InputLookup, InputsReport, Looked};
 use jiff::Timestamp;
 pub use lookup::{Attempt, LookupReport, LookupResult, Outcome};
 pub use observe::{CallId, EVENTS_VERSION};
 pub use options::CallOptions;
 pub use search::SearchReport;
+#[cfg(not(target_arch = "wasm32"))]
 pub use transport::{HttpTape, TapeMode};
 
 use crate::budget::Budgets;
@@ -244,7 +249,7 @@ pub struct Engine {
     /// One free budget refresh at a time, for the caps.
     refreshing: Arc<tokio::sync::Mutex<()>>,
     /// When a refresh last failed to say the day's use.
-    refreshed: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+    refreshed: Arc<std::sync::Mutex<Option<rt::Instant>>>,
     /// Providers' requests go through an HTTP tape: identifiers are looked
     /// up one per request (see [`EngineBuilder::taped`]).
     taped: bool,

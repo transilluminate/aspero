@@ -3,12 +3,16 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-use crate::{Result, SqliteCache};
+use crate::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::SqliteCache;
 
 /// Pacing state, kept apart from the versioned schema: rebuilds keep it,
 /// since processes still running depend on it.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PACING: &str = "
 CREATE TABLE IF NOT EXISTS pacing (
     provider   TEXT PRIMARY KEY,
@@ -18,6 +22,7 @@ CREATE TABLE IF NOT EXISTS pacing (
 
 /// A claimed slot further ahead than this means the clock went back (or a
 /// process misbehaved): start afresh rather than wait.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_AHEAD: Duration = Duration::from_secs(300);
 
 /// Request slots shared between processes, so parallel agents (and any
@@ -28,6 +33,7 @@ pub trait Pacing: Send + Sync {
     fn claim_slot(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Timestamp>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Pacing for SqliteCache {
     fn claim_slot(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Timestamp> {
         let mut conn = self.conn();

@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use aspero_core::{Error, HttpClient, ProviderId, ResiliencePolicy};
 
-use crate::transport::{HttpTape, Paced, ReqwestClient, TapeClient};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::transport::{HttpTape, TapeClient};
+use crate::transport::{Paced, ReqwestClient};
 use crate::{Cache, CachePolicy, Engine, EngineBuilder, Pacing, PrepaidDays, SecretString};
 
 #[cfg(feature = "crossref")]
@@ -96,6 +98,7 @@ pub struct StandardConfig {
     /// An HTTP tape every provider's requests go through, for benchmark
     /// and red-team runs ([`TapeClient`]); usually
     /// [`HttpTape::from_env`]. `None` (the default) sends every request.
+    #[cfg(not(target_arch = "wasm32"))]
     pub http_tape: Option<HttpTape>,
     #[cfg(feature = "openalex")]
     pub openalex: Option<OpenAlexConfig>,
@@ -266,24 +269,24 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
             Some(pacing) => paced.shared(pacing.clone()),
             None => paced,
         });
-        Ok(match &config.http_tape {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(tape) = &config.http_tape {
             // Outside the pacing, so replays are instant.
-            Some(tape) => {
-                Arc::new(TapeClient::new(label, paced, tape).scrub(config.mailto.clone()))
-            }
-            None => paced,
-        })
+            return Ok(Arc::new(
+                TapeClient::new(label, paced, tape).scrub(config.mailto.clone()),
+            ));
+        }
+        Ok(paced)
     };
     #[allow(unused_variables)]
     let client = |label: &str, policy: &ResiliencePolicy| client_as(&user_agent, label, policy);
 
+    let taped = taped(&config);
     let mut builder: EngineBuilder = Engine::builder();
     if let Some(cache) = config.cache {
         builder = builder.cache(cache);
     }
-    builder = builder
-        .cache_policy(config.cache_policy)
-        .taped(config.http_tape.is_some());
+    builder = builder.cache_policy(config.cache_policy).taped(taped);
     if let Some(days) = config.prepaid_days {
         builder = builder.prepaid_days(days);
     }
@@ -366,4 +369,16 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
     }
 
     Ok(builder.build())
+}
+
+/// Whether every provider's requests go through an HTTP tape: never in a
+/// browser, which has none.
+fn taped(config: &StandardConfig) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return config.http_tape.is_some();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = config;
+        false
+    }
 }

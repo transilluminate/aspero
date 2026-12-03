@@ -213,6 +213,10 @@ Each is a global flag, or its environment variable:
   (`pmc-oa-opendata.s3.amazonaws.com`, sent only the PMCID) is asked only
   by `lookup --full` and an embedding app's free-copy call.
 
+## In a browser
+
+`just wasm` builds `crates/wasm` (verify, lookup and search as WebAssembly, no cache, OpenAlex only with a visitor's key) into `web/try/pkg/`, and `just try` serves the terminal page in `web/try/`, which any static host can serve.
+
 ## Licences
 
 ```sh

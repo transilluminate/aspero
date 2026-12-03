@@ -5,9 +5,12 @@ use std::time::Duration;
 
 use aspero_core::{Page, ProviderId, SearchQuery, SourceRecord, WorkId};
 use jiff::Timestamp;
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::{OptionalExtension, params};
 
-use crate::{Direction, Edges, Result, SqliteCache, timestamp};
+use crate::{Direction, Edges, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{SqliteCache, timestamp};
 
 /// A stored value and when it was stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,10 +30,12 @@ impl<T> Entry<T> {
 /// cached "not found".
 pub type CachedLookup = Entry<Option<SourceRecord>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// One ID's stored rows: its record (JSON, `stored_at`) and its miss
 /// (`stored_at`).
 type LookupRow = (Option<(String, i64)>, Option<i64>);
 
+#[cfg(not(target_arch = "wasm32"))]
 /// A row read, for tracking use: its rowid, and when it was last used.
 pub(crate) type Used = (i64, i64);
 
@@ -87,6 +92,7 @@ pub trait Cache: Send + Sync {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SqliteCache {
     /// The stored rows for each of `ids`, unparsed, and the record and miss
     /// rows read.
@@ -133,6 +139,7 @@ impl SqliteCache {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Cache for SqliteCache {
     fn get_lookups(
         &self,

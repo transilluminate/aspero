@@ -177,7 +177,7 @@ impl Engine {
             if self.today(&provider).is_none() && due {
                 self.quick_refresh(entry).await;
                 if self.today(&provider).is_none() {
-                    *lock(&self.refreshed) = Some(tokio::time::Instant::now());
+                    *lock(&self.refreshed) = Some(crate::rt::Instant::now());
                 }
             }
         }

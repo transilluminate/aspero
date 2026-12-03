@@ -15,6 +15,7 @@ check:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -q
     cargo check -p aspero-engine --no-default-features
     cargo check -p aspero-engine --no-default-features --features crossref
+    cargo clippy -p aspero-wasm --target wasm32-unknown-unknown -- -D warnings
 
 # Run CI's quick gates (formatting, navigability) before each commit, and
 # its docs build before each push.

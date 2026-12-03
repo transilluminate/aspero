@@ -118,6 +118,8 @@ what each verdict should make it do, and the costs.
 - [Accuracy](docs/accuracy.md): how verdicts are measured, and the results
 - [Embedding aspero](docs/embedding.md): the Rust crates, Swift bindings,
   and an MCP server inside an app
+- [Try it in a browser](web/try/): `verify`, `lookup` and `search` as
+  WebAssembly in a static page, with no server (`just wasm`, `just try`)
 - [DESIGN.md](DESIGN.md): how it works inside
 
 ## Licence

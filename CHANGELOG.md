@@ -3,6 +3,26 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- aspero runs in a web page: `crates/wasm` (aspero-wasm, not published)
+  exports `verify`, `lookup` and `search` as WebAssembly, asking the
+  sources straight from the browser with no server, and returns the CLI's
+  JSON or its coloured terminal text. `web/try/` is a page with a
+  terminal to try it in (`just wasm` builds it, `just try` serves it).
+  The browser build has no cache, uses OpenAlex only with a key the
+  visitor types (and then never spends prepaid credit), and leaves out
+  PMC's free copies.
+
+Changed:
+
+- For embedders: the engine's timers, clock and tasks go through one seam
+  (native behaviour unchanged), and `aspero-store` links SQLite only when
+  not built for wasm32, where `SqliteCache`, `SqliteTape` and the HTTP
+  tape aren't available.
+
 ## 0.45.2
 
 Changed:

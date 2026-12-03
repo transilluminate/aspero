@@ -31,35 +31,53 @@
 //!
 //! [`SqliteTape`] is the HTTP tape for benchmark and red-team runs: whole
 //! responses recorded once and replayed, kept in a file of its own.
-
-use std::sync::atomic::AtomicU64;
-use std::sync::{Mutex, PoisonError};
-
-use jiff::Timestamp;
-use rusqlite::Connection;
+//!
+//! A browser build (`wasm32`) has no SQLite: only the traits ([`Cache`],
+//! [`Pacing`], [`PrepaidDays`]) and the values they pass, so an engine
+//! there runs with no store behind them, and no tape.
 
 mod cache;
 mod edges;
-mod evict;
 mod pacing;
 mod prepaid;
-mod schema;
-mod spend;
-mod tape;
 
 pub use cache::{Cache, CachedLookup, Entry};
 pub use edges::{Direction, Edges};
-pub use evict::ACCESS;
 pub use pacing::Pacing;
 pub use prepaid::{PrepaidDay, PrepaidDays};
+
+// SQLite, natively only.
+#[cfg(not(target_arch = "wasm32"))]
+mod evict;
+#[cfg(not(target_arch = "wasm32"))]
+mod schema;
+#[cfg(not(target_arch = "wasm32"))]
+mod spend;
+#[cfg(not(target_arch = "wasm32"))]
+mod tape;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use evict::ACCESS;
+#[cfg(not(target_arch = "wasm32"))]
 pub use tape::{SqliteTape, TapeKey};
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicU64;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, PoisonError};
+
+#[cfg(not(target_arch = "wasm32"))]
 use evict::size;
+#[cfg(not(target_arch = "wasm32"))]
+use jiff::Timestamp;
+#[cfg(not(target_arch = "wasm32"))]
+use rusqlite::Connection;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
     #[error("cache database error: {0}")]
+    #[cfg(not(target_arch = "wasm32"))]
     Sqlite(#[from] rusqlite::Error),
     #[error("cache entry is corrupt: {0}")]
     Corrupt(#[from] serde_json::Error),
@@ -90,6 +108,7 @@ pub struct Stats {
     pub bytes: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct SqliteCache {
     conn: Mutex<Connection>,
     /// The size limit in bytes; `u64::MAX` for none.
@@ -101,6 +120,7 @@ pub struct SqliteCache {
     newer: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SqliteCache {
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves SQLite consistent (writes
@@ -136,6 +156,7 @@ impl SqliteCache {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn timestamp(seconds: i64) -> Timestamp {
     Timestamp::from_second(seconds).unwrap_or(Timestamp::UNIX_EPOCH)
 }

@@ -4,14 +4,18 @@
 //! budget day: spent "here".
 
 use jiff::Timestamp;
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-use crate::{Result, SqliteCache};
+use crate::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::SqliteCache;
 
 /// Each provider's prepaid balance over a budget day, from which the
 /// credit spent that day is told ([`PrepaidDay`]): kept apart from the
 /// versioned schema like the MCP spend, and for the same reason. Days more
 /// than [`PREPAID_DAYS`] old are pruned as balances are seen.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREPAID: &str = "
 CREATE TABLE IF NOT EXISTS prepaid_day (
     provider   TEXT NOT NULL,
@@ -30,6 +34,7 @@ CREATE TABLE IF NOT EXISTS prepaid_day (
 /// OpenAlex account) spend credit of their own. Kept like [`PREPAID`],
 /// apart from the versioned schema. Days more than [`PREPAID_DAYS`] old
 /// are pruned as credit is added.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CREDIT_HERE: &str = "
 CREATE TABLE IF NOT EXISTS credit_here (
     provider   TEXT NOT NULL,
@@ -40,6 +45,7 @@ CREATE TABLE IF NOT EXISTS credit_here (
 ";
 
 /// How many days of prepaid balances, and of credit spent here, are kept.
+#[cfg(not(target_arch = "wasm32"))]
 const PREPAID_DAYS: i64 = 7;
 
 /// A provider's prepaid balance over one budget day. Credit spent that day
@@ -140,6 +146,7 @@ pub trait PrepaidDays: Send + Sync {
     fn credit_here(&self, provider: &str, day: &str) -> Result<f64>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PrepaidDays for SqliteCache {
     /// In one write transaction (processes may share the file), forgetting
     /// days more than a week before `day`.
@@ -234,6 +241,7 @@ impl PrepaidDays for SqliteCache {
 }
 
 /// `usd` to a millionth, as the engine counts it.
+#[cfg(not(target_arch = "wasm32"))]
 fn millionths(usd: f64) -> f64 {
     (usd * 1e6).round() / 1e6
 }

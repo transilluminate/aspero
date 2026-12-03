@@ -21,18 +21,26 @@
 //!
 //! The browser build has no cache (no SQLite) and no PMC free copies.
 //! One engine is kept per key and contact address, so pacing holds across
-//! calls.
+//! calls. Someone is waiting for each answer, so each source gets the
+//! engine's interactive patience (a few seconds, one retry), as an app's
+//! would, not a batch's.
+//!
+//! [`set_log`] hands the page each request, retry and call as it happens:
+//! the lines `aspero -v` prints.
 
 use std::cell::RefCell;
 use std::time::Duration;
 
 use aspero_core::SearchQuery;
-use aspero_engine::{Engine, Extras, InputLookup, SEARCH_LIMIT, SecretString, StandardConfig};
+use aspero_engine::{
+    CallOptions, Engine, Extras, InputLookup, SEARCH_LIMIT, SecretString, StandardConfig,
+};
 use aspero_json::{ClaimInput, InputClaim};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+mod log;
 mod text;
 
 /// How long a call waits for paid requests its claims stopped waiting for,
@@ -49,6 +57,31 @@ fn start() {
     // Only for its `js` feature: the page's clock.
     use jiff as _;
     console_error_panic_hook::set_once();
+    // Fails only if one is set already, and then that one logs.
+    let _ = tracing::subscriber::set_global_default(log::Lines::new(to_page));
+}
+
+thread_local! {
+    /// The page's log callback, if it gave one.
+    static LOG: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
+}
+
+/// Hands each line of the engine's log (the requests, retries and calls
+/// `aspero -v` prints) to `callback`, as it happens; `null` to stop.
+#[wasm_bindgen(js_name = setLog)]
+pub fn set_log(callback: Option<js_sys::Function>) {
+    LOG.set(callback);
+}
+
+/// A log line to the page's callback, if any; a throwing callback is
+/// ignored.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn to_page(line: &str) {
+    LOG.with_borrow(|log| {
+        if let Some(callback) = log {
+            let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(line));
+        }
+    });
 }
 
 /// What a call returns.
@@ -127,7 +160,8 @@ fn engine(options: &Options) -> Result<Engine, JsError> {
     }
     let config = config(options).map_err(|e| JsError::new(&e))?;
     let engine = aspero_engine::standard(config)
-        .map_err(|e| JsError::new(&format!("could not set up HTTP client: {e}")))?;
+        .map_err(|e| JsError::new(&format!("could not set up HTTP client: {e}")))?
+        .with_options(CallOptions::interactive());
     ENGINE.set(Some((id, engine.clone())));
     Ok(engine)
 }

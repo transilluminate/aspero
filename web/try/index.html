@@ -16,6 +16,8 @@
     --field: #ffffff;
     --term-bg: #16181d;
     --accent: #2f6f4e;
+    --warn: #9a6700;
+    --bad: #b42318;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
@@ -27,6 +29,8 @@
       --field: #16181d;
       --term-bg: #16181d;
       --accent: #6fbf8f;
+      --warn: #e6c07b;
+      --bad: #f07178;
       color-scheme: dark;
     }
   }
@@ -38,6 +42,8 @@
     --field: #16181d;
     --term-bg: #16181d;
     --accent: #6fbf8f;
+    --warn: #e6c07b;
+    --bad: #f07178;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -83,6 +89,31 @@
     border: 1px solid var(--line);
   }
   #status { margin-top: 8px; font-size: 0.85rem; }
+  .log {
+    margin-top: 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--field);
+    font-size: 0.85rem;
+  }
+  .log summary {
+    padding: 6px 10px;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .log-body { overflow-x: auto; max-height: 320px; overflow-y: auto; padding: 0 10px 8px; }
+  .log table {
+    border-collapse: collapse;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .log td { padding: 1px 12px 1px 0; vertical-align: top; }
+  .log td.at { text-align: right; color: var(--muted); }
+  .log td.url { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+  .log tr.engine td { color: var(--muted); }
+  .log tr.waiting td.done { color: var(--warn); font-weight: 600; }
+  .log tr.failed td.done { color: var(--bad); }
   footer { margin-top: 16px; font-size: 0.85rem; color: var(--muted); }
 </style>
 </head>
@@ -97,6 +128,10 @@
   </label>
   <div id="terminal" role="application" aria-label="aspero terminal"></div>
   <p id="status" aria-live="polite">Loading aspero…</p>
+  <details class="log">
+    <summary id="log-summary">What it asked</summary>
+    <div class="log-body"><table><tbody id="log-rows"></tbody></table></div>
+  </details>
   <footer>
     Sources: Crossref, DataCite, doi.org, Europe PMC and Open Library; OpenAlex with a key.
     <a href="https://github.com/transilluminate/aspero">aspero on GitHub</a> has the command-line tool.

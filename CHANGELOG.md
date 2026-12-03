@@ -15,6 +15,11 @@ Added:
   The browser build has no cache, uses OpenAlex only with a key the
   visitor types (and then never spends prepaid credit), and leaves out
   PMC's free copies.
+  Each source gets the engine's interactive patience (8 s, one retry),
+  so a slow source no longer holds an answer for half a minute; it's
+  named in a warning instead. `setLog` hands the page aspero's log as it
+  happens, and the page's "What it asked" panel shows every request live,
+  with a clock on any still waiting.
 
 Changed:
 

@@ -1,9 +1,9 @@
 //! The page check: the first page cited against the work's, and a last page
 //! that differs reported beside it.
 
-use super::{Agreement, FieldCheck};
+use super::{Agreement, Claim, FieldCheck};
 use crate::id::is_digits;
-use crate::publication::{Locator, first_page, other_end, same_page};
+use crate::publication::{Locator, first_page, same_page};
 
 /// Whether the cited first page is the work's. A record's page with a part
 /// number ("698.1", BMJ's) is the page cited as "698"; a supplement's mark
@@ -28,12 +28,11 @@ pub(super) fn first(located: &Locator, record: Option<&str>) -> FieldCheck {
 
 /// The first page's check as reported: `Partial` where it agrees but the
 /// cited range ends on another page than the work's ("436-450" for
-/// "436-444"; [`other_end`]). Its score stays the first page's, and
-/// nothing is decided by it: indexes often differ by a trailing page
+/// "436-444"; [`Claim::other_end`]). Its score stays the first page's,
+/// and nothing is decided by it: indexes often differ by a trailing page
 /// (a discussion, a quiz, a blank), and so do correct citations.
-pub(super) fn reported(check: FieldCheck, cited: Option<&str>, record: Option<&str>) -> FieldCheck {
-    let ends_elsewhere = cited.zip(record).and_then(|(c, r)| other_end(c, r));
-    if check.agreement == Agreement::Match && ends_elsewhere.is_some() {
+pub(super) fn reported(check: FieldCheck, claim: &Claim, record: Option<&str>) -> FieldCheck {
+    if check.agreement == Agreement::Match && record.and_then(|r| claim.other_end(r)).is_some() {
         FieldCheck {
             agreement: Agreement::Partial,
             ..check

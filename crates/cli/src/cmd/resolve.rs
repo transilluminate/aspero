@@ -94,7 +94,7 @@ pub async fn run(engine: &Engine, args: ClaimArgs, out: Out) -> Result<Exit, Fai
                 let read = claim.as_read();
                 for (i, c) in report.candidates.iter().enumerate() {
                     // Numbered as in the table.
-                    let text = output::candidate_text(c, read.pages.as_deref(), "    ");
+                    let text = output::candidate_text(c, &read, "    ");
                     let text = format!("{:>2}. {}", i + 1, text.trim_start_matches(' '));
                     println!("{}", term::fill(&text));
                     if let Some(a) = found(i) {

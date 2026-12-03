@@ -1,6 +1,8 @@
 //! A page range's last page, to tell a citation that ends where the work
 //! does from one that ends elsewhere ([`other_end`]).
 
+use crate::work::PLAUSIBLE_YEARS;
+
 /// The last pages of a cited range and the work's, when they differ: as
 /// numbers, with the first page's letter where it has one ("L279").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +38,42 @@ pub fn other_end(cited: &str, record: &str) -> Option<Ends> {
         record: record.end(),
     })
 }
+
+/// Whether `text` continues the `pages` read from it with more pages: a
+/// split range ("1113-8, 1123", read as "1113-8"), a quiz's or a
+/// discussion's ("418-20; quiz 421", "1024-40; discussion 1040-1"). Then
+/// the range read isn't where the citation ends. A year after the pages
+/// ("pp. 436-444, 2015") is no more pages.
+pub fn more_pages_after(pages: &str, text: &str) -> bool {
+    let Some(at) = text.find(pages) else {
+        return false;
+    };
+    let after = text[at + pages.len()..].trim_start();
+    let Some(after) = after.strip_prefix([',', ';']) else {
+        return false;
+    };
+    let after = after.trim_start();
+    let word = after
+        .find(|c: char| !c.is_alphabetic())
+        .unwrap_or(after.len());
+    let (word, number) = (&after[..word], after[word..].trim_start());
+    let digits = number
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(number.len());
+    if digits == 0 {
+        return false;
+    }
+    if word.is_empty() {
+        !number[..digits]
+            .parse::<i16>()
+            .is_ok_and(|year| PLAUSIBLE_YEARS.contains(&year))
+    } else {
+        PAGES_AFTER.iter().any(|w| word.eq_ignore_ascii_case(w))
+    }
+}
+
+/// Pages an article's range may be followed by, named: "; quiz 421".
+const PAGES_AFTER: [&str; 4] = ["quiz", "discussion", "erratum", "suppl"];
 
 /// A range's first and last page numbers, and the letters before its
 /// first ("L" of "L263-L279").
@@ -157,10 +195,7 @@ fn ended(rest: &str) -> bool {
         // "12a": another page, not this one ended.
         return false;
     }
-    !(lower.contains(|c: char| c.is_ascii_digit())
-        || ["quiz", "discussion", "suppl", "erratum", "comment"]
-            .iter()
-            .any(|w| lower.contains(w)))
+    !(lower.contains(|c: char| c.is_ascii_digit()) || PAGES_AFTER.iter().any(|w| lower.contains(w)))
 }
 
 #[cfg(test)]
@@ -209,6 +244,27 @@ mod tests {
         differ("463–8", "463-478", "468", "478");
         differ("L263–L280", "L263-L279", "L280", "L279");
         differ("M146–M156", "M146-M157", "M156", "M157");
+    }
+
+    #[test]
+    fn pages_after_the_range_are_seen_in_the_text() {
+        let after = |pages, text| more_pages_after(pages, text);
+        assert!(after("1113-8", "Ann X. 2010;9(4):1113-8, 1123."));
+        assert!(after("418-20", "J Y. 2012;5:418-20; quiz 421."));
+        assert!(after(
+            "1024-40",
+            "Respir Care. 2006;51(9):1024-40; discussion 1040-1."
+        ));
+        assert!(!after("436-444", "Nature, vol. 521, pp. 436-444, 2015."));
+        assert!(!after(
+            "436-44",
+            "Nature. 2015;521:436-44. doi:10.1038/nature14539"
+        ));
+        assert!(!after(
+            "436–444",
+            "Nature, 521, 436–444, https://doi.org/10.1038/nature14539"
+        ));
+        assert!(!after("436-44", "elsewhere"));
     }
 
     #[test]

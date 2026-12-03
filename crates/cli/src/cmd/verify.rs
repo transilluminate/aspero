@@ -535,7 +535,7 @@ pub(super) fn verdict_text(input: &str, v: &Verification) -> String {
     if let Some(best) = v.best_match {
         lines.push(output::candidate_text(
             &v.report.candidates[best],
-            v.read.pages.as_deref(),
+            &v.read,
             "  ",
         ));
     }

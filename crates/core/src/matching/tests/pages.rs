@@ -49,6 +49,11 @@ fn another_last_page_is_partial_and_nothing_else_changes() {
         ..Claim::default()
     };
     assert_eq!(assess(&claim, &lecun()).page.agreement, Agreement::Partial);
+    // A year after the pages is no more pages.
+    let ieee = "Y. LeCun, Y. Bengio and G. Hinton, \"Deep learning,\" Nature, vol. 521, \
+                pp. 436-450, 2015.";
+    let a = assess(&Claim::from_text(ieee), &lecun());
+    assert_eq!(a.page.agreement, Agreement::Partial);
     // Another first page is still a mismatch.
     assert_eq!(at("437-444").page.agreement, Agreement::Mismatch);
 }
@@ -72,6 +77,19 @@ fn online_pages_and_article_numbers_are_set_aside() {
         &numbered,
     );
     assert_eq!(a.page.agreement, Agreement::Match);
+}
+
+#[test]
+fn pages_after_the_range_read_are_not_compared() {
+    // A split range, read up to its comma (holdout-5 #248), and a quiz's
+    // or discussion's pages after it.
+    for pages in [
+        "436-40, 444",
+        "436-43; quiz 444",
+        "436-43; discussion 443-4",
+    ] {
+        assert_eq!(at(pages).page.agreement, Agreement::Match, "{pages}");
+    }
 }
 
 #[test]

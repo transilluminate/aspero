@@ -1,8 +1,9 @@
 //! Rendering works, results and usage as terminal text and tables. JSON
 //! shapes are the contract in `aspero-json`, re-exported here.
 
+use aspero_core::Claim;
 use aspero_core::matching::{PLAUSIBLE, VERIFIED};
-use aspero_core::publication;
+use aspero_core::publication::Ends;
 use aspero_core::{
     Agreement, FreeCopyKind, Hit, IdKind, NoticeKind, OpenAccess, ProviderId, SourceRecord, Usage,
     Work, WorkId,
@@ -250,15 +251,10 @@ fn checks(c: &Candidate) -> Vec<(&'static str, Agreement)> {
 
 /// The last pages that differ, for a page check that partly agrees: the
 /// first page the work's, the last another.
-fn other_end_named(
-    c: &Candidate,
-    name: &str,
-    g: Agreement,
-    cited_pages: Option<&str>,
-) -> Option<publication::Ends> {
+fn other_end_named(c: &Candidate, name: &str, g: Agreement, claim: &Claim) -> Option<Ends> {
     let record = c.record.work.page.as_deref();
     (name == "page" && g == Agreement::Partial)
-        .then(|| publication::other_end(cited_pages?, record?))
+        .then(|| claim.other_end(record?))
         .flatten()
 }
 
@@ -271,9 +267,9 @@ fn found_via(c: &Candidate) -> Vec<String> {
 }
 
 /// "confidence 0.97  title ✓  authors ✓  year ✓  id ✓", marks coloured;
-/// a last page that differs from the pages cited (`cited_pages`, as
-/// read) named: "page ~ (it ends 444, not 450)".
-pub fn checks_text(c: &Candidate, cited_pages: Option<&str>) -> String {
+/// a last page that differs from the one `claim` cites named: "page ~
+/// (it ends 444, not 450)".
+pub fn checks_text(c: &Candidate, claim: &Claim) -> String {
     let checks: Vec<String> = checks(c)
         .into_iter()
         .map(|(name, g)| {
@@ -283,7 +279,7 @@ pub fn checks_text(c: &Candidate, cited_pages: Option<&str>) -> String {
                 _ => Paint::Error,
             };
             let check = format!("{name} {}", term::paint(mark(g), paint));
-            match other_end_named(c, name, g, cited_pages) {
+            match other_end_named(c, name, g, claim) {
                 Some(ends) => format!("{check} ({ends})"),
                 None => check,
             }
@@ -296,13 +292,13 @@ pub fn checks_text(c: &Candidate, cited_pages: Option<&str>) -> String {
     )
 }
 
-/// A candidate as terminal text: confidence and checks (against the pages
-/// cited, as read), the work, and how it was found.
-pub fn candidate_text(c: &Candidate, cited_pages: Option<&str>, indent: &str) -> String {
+/// A candidate as terminal text: confidence and checks (against `claim`),
+/// the work, and how it was found.
+pub fn candidate_text(c: &Candidate, claim: &Claim, indent: &str) -> String {
     let via = format!("via {}", found_via(c).join(", "));
     format!(
         "{indent}{}\n{}\n{indent}{}",
-        checks_text(c, cited_pages),
+        checks_text(c, claim),
         work_text(&c.merged_record(), indent),
         term::paint(&via, Paint::Dim)
     )
@@ -509,7 +505,7 @@ mod tests {
                 sightings: Vec::new(),
                 notices: Vec::new(),
             };
-            checks_text(&c, claim.as_read().pages.as_deref())
+            checks_text(&c, &claim.as_read())
         };
         assert!(candidate("436-50").contains(" (it ends 444, not 450)"));
         assert!(!candidate("436-44").contains("it ends"));

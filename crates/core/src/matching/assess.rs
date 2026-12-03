@@ -983,7 +983,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
         year,
         container,
         volume,
-        page: pages::reported(page, cited_place.pages.as_deref(), work.page.as_deref()),
+        page: pages::reported(page, claim, work.page.as_deref()),
         ids,
     }
 }

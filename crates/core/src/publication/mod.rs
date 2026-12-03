@@ -27,7 +27,7 @@ mod pages;
 
 pub use journal::{other_journal, same_journal, sister_journal};
 pub use locator::{first_page, same_page};
-pub use pages::{Ends, other_end};
+pub use pages::{Ends, more_pages_after, other_end};
 
 pub(crate) use bibtex::{bibtex_field, delatex};
 pub(crate) use cited_journal::{cited_journal, cited_journals};

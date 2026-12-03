@@ -49,6 +49,33 @@ record provider name="":
 fuzz target seconds="600" *args:
     scripts/fuzz.sh {{target}} {{seconds}} {{args}}
 
+# The wasm32-unknown-unknown target and wasm-bindgen-cli at the crate's
+# version are needed; wasm-opt is used if present.
+# Build the browser package (crates/wasm) into web/try/pkg/
+wasm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+    have=$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2 || true)
+    if [ "$have" != "$want" ]; then
+        echo "wasm-bindgen-cli $want is needed (found: ${have:-none}): cargo install wasm-bindgen-cli --version $want" >&2
+        exit 1
+    fi
+    cargo build -p aspero-wasm --profile wasm --target wasm32-unknown-unknown
+    rm -rf web/try/pkg
+    wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
+        --out-dir web/try/pkg target/wasm32-unknown-unknown/wasm/aspero_wasm.wasm
+    if command -v wasm-opt >/dev/null; then
+        wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+            --enable-mutable-globals --enable-reference-types --enable-multivalue \
+            web/try/pkg/aspero_wasm_bg.wasm -o web/try/pkg/aspero_wasm_bg.wasm
+    fi
+    ls -l web/try/pkg/aspero_wasm_bg.wasm
+
+# Serve the try-it page (web/try/, after `just wasm`) at http://localhost:<port>.
+try port="8000":
+    python3 -m http.server {{port}} --bind 127.0.0.1 --directory web/try
+
 # Write the FFI's and CLI's third-party notices (crates/{ffi,cli}/notices);
 # `just notices --check` fails if they're out of date.
 # Remake the README's pictures (docs/img/) from real runs, before a release

@@ -11,3 +11,4 @@ __pycache__/
 perf.data*
 flamegraph.svg
 profile.json
+/web/try/pkg/

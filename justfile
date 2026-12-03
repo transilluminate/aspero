@@ -51,6 +51,10 @@ fuzz target seconds="600" *args:
 
 # Write the FFI's and CLI's third-party notices (crates/{ffi,cli}/notices);
 # `just notices --check` fails if they're out of date.
+# Remake the README's pictures (docs/img/) from real runs, before a release
+shots *names:
+    scripts/readme-shots.py {{names}}
+
 notices *args:
     cargo run -q -p notices-gen -- {{args}}
 

@@ -1,10 +1,26 @@
-# Command guide
+# Advanced guide
 
-Every command's `--help` has examples and the exit codes; `aspero` alone
-prints an overview. This guide groups the commands by task. Every
+Every command's `--help` has examples and the exit codes, and `aspero`
+alone prints an overview. This guide groups the commands by task. Every
 `aspero …` line in it is checked against the CLI in CI
 (`crates/cli/tests/docs.rs`), so a renamed flag fails the build rather
-than this page.
+than this page. Scripts and agents: see [llm.md](llm.md) for the JSON and
+the codes.
+
+## Install
+
+```sh
+brew install transilluminate/tap/aspero        # macOS, Linux
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/transilluminate/aspero/releases/latest/download/aspero-installer.sh | sh
+cargo install aspero                           # from source
+```
+
+It needs no setup. Two optional settings help:
+
+| Variable | Why |
+|---|---|
+| `OPENALEX_API_KEY` | A free [OpenAlex](https://openalex.org) key: enables title searches ($1 a day free; a check costs about $0.001) |
+| `ASPERO_MAILTO` | Your email, sent to Crossref's polite pool |
 
 ## Check citations
 

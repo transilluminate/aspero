@@ -1,6 +1,7 @@
 //! The docs agree with the CLI: every `aspero …` command in README.md and
-//! docs/*.md parses, the README's MCP tool table names the tools in
-//! contracts/tools.json, and its exit-code table the codes `--help` lists.
+//! docs/*.md parses, and docs/llm.md's tables name exactly the MCP tools in
+//! contracts/tools.json, the reason codes in contracts/stored-v1.jsonl and
+//! the exit codes `--help` lists.
 //! Offline: commands run with `ASPERO_PARSE_ONLY`, which stops after
 //! parsing.
 
@@ -152,13 +153,13 @@ fn every_documented_command_parses() {
     );
 }
 
-/// The first cell of each table row in the README section under `heading`.
-fn table_keys(heading: &str) -> BTreeSet<String> {
-    let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
-    let section = readme
-        .split(heading)
+/// The first cell of each row of the first table under `heading` in `file`.
+fn table_keys(file: &str, heading: &str) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(root().join(file)).unwrap();
+    let section = text
+        .split(&format!("\n{heading}\n"))
         .nth(1)
-        .unwrap_or_else(|| panic!("README has no {heading:?}"));
+        .unwrap_or_else(|| panic!("{file} has no {heading:?}"));
     section
         .lines()
         .skip_while(|l| !l.starts_with('|'))
@@ -170,7 +171,7 @@ fn table_keys(heading: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn readme_lists_the_mcp_tools() {
+fn llm_doc_lists_the_mcp_tools() {
     let tools: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(root().join("contracts/tools.json")).unwrap(),
     )
@@ -181,11 +182,26 @@ fn readme_lists_the_mcp_tools() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(table_keys("### As MCP tools"), names);
+    assert_eq!(table_keys("docs/llm.md", "## MCP tools"), names);
 }
 
 #[test]
-fn readme_lists_the_exit_codes() {
+fn llm_doc_lists_the_reason_codes() {
+    // contracts/stored-v1.jsonl holds one stored reason per code.
+    let codes: BTreeSet<String> = std::fs::read_to_string(root().join("contracts/stored-v1.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).unwrap();
+            v["reads"]["code"].as_str().map(str::to_string)
+        })
+        .collect();
+    assert!(codes.len() >= 15, "{codes:?}");
+    assert_eq!(table_keys("docs/llm.md", "## Reason codes"), codes);
+}
+
+#[test]
+fn llm_doc_lists_the_exit_codes() {
     let out = Command::new(env!("CARGO_BIN_EXE_aspero"))
         .arg("--help")
         .output()
@@ -203,7 +219,7 @@ fn readme_lists_the_exit_codes() {
         .map(str::to_string)
         .collect();
     assert!(codes.len() >= 9, "{codes:?}");
-    assert_eq!(table_keys("Act on the exit code"), codes);
+    assert_eq!(table_keys("docs/llm.md", "## Exit codes"), codes);
 }
 
 #[test]

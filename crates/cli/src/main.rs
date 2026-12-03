@@ -35,6 +35,11 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let cli = Cli::parse();
+    // The docs' example commands are checked against the parser, without
+    // running them (crates/cli/tests/docs.rs).
+    if std::env::var_os("ASPERO_PARSE_ONLY").is_some() {
+        return ExitCode::SUCCESS;
+    }
     init_logging(cli.global.verbose);
     term::init();
     let format = match cli.global.format {

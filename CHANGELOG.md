@@ -5,6 +5,20 @@ and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
 ## Unreleased
 
+Changed:
+
+- The README is for people now: a caught DOI, a verified citation, a
+  search and a reference-list check, each as a terminal picture in colour
+  (`docs/img/`, remade from real runs by `scripts/readme-shots.py`), then
+  citing and reporting a wrong verdict. The full command tour, settings,
+  caching and the OpenAlex budget moved to `docs/advanced.md`; what agents
+  and scripts need (what to do per verdict, the JSON, reason codes, exit
+  codes, costs) to `docs/llm.md`; the crates, Swift bindings and an app's
+  MCP server to `docs/embedding.md`. A test keeps them honest: every
+  `aspero …` command in README.md and docs/ must parse, and docs/llm.md's
+  tables must match the MCP tools, the reason codes and `--help`'s exit
+  codes.
+
 Fixed:
 
 - BibTeX export escapes `~` and `^` in text fields (`\textasciitilde{}`,

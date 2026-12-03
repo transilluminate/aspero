@@ -680,6 +680,58 @@ real -> mismatch or not_found         12/438 (2.7%)       6/438 (1.4%)     <= 3%
 wrong -> verified                       2/48 (4.2%)        3/48 (6.3%)     <= 2%
 ```
 
+## real-2: held out (2026-12-03, aspero 0.45.1)
+
+real-2 measures real-1's fix round on entries it never saw: a second
+seeded sample (seed 20261201, up to seven entries per paper) from the
+same local set of papers, with no entry in common with real-1. That is
+1,226 entries from 178 papers, drawn after 0.45.1 and run live once on
+it (no claim capped, no panic). It is typical input, not the hard tail.
+
+- **Judging.** Two judges, working independently and without aspero or
+  OpenAlex, checked all 329 entries that didn't verify and a random 120
+  of the 897 that did (seed 20261203), against Crossref, Europe PMC,
+  doi.org, DataCite, arXiv and Open Library. Unjudged verified entries
+  count as correct, as in real-1.
+- **Classes** (estimated over all 1,226): correct 80%, not in free
+  sources 6.5%, the paper's own slip 4.3%, not scholarly 4.2%, the PDF
+  reader's error 4.7% (garbled 3.3%, split 1.3%, merged 0.2%). The 132
+  not scholarly or unfindable are left out of the scores.
+- **Text.** It stays local for now. It may be published later on the
+  same terms as real-1.
+
+```
+real-2 (live, held out)                     0.45.1
+real -> verified                     893/1009 (88.5%)    >= 85%
+real -> verified or plausible        988/1009 (97.9%)    >= 95%
+real -> mismatch or not_found         21/1009 (2.1%)     <= 3%
+wrong -> verified                       4/85 (4.7%)      <= 2%
+```
+
+Against real-1's full local sample (84.3% on 0.45.0, 91.2% on the tuned
+0.45.1), most of the round's gain holds on new entries. The four "wrong"
+entries that verify each name the right work: a page range misprinted,
+a year one out, an entry cut short after its title, and a paper's own
+"Citation:" line read as a reference. None of the 120 verified entries
+checked by hand named the wrong work.
+
+What 0.45.1 still misses among the 21 correct entries flagged:
+- books and book chapters (12: textbooks, edited handbooks, seminar and
+  lecture-notes volumes, a translation; Open Library has 9 of them);
+- a record whose title starts with a series prefix the entry leaves out;
+- a registered DOI alias (`10.1037//…`) read as a different identifier;
+- a Cyrillic letter inside a Latin-script surname;
+- a record whose authors' given and family names are swapped, and a
+  Russian article whose identifiers agree but are called a disagreement;
+- works outside Crossref (an ACL Anthology paper, an ESA proceedings
+  paper, a KCI DOI), and one title-less physics reference.
+
+About a dozen `plausible` verdicts point at another work than the one
+cited (a companion paper, a dataset, a same-titled work); `plausible`
+asks for a look, so these aren't counted as wrong verdicts, but they
+are next to fix. No entry, record or API response in this round
+contained instruction-like text aimed at the judges.
+
 ## Failures (`failures.jsonl`)
 
 Every false VERIFIED from the corpus (31) and the adversarial round (48),

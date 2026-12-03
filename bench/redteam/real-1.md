@@ -70,7 +70,8 @@ not found (3.5%).
 
 - **Tuning.** 0.45.1's fixes were tuned on this sample, so these are
   not held-out figures. A second sample from the same papers, with no
-  entry in common, is held out to measure them.
+  entry in common, is held out to measure them: real-2 (see the bench
+  README), on which 0.45.1 verifies 88.5% of correct entries.
 - **Wrong entries.** The "wrong" entries here are real references with
   one slip, not near-misses of other works. The three that verify on
   0.45.1 each name the right work:

@@ -546,6 +546,17 @@ impl Accumulator<'_> {
         })
     }
 
+    /// Says the candidates so far, ranked as [`finish`](Self::finish)
+    /// would, to whoever follows the claim's progress.
+    pub(super) fn show(&self) {
+        if crate::progress::listening() {
+            let mut candidates = self.report.candidates.clone();
+            contest(&mut candidates, self.claim);
+            rank(&mut candidates, self.claim);
+            crate::progress::candidates(&candidates);
+        }
+    }
+
     pub(super) fn finish(mut self) -> ResolveReport {
         contest(&mut self.report.candidates, self.claim);
         self.report.chosen_by_site = rank(&mut self.report.candidates, self.claim);

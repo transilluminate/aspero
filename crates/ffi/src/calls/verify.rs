@@ -7,9 +7,9 @@ use aspero_json::InputClaim;
 use futures::StreamExt;
 
 use crate::records::{
-    self, Candidate, Claim as ClaimRecord, ProviderUsage, Verification, Verifications, Work,
+    self, Candidate, Claim as ClaimRecord, ProviderUsage, Relay, Verification, Verifications, Work,
 };
-use crate::{Aspero, AsperoError, CallToken, Patience, VerifyListener};
+use crate::{Aspero, AsperoError, CallToken, Patience, VerifyListener, VerifyProgress};
 
 #[uniffi::export]
 impl Aspero {
@@ -34,20 +34,22 @@ impl Aspero {
     }
 
     /// Verifies citations, answering in claim order. With `full`, every
-    /// candidate considered.
-    #[uniffi::method(default(cancel = None))]
+    /// candidate considered. `progress` follows each claim as it's
+    /// verified.
+    #[uniffi::method(default(cancel = None, progress = None))]
     pub async fn verify(
         &self,
         claims: Vec<ClaimRecord>,
         full: bool,
         patience: Patience,
         cancel: Option<Arc<CallToken>>,
+        progress: Option<Arc<dyn VerifyProgress>>,
     ) -> Result<Verifications, AsperoError> {
         let engine = self.engine(patience);
         self.run(
             async move {
                 let mut results: Vec<Option<Verification>> = vec![None; claims.len()];
-                let usage = verify_all(&engine, claims, full, |v| {
+                let usage = verify_all(&engine, claims, full, progress, |v| {
                     let i = v.index as usize;
                     results[i] = Some(v);
                 })
@@ -64,7 +66,7 @@ impl Aspero {
 
     /// As [`verify`](Self::verify), handing each result to `listener` as
     /// soon as it finishes, in any order. Returns the usage.
-    #[uniffi::method(default(cancel = None))]
+    #[uniffi::method(default(cancel = None, progress = None))]
     pub async fn verify_each(
         &self,
         claims: Vec<ClaimRecord>,
@@ -72,10 +74,13 @@ impl Aspero {
         patience: Patience,
         listener: Arc<dyn VerifyListener>,
         cancel: Option<Arc<CallToken>>,
+        progress: Option<Arc<dyn VerifyProgress>>,
     ) -> Result<Vec<ProviderUsage>, AsperoError> {
         let engine = self.engine(patience);
         self.run(
-            async move { verify_all(&engine, claims, full, |v| listener.on_result(v)).await },
+            async move {
+                verify_all(&engine, claims, full, progress, |v| listener.on_result(v)).await
+            },
             cancel,
         )
         .await
@@ -83,11 +88,14 @@ impl Aspero {
 }
 
 /// Verifies every claim, handing each result to `each` as it finishes:
-/// unreadable claims first, then the rest as they complete.
+/// unreadable claims first, then the rest as they complete. `progress`
+/// hears what each valid claim reads as first, then its sources and
+/// candidates while it's verified.
 async fn verify_all(
     engine: &Engine,
     claims: Vec<ClaimRecord>,
     full: bool,
+    progress: Option<Arc<dyn VerifyProgress>>,
     mut each: impl FnMut(Verification),
 ) -> Vec<ProviderUsage> {
     let claims: Vec<InputClaim> = claims.into_iter().map(ClaimRecord::into_input).collect();
@@ -97,7 +105,17 @@ async fn verify_all(
             each(Verification::invalid(i, claim, e));
         }
     }
-    let mut verified = engine.verify_batch(&valid, aspero_engine::SEARCH_LIMIT);
+    let relay = progress.map(|to| {
+        let relay = Relay {
+            to,
+            positions: positions.clone(),
+        };
+        for &i in &positions {
+            relay.read(i, &claims[i]);
+        }
+        Arc::new(relay) as Arc<dyn aspero_engine::Progress>
+    });
+    let mut verified = engine.verify_batch_with(&valid, aspero_engine::SEARCH_LIMIT, relay);
     while let Some((k, v)) = verified.next().await {
         let i = positions[k];
         each(Verification::new(i, &claims[i], &v, full));

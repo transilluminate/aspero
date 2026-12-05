@@ -83,6 +83,7 @@ impl Engine {
             }
             acc.usage(lookup.usage);
             acc.report.lookups = lookup.results;
+            acc.show();
         }
         // When the identifiers' lookup alone verifies the claim, the
         // matchers can't change the verdict: stop waiting for them (Crossref's
@@ -107,6 +108,7 @@ impl Engine {
                 );
             }
         }
+        acc.show();
         // An identifier-only claim has nothing else to compare.
         if done(&acc) || !claim.is_descriptive() {
             return acc.finish();
@@ -187,6 +189,7 @@ impl Engine {
                     acc.add_search(provider, *via, result.clone());
                 }
             }
+            acc.show();
             if done(&acc) {
                 crate::observe::drop_for(crate::observe::Why::Done, pending);
                 break;

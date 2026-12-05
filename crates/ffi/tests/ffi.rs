@@ -606,6 +606,7 @@ fn unreadable_claims_answer_at_once() {
         false,
         Patience::Offline,
         None,
+        None,
     ))
     .unwrap();
     let v = &checked.results[0];
@@ -623,7 +624,7 @@ fn claims_can_be_fields() {
         ..Claim::default()
     };
     let checked =
-        block_on(aspero(None).verify(vec![claim], false, Patience::Offline, None)).unwrap();
+        block_on(aspero(None).verify(vec![claim], false, Patience::Offline, None, None)).unwrap();
     let v = &checked.results[0];
     assert_eq!(v.input, "Deep learning. 2015. 10.1234/never-seen");
     assert_eq!(v.verdict, Verdict::Unverifiable, "{}", v.reason_text);
@@ -636,6 +637,7 @@ fn failures_say_what_kind() {
         false,
         Patience::Offline,
         None,
+        None,
     ))
     .unwrap();
     let v = &checked.results[1];
@@ -644,6 +646,73 @@ fn failures_say_what_kind() {
     assert!(matches!(v.reason, Reason::ProvidersFailed));
     assert!(!v.errors.is_empty());
     assert!(v.errors.iter().all(|f| f.kind == ErrorKind::NotCached));
+}
+
+/// What a [`VerifyProgress`](aspero_ffi::VerifyProgress) heard, one line
+/// each, and the results among them.
+#[derive(Default)]
+struct Heard(std::sync::Mutex<Vec<String>>);
+
+impl Heard {
+    fn push(&self, line: String) {
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+impl aspero_ffi::VerifyProgress for Heard {
+    fn on_read(&self, index: u32, read: Claim) {
+        self.push(format!("{index} read {:?}", read.ids));
+    }
+    fn on_source(&self, index: u32, step: aspero_ffi::records::SourceStep) {
+        use aspero_ffi::records::SourceState;
+        let state = match step.state {
+            SourceState::Failed { failure } => format!("failed {:?}", failure.kind),
+            other => format!("{other:?}"),
+        };
+        self.push(format!("{index} {} {state}", step.provider));
+    }
+    fn on_candidates(&self, index: u32, candidates: Vec<aspero_ffi::records::Candidate>) {
+        self.push(format!("{index} candidates {}", candidates.len()));
+    }
+}
+
+impl aspero_ffi::VerifyListener for Heard {
+    fn on_result(&self, result: aspero_ffi::records::Verification) {
+        self.push(format!("{} result", result.index));
+    }
+}
+
+#[test]
+fn progress_names_each_claim_by_its_place_in_the_call() {
+    let heard = std::sync::Arc::new(Heard::default());
+    block_on(aspero(None).verify_each(
+        vec![text(""), text("doi:10.1234/never-seen")],
+        false,
+        Patience::Offline,
+        heard.clone(),
+        None,
+        Some(heard.clone()),
+    ))
+    .unwrap();
+    let lines = heard.0.lock().unwrap().clone();
+    // The invalid claim is read as nothing and says nothing but its
+    // result; the other is read first, its sources said, then its result.
+    assert_eq!(lines[0], "0 result", "{lines:#?}");
+    assert_eq!(
+        lines[1], r#"1 read ["doi:10.1234/never-seen"]"#,
+        "{lines:#?}"
+    );
+    assert!(
+        lines[2..lines.len() - 1]
+            .iter()
+            .all(|l| l.starts_with("1 ")),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.ends_with("failed NotCached")),
+        "{lines:#?}"
+    );
+    assert_eq!(lines.last().unwrap(), "1 result", "{lines:#?}");
 }
 
 #[test]
@@ -655,6 +724,7 @@ fn a_cancelled_token_ends_calls_at_once() {
         false,
         Patience::Batch,
         Some(token),
+        None,
     ));
     assert!(matches!(result, Err(AsperoError::Cancelled)));
 }
@@ -1256,7 +1326,8 @@ fn checks_work_with_one_source_left() {
         "LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-444. \
          doi:10.1038/nature14539",
     );
-    let checked = block_on(handle.verify(vec![claim], false, Patience::Offline, None)).unwrap();
+    let checked =
+        block_on(handle.verify(vec![claim], false, Patience::Offline, None, None)).unwrap();
     let v = &checked.results[0];
     assert_eq!(v.verdict, Verdict::Verified, "{v:?}");
     drop(handle);
@@ -1359,7 +1430,8 @@ fn alternative_timing() {
                 })
                 .collect();
             let start = std::time::Instant::now();
-            let v = block_on(handle.verify(claims, false, Patience::Interactive, None)).unwrap();
+            let v =
+                block_on(handle.verify(claims, false, Patience::Interactive, None, None)).unwrap();
             eprintln!(
                 "{run} {name}: {:.1}s {:?} {}",
                 start.elapsed().as_secs_f64(),

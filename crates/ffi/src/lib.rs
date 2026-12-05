@@ -55,6 +55,22 @@ pub trait VerifyListener: Send + Sync {
     fn on_result(&self, result: Verification);
 }
 
+/// Follows each claim while it's verified, for showing the work as it
+/// goes. Every call for a claim comes before its result. Called on
+/// aspero's threads while it works: return quickly.
+#[uniffi::export(with_foreign)]
+pub trait VerifyProgress: Send + Sync {
+    /// What was read of the claim at `index`, once, before any source is
+    /// asked about it. Not for an invalid claim.
+    fn on_read(&self, index: u32, read: records::Claim);
+    /// A source asked, held back, answered or failed for the claim at
+    /// `index`.
+    fn on_source(&self, index: u32, step: records::SourceStep);
+    /// Every candidate so far for the claim at `index`, most confident
+    /// first, after each answer that changes them.
+    fn on_candidates(&self, index: u32, candidates: Vec<records::Candidate>);
+}
+
 /// Cancels the calls it's passed. One token may cancel several calls; a
 /// call given a token already cancelled ends at once. Cancelled calls stop
 /// their requests and throw [`AsperoError::Cancelled`].

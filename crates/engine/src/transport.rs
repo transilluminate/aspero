@@ -215,10 +215,17 @@ impl HttpClient for Paced {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
         let queued = Instant::now();
         let _permit = match &self.in_flight {
-            Some(limit) => Some(limit.acquire().await.expect("never closed")),
+            Some(limit) => Some(if let Ok(permit) = limit.try_acquire() {
+                permit
+            } else {
+                // Until a request in flight there finishes.
+                crate::progress::waiting(None);
+                limit.acquire().await.expect("never closed")
+            }),
             None => None,
         };
         let slot = self.claim().await;
+        crate::progress::waiting(Some(slot.saturating_duration_since(Instant::now())));
         rt::sleep_until(slot).await;
         if !crate::detach::may_send() {
             // A paid call whose caller has gone: it's being cancelled, and

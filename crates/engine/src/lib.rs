@@ -70,6 +70,7 @@ mod keys;
 mod lookup;
 mod observe;
 mod options;
+mod progress;
 mod registry;
 mod resolve;
 pub mod retry;
@@ -139,6 +140,7 @@ use jiff::Timestamp;
 pub use lookup::{Attempt, LookupReport, LookupResult, Outcome};
 pub use observe::{CallId, EVENTS_VERSION};
 pub use options::CallOptions;
+pub use progress::{Progress, SourceState, SourceStep};
 pub use search::SearchReport;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::{HttpTape, TapeMode};

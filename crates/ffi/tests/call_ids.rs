@@ -48,7 +48,7 @@ fn a_tokens_id_is_its_calls() {
     // of their identifiers, an id of its own, the token's as its parent.
     let batch = CallToken::new();
     let claims = vec![doi("10.1234/a"), doi("10.1234/b")];
-    block_on(aspero.verify(claims, false, Patience::Offline, Some(batch.clone()))).unwrap();
+    block_on(aspero.verify(claims, false, Patience::Offline, Some(batch.clone()), None)).unwrap();
     let parts: Vec<_> = calls()
         .into_iter()
         .filter(|e| id(e, "parent") == Some(batch.id()))

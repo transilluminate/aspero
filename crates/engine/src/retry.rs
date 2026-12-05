@@ -74,6 +74,7 @@ where
             call = crate::observe::call_id(), "retry"
         );
         tracing::debug!(target: "aspero::net", error = %error, "retry_error");
+        crate::progress::waiting(Some(delay));
         rt::sleep(delay).await;
         retry += 1;
     }

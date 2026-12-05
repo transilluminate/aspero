@@ -915,15 +915,16 @@ public protocol AsperoProtocol: AnyObject, Sendable {
     
     /**
      * Verifies citations, answering in claim order. With `full`, every
-     * candidate considered.
+     * candidate considered. `progress` follows each claim as it's
+     * verified.
      */
-    func verify(claims: [Claim], full: Bool, patience: Patience, cancel: CallToken?) async throws  -> Verifications
+    func verify(claims: [Claim], full: Bool, patience: Patience, cancel: CallToken?, progress: VerifyProgress?) async throws  -> Verifications
     
     /**
      * As [`verify`](Self::verify), handing each result to `listener` as
      * soon as it finishes, in any order. Returns the usage.
      */
-    func verifyEach(claims: [Claim], full: Bool, patience: Patience, listener: VerifyListener, cancel: CallToken?) async throws  -> [ProviderUsage]
+    func verifyEach(claims: [Claim], full: Bool, patience: Patience, listener: VerifyListener, cancel: CallToken?, progress: VerifyProgress?) async throws  -> [ProviderUsage]
     
 }
 open class Aspero: AsperoProtocol, @unchecked Sendable {
@@ -1498,14 +1499,15 @@ open func compare(claim: Claim, works: [Work]) -> [Candidate]  {
     
     /**
      * Verifies citations, answering in claim order. With `full`, every
-     * candidate considered.
+     * candidate considered. `progress` follows each claim as it's
+     * verified.
      */
-open func verify(claims: [Claim], full: Bool, patience: Patience, cancel: CallToken? = nil)async throws  -> Verifications  {
+open func verify(claims: [Claim], full: Bool, patience: Patience, cancel: CallToken? = nil, progress: VerifyProgress? = nil)async throws  -> Verifications  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aspero_ffi_fn_method_aspero_verify(
-                        self.uniffiCloneHandle(),FfiConverterSequenceTypeClaim.lower(claims),FfiConverterBool.lower(full),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel)
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypeClaim.lower(claims),FfiConverterBool.lower(full),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel),FfiConverterOptionTypeVerifyProgress.lower(progress)
                 )
             },
             pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
@@ -1520,12 +1522,12 @@ open func verify(claims: [Claim], full: Bool, patience: Patience, cancel: CallTo
      * As [`verify`](Self::verify), handing each result to `listener` as
      * soon as it finishes, in any order. Returns the usage.
      */
-open func verifyEach(claims: [Claim], full: Bool, patience: Patience, listener: VerifyListener, cancel: CallToken? = nil)async throws  -> [ProviderUsage]  {
+open func verifyEach(claims: [Claim], full: Bool, patience: Patience, listener: VerifyListener, cancel: CallToken? = nil, progress: VerifyProgress? = nil)async throws  -> [ProviderUsage]  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aspero_ffi_fn_method_aspero_verify_each(
-                        self.uniffiCloneHandle(),FfiConverterSequenceTypeClaim.lower(claims),FfiConverterBool.lower(full),FfiConverterTypePatience_lower(patience),FfiConverterTypeVerifyListener_lower(listener),FfiConverterOptionTypeCallToken.lower(cancel)
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypeClaim.lower(claims),FfiConverterBool.lower(full),FfiConverterTypePatience_lower(patience),FfiConverterTypeVerifyListener_lower(listener),FfiConverterOptionTypeCallToken.lower(cancel),FfiConverterOptionTypeVerifyProgress.lower(progress)
                 )
             },
             pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
@@ -2794,6 +2796,317 @@ public func FfiConverterTypeVerifyListener_lift(_ handle: UInt64) throws -> Veri
 #endif
 public func FfiConverterTypeVerifyListener_lower(_ value: VerifyListener) -> UInt64 {
     return FfiConverterTypeVerifyListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Follows each claim while it's verified, for showing the work as it
+ * goes. Every call for a claim comes before its result. Called on
+ * aspero's threads while it works: return quickly.
+ */
+public protocol VerifyProgress: AnyObject, Sendable {
+    
+    /**
+     * What was read of the claim at `index`, once, before any source is
+     * asked about it. Not for an invalid claim.
+     */
+    func onRead(index: UInt32, read: Claim) 
+    
+    /**
+     * A source asked, held back, answered or failed for the claim at
+     * `index`.
+     */
+    func onSource(index: UInt32, step: SourceStep) 
+    
+    /**
+     * Every candidate so far for the claim at `index`, most confident
+     * first, after each answer that changes them.
+     */
+    func onCandidates(index: UInt32, candidates: [Candidate]) 
+    
+}
+/**
+ * Follows each claim while it's verified, for showing the work as it
+ * goes. Every call for a claim comes before its result. Called on
+ * aspero's threads while it works: return quickly.
+ */
+open class VerifyProgressImpl: VerifyProgress, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aspero_ffi_fn_clone_verifyprogress(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aspero_ffi_fn_free_verifyprogress(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * What was read of the claim at `index`, once, before any source is
+     * asked about it. Not for an invalid claim.
+     */
+open func onRead(index: UInt32, read: Claim)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifyprogress_on_read(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterTypeClaim_lower(read),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * A source asked, held back, answered or failed for the claim at
+     * `index`.
+     */
+open func onSource(index: UInt32, step: SourceStep)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifyprogress_on_source(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterTypeSourceStep_lower(step),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Every candidate so far for the claim at `index`, most confident
+     * first, after each answer that changes them.
+     */
+open func onCandidates(index: UInt32, candidates: [Candidate])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifyprogress_on_candidates(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterSequenceTypeCandidate.lower(candidates),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceVerifyProgress {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceVerifyProgress = UniffiVTableCallbackInterfaceVerifyProgress(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeVerifyProgress.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface VerifyProgress: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeVerifyProgress.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface VerifyProgress: handle missing in uniffiClone")
+            }
+        },
+        onRead: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            read: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyProgress.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onRead(
+                     index: try FfiConverterUInt32.lift(index),
+                     read: try FfiConverterTypeClaim_lift(read)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onSource: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            step: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyProgress.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onSource(
+                     index: try FfiConverterUInt32.lift(index),
+                     step: try FfiConverterTypeSourceStep_lift(step)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onCandidates: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            candidates: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyProgress.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onCandidates(
+                     index: try FfiConverterUInt32.lift(index),
+                     candidates: try FfiConverterSequenceTypeCandidate.lift(candidates)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceVerifyProgress> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceVerifyProgress>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitVerifyProgress() {
+    uniffi_aspero_ffi_fn_init_callback_vtable_verifyprogress(UniffiCallbackInterfaceVerifyProgress.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVerifyProgress: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<VerifyProgress>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = VerifyProgress
+
+    public static func lift(_ handle: UInt64) throws -> VerifyProgress {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return VerifyProgressImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: VerifyProgress) -> UInt64 {
+         if let rustImpl = value as? VerifyProgressImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VerifyProgress {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: VerifyProgress, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVerifyProgress_lift(_ handle: UInt64) throws -> VerifyProgress {
+    return try FfiConverterTypeVerifyProgress.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVerifyProgress_lower(_ value: VerifyProgress) -> UInt64 {
+    return FfiConverterTypeVerifyProgress.lower(value)
 }
 
 
@@ -8630,6 +8943,81 @@ public func FfiConverterTypeSourceSearch_lower(_ value: SourceSearch) -> RustBuf
 
 
 /**
+ * One step at one source, for one claim.
+ */
+public struct SourceStep: Equatable, Hashable {
+    /**
+     * The source: the same ids as `ProviderUsage.provider` and
+     * `Config.disabledSources`.
+     */
+    public var provider: String
+    /**
+     * An identifier lookup, else a search.
+     */
+    public var lookup: Bool
+    public var state: SourceState
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The source: the same ids as `ProviderUsage.provider` and
+         * `Config.disabledSources`.
+         */provider: String, 
+        /**
+         * An identifier lookup, else a search.
+         */lookup: Bool, state: SourceState) {
+        self.provider = provider
+        self.lookup = lookup
+        self.state = state
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SourceStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSourceStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SourceStep {
+        return
+            try SourceStep(
+                provider: FfiConverterString.read(from: &buf), 
+                lookup: FfiConverterBool.read(from: &buf), 
+                state: FfiConverterTypeSourceState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SourceStep, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.provider, into: &buf)
+        FfiConverterBool.write(value.lookup, into: &buf)
+        FfiConverterTypeSourceState.write(value.state, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSourceStep_lift(_ buf: RustBuffer) throws -> SourceStep {
+    return try FfiConverterTypeSourceStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSourceStep_lower(_ value: SourceStep) -> RustBuffer {
+    return FfiConverterTypeSourceStep.lower(value)
+}
+
+
+/**
  * Where the bundled styles and locales come from, and their licence,
  * to credit them (`CitationStyle` has each style's authors).
  */
@@ -13494,6 +13882,115 @@ public func FfiConverterTypeSeedProblem_lower(_ value: SeedProblem) -> RustBuffe
 
 
 /**
+ * What a source is doing.
+ */
+
+public enum SourceState: Equatable, Hashable {
+    
+    /**
+     * Sent: a lookup of the claim's identifiers, or a search.
+     */
+    case asked
+    /**
+     * Held back before it's sent or sent again: pacing, a 429's backoff,
+     * a retry's delay. `seconds` is how long, `nil` until a request in
+     * flight there finishes.
+     */
+    case waiting(seconds: Double?
+    )
+    /**
+     * Answered, with `works` found. A fresh cached answer comes with no
+     * `asked` before it; an older one served because the source failed
+     * comes after the `failed`.
+     */
+    case answered(works: UInt32, cached: Bool
+    )
+    /**
+     * Failed: the record `Verification.errors` holds.
+     */
+    case failed(failure: Failure
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SourceState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSourceState: FfiConverterRustBuffer {
+    typealias SwiftType = SourceState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SourceState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .asked
+        
+        case 2: return .waiting(seconds: try FfiConverterOptionDouble.read(from: &buf)
+        )
+        
+        case 3: return .answered(works: try FfiConverterUInt32.read(from: &buf), cached: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 4: return .failed(failure: try FfiConverterTypeFailure.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SourceState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .asked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .waiting(seconds):
+            writeInt(&buf, Int32(2))
+            FfiConverterOptionDouble.write(seconds, into: &buf)
+            
+        
+        case let .answered(works,cached):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(works, into: &buf)
+            FfiConverterBool.write(cached, into: &buf)
+            
+        
+        case let .failed(failure):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeFailure.write(failure, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSourceState_lift(_ buf: RustBuffer) throws -> SourceState {
+    return try FfiConverterTypeSourceState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSourceState_lower(_ value: SourceState) -> RustBuffer {
+    return FfiConverterTypeSourceState.lower(value)
+}
+
+
+
+/**
  * Why a style couldn't be used.
  */
 public 
@@ -14098,6 +14595,30 @@ fileprivate struct FfiConverterOptionTypeMcpHost: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMcpHost.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeVerifyProgress: FfiConverterRustBuffer {
+    typealias SwiftType = VerifyProgress?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeVerifyProgress.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeVerifyProgress.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -16343,10 +16864,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_compare() != 21336) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_verify() != 31178) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_verify() != 33346) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_verify_each() != 43537) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_verify_each() != 58173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_calltoken_cancel() != 41145) {
@@ -16359,6 +16880,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_source() != 58720) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_candidates() != 18414) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpholdings_held() != 63198) {
@@ -16401,6 +16931,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitMcpHoldings()
     uniffiCallbackInitMcpHost()
     uniffiCallbackInitVerifyListener()
+    uniffiCallbackInitVerifyProgress()
     return InitializationResult.ok
 }()
 

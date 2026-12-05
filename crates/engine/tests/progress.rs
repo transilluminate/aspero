@@ -1,0 +1,255 @@
+//! A claim's progress while it's verified (#274): each source as it's
+//! asked, held back, answered or failed, and the ranked candidates so
+//! far, all before the claim's result.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aspero_core::{
+    Capabilities, Claim, Error, Page, Provider, ProviderId, ResiliencePolicy, Response, Result,
+    SearchQuery,
+};
+use aspero_engine::{Candidate, Engine, Progress, SourceState, SourceStep, SqliteCache};
+use async_trait::async_trait;
+use common::*;
+use futures::StreamExt;
+
+/// Everything said, in order, one line each: `i source provider
+/// lookup|search state`, `i candidates <first id> …`, and the test's own
+/// `i result` lines.
+#[derive(Default)]
+struct Log(Mutex<Vec<String>>);
+
+impl Log {
+    fn push(&self, line: String) {
+        self.0.lock().unwrap().push(line);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// The lines about claim `i`, without its index.
+    fn of(&self, i: usize) -> Vec<String> {
+        let prefix = format!("{i} ");
+        self.lines()
+            .iter()
+            .filter_map(|l| l.strip_prefix(&prefix).map(str::to_owned))
+            .collect()
+    }
+}
+
+impl Progress for Log {
+    fn source(&self, index: usize, step: &SourceStep) {
+        let kind = if step.lookup { "lookup" } else { "search" };
+        let state = match &step.state {
+            SourceState::Asked => "asked".to_owned(),
+            SourceState::Waiting { seconds } => format!("waiting {seconds:?}"),
+            SourceState::Answered { works, cached } => format!("answered {works} cached={cached}"),
+            SourceState::Failed(e) => format!("failed {}", e.kind().as_str()),
+            _ => "?".to_owned(),
+        };
+        self.push(format!("{index} source {} {kind} {state}", step.provider));
+    }
+
+    fn candidates(&self, index: usize, candidates: &[Candidate]) {
+        let ids: Vec<String> = candidates.iter().map(|c| c.ids[0].to_string()).collect();
+        self.push(format!("{index} candidates {}", ids.join(" ")));
+    }
+}
+
+/// Verifies `claims` with progress said to a new log, noting each result
+/// in it as it comes.
+async fn verify(engine: &Engine, claims: &[Claim]) -> Arc<Log> {
+    let log = Arc::new(Log::default());
+    let mut batch = engine.verify_batch_with(claims, 5, Some(log.clone()));
+    while let Some((i, _)) = batch.next().await {
+        log.push(format!("{i} result"));
+    }
+    log
+}
+
+fn nature() -> Claim {
+    Claim::from_text(
+        "LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-444. \
+         doi:10.1038/nature14539",
+    )
+}
+
+#[tokio::test]
+async fn each_source_is_said_as_asked_and_answered_before_the_result() {
+    let crossref = Arc::new(
+        Scripted::new("crossref")
+            .matcher(vec![deep_learning()])
+            .with(vec![deep_learning()]),
+    );
+    let engine = engine(vec![crossref]);
+    let log = verify(&engine, &[nature()]).await;
+
+    let lines = log.of(0);
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("result"),
+        "{lines:#?}"
+    );
+    let at = |line: &str| lines.iter().position(|l| l == line);
+    let asked = at("source crossref lookup asked").expect("the DOI's lookup asked");
+    let answered = at("source crossref lookup answered 1 cached=false").expect("and answered");
+    assert!(asked < answered, "{lines:#?}");
+    let ranked = at("candidates doi:10.1038/nature14539").expect("the candidate said");
+    assert!(answered < ranked, "{lines:#?}");
+    // The same list isn't said twice.
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("candidates")).count(),
+        1,
+        "{lines:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cached_answer_comes_with_no_asked() {
+    let crossref = Arc::new(Scripted::new("crossref").with(vec![deep_learning()]));
+    let engine = Engine::builder()
+        .provider(crossref, ResiliencePolicy::default(), 0)
+        .cache(Arc::new(SqliteCache::open_in_memory().unwrap()))
+        .build();
+    let claim = Claim::from_text("doi:10.1038/nature14539");
+    verify(&engine, std::slice::from_ref(&claim)).await;
+
+    let again = verify(&engine, &[claim]).await.of(0);
+    assert_eq!(
+        again,
+        [
+            "source crossref lookup answered 1 cached=true",
+            "candidates doi:10.1038/nature14539",
+            "result",
+        ],
+        "{again:#?}"
+    );
+}
+
+/// A matcher that fails each search with `error`, after `ok_after`
+/// failures answering with no hits.
+struct Failing {
+    caps: Capabilities,
+    error: Error,
+    failures: Mutex<u32>,
+    ok_after: u32,
+}
+
+impl Failing {
+    fn new(error: Error, ok_after: u32) -> Self {
+        let mut caps = Capabilities::default();
+        caps.search = true;
+        caps.citation_search = true;
+        Failing {
+            caps,
+            error,
+            failures: Mutex::default(),
+            ok_after,
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for Failing {
+    fn id(&self) -> ProviderId {
+        ProviderId::from_static("matcher")
+    }
+    fn capabilities(&self) -> &Capabilities {
+        &self.caps
+    }
+    async fn search(&self, _: &SearchQuery) -> Result<Response<Page>> {
+        let mut failures = self.failures.lock().unwrap();
+        if *failures < self.ok_after {
+            *failures += 1;
+            return Err(self.error.clone());
+        }
+        Ok(Response::new(Page::new(Vec::new(), None, None)))
+    }
+}
+
+#[tokio::test]
+async fn a_failed_source_says_why() {
+    let failing = Failing::new(Error::AuthRejected { message: None }, u32::MAX);
+    let engine = Engine::builder()
+        .provider(Arc::new(failing), ResiliencePolicy::default(), 0)
+        .build();
+    let log = verify(&engine, &[Claim::from_text("Anything at all, 2020")]).await;
+
+    assert_eq!(
+        log.of(0),
+        [
+            "source matcher search asked",
+            "source matcher search failed key_rejected",
+            "result"
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_after_a_429_is_said_as_waiting() {
+    let after = Duration::from_secs(7);
+    let limited = Error::RateLimited {
+        retry_after: Some(after),
+    };
+    let engine = Engine::builder()
+        .provider(
+            Arc::new(Failing::new(limited, 1)),
+            ResiliencePolicy::default(),
+            0,
+        )
+        .build();
+    let log = verify(&engine, &[Claim::from_text("Anything at all, 2020")]).await;
+
+    let lines = log.of(0);
+    assert_eq!(lines[0], "source matcher search asked", "{lines:#?}");
+    let waiting = lines[1]
+        .strip_prefix("source matcher search waiting Some(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert!(waiting.parse::<f64>().unwrap() >= 7.0, "{lines:#?}");
+    assert_eq!(lines[2], "source matcher search answered 0 cached=false");
+}
+
+#[tokio::test]
+async fn each_claim_says_its_own_index_and_nothing_after_its_result() {
+    let (engine, _, _) = live_like();
+    let claims = [
+        Claim::from_text("Vaswani 2017 Attention is all you need"),
+        nature(),
+    ];
+    let log = verify(&engine, &claims).await;
+
+    for i in 0..claims.len() {
+        let lines = log.of(i);
+        assert_eq!(lines.iter().filter(|l| *l == "result").count(), 1);
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("result"),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().any(|l| l.starts_with("source ")), "{lines:#?}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("candidates ")),
+            "{lines:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_progress_nothing_is_said() {
+    // verify_batch is verify_batch_with no one listening: the same results.
+    let (engine, _, _) = live_like();
+    let claims = [nature()];
+    let plain: Vec<_> = engine.verify_batch(&claims, 5).collect().await;
+    let log = Arc::new(Log::default());
+    let followed: Vec<_> = engine
+        .verify_batch_with(&claims, 5, Some(log.clone()))
+        .collect()
+        .await;
+    assert_eq!(plain[0].1.verdict, followed[0].1.verdict);
+    assert!(!log.lines().is_empty());
+}

@@ -671,6 +671,17 @@ fn a_year_run_on_after_a_title_is_the_citations() {
         probable_title("World Health Statistics 2019. Geneva: WHO; 2019").as_deref(),
         Some("World Health Statistics 2019")
     );
+    // Beside the citation's year, or tied to the title by a word, it's
+    // the title's (holdout-4 #1053, wild-6 #529).
+    assert_eq!(
+        probable_title("Kelvwyth, A. L. (2020). National survey of community pharmacy capacity 2019. Observatory.").as_deref(),
+        Some("National survey of community pharmacy capacity 2019")
+    );
+    assert_eq!(
+        probable_title("Haiti in the World Economy: Class, Race, and Underdevelopment since 1700")
+            .as_deref(),
+        Some("Haiti in the World Economy: Class, Race, and Underdevelopment since 1700")
+    );
     // A range stays.
     assert_eq!(
         probable_title("The evolution of public health in Ethiopia 1950-2000").as_deref(),

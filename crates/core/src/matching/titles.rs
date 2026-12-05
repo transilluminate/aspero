@@ -734,27 +734,47 @@ fn without_leading_year(s: &str) -> &str {
     }
 }
 
-/// A sentence without a year ending it, unpunctuated, when that year is
-/// written nowhere else in `text`: the citation's own date run on after
-/// its title ("deep learning 2015", #279). Not when fewer than two words
-/// would be left ("Vision 2020"), nor a year also given elsewhere, which
-/// is then the title's own ("World Health Statistics 2019. Geneva: WHO;
-/// 2019"), nor one set off by a comma or colon ("Cancer statistics,
-/// 2020"), nor a range ("… Ethiopia 1950-2000").
+/// A sentence without a year ending it, unpunctuated, when that is the
+/// only year `text` gives: the citation's own date run on after its title
+/// ("deep learning 2015", #279). Not when fewer than two words would be
+/// left ("Vision 2020"), nor beside another year, the citation's, which
+/// makes it the title's own ("National survey of … capacity 2019"
+/// "(2020)"), nor after a word that ties it to the title ("… since 1700",
+/// "… seit 1995", "… plague of 1630"), nor one set off by a comma or
+/// colon ("Cancer statistics, 2020"), nor a range ("… 1950-2000"), nor in
+/// a table's row, whose year is a cell of its own.
 fn without_cited_year<'a>(s: &'a str, text: &str) -> &'a str {
+    const TIED: &[&str] = &[
+        "since", "from", "to", "until", "till", "after", "before", "of", "in", "by", "circa",
+        "seit", "bis", "von", "depuis", "desde", "dal", "sinds", "sedan",
+    ];
+    let is_year = |w: &str| {
+        w.len() == 4
+            && w.bytes().all(|b| b.is_ascii_digit())
+            && matches!(&w[..2], "15" | "16" | "17" | "18" | "19" | "20")
+    };
     let t = s.trim_end();
     let Some((before, year)) = t.rsplit_once(' ') else {
         return s;
     };
-    let is_year = year.len() == 4
-        && year.bytes().all(|b| b.is_ascii_digit())
-        && matches!(&year[..2], "15" | "16" | "17" | "18" | "19" | "20");
-    let words = before
+    let words: Vec<&str> = before
         .split_whitespace()
         .filter(|w| w.chars().any(char::is_alphabetic))
+        .collect();
+    let tied = words
+        .last()
+        .is_some_and(|w| TIED.contains(&w.to_lowercase().as_str()));
+    let years = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|w| is_year(w))
         .count();
-    let elsewhere = text.matches(year).count() > 1;
-    if !is_year || words < 2 || elsewhere || before.ends_with(['-', '–', ',', ':']) {
+    if !is_year(year)
+        || words.len() < 2
+        || tied
+        || years > 1
+        || text.contains('|')
+        || before.ends_with(['-', '–', ',', ':'])
+    {
         return s;
     }
     before.trim_end()

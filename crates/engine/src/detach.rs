@@ -226,7 +226,7 @@ impl Engine {
                 drop(finished);
             })
         };
-        let task = runtime.spawn(crate::observe::carried(task));
+        let task = runtime.spawn(crate::observe::carried(crate::progress::carried(task)));
         lock(&gate.state).abort = Some(task.abort_handle());
         Waiting {
             gate,

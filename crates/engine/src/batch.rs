@@ -9,7 +9,7 @@ use aspero_core::{Claim, ProviderId, Usage};
 use futures::stream::{self, BoxStream, Stream, StreamExt};
 
 use crate::observe::{self, CallScope};
-use crate::{Engine, Verification, add_usage};
+use crate::{Engine, Progress, Verification, add_usage};
 
 /// Verifications as they complete, each with its claim's index, in any
 /// order. [`usage`](Batch::usage) totals what the batch has cost so far,
@@ -44,6 +44,19 @@ impl Engine {
     /// given there, else a new one. One claim's verify is the call itself.
     /// Within another engine call (a check), all are that call's parts.
     pub fn verify_batch<'a>(&'a self, claims: &'a [Claim], limit: u32) -> Batch<'a> {
+        self.verify_batch_with(claims, limit, None)
+    }
+
+    /// As [`verify_batch`](Self::verify_batch), saying each claim's
+    /// progress to `progress` as it's verified, each claim by its index in
+    /// `claims`. Everything said about a claim comes before its result.
+    /// The prefetch says nothing: what it found comes from the cache.
+    pub fn verify_batch_with<'a>(
+        &'a self,
+        claims: &'a [Claim],
+        limit: u32,
+        progress: Option<Arc<dyn Progress>>,
+    ) -> Batch<'a> {
         let prefetch = async move {
             if claims.len() > 1 {
                 self.prefetch(claims).await.usage
@@ -52,7 +65,7 @@ impl Engine {
             }
         };
         let verified = self
-            .verify_many(claims, limit)
+            .verify_many_with(claims, limit, progress)
             .map(|(i, v)| Step::Verified(i, v));
         Batch {
             steps: stream::once(prefetch)

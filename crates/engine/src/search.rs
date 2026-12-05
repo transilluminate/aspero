@@ -27,6 +27,7 @@ use aspero_core::{
 use jiff::civil::Date;
 
 use crate::observe::{self, FromCache, op};
+use crate::progress::{self, SourceState};
 use crate::{Engine, EngineError, Entry, Served};
 
 #[derive(Debug, Clone)]
@@ -203,29 +204,39 @@ impl Engine {
             served,
         };
         let cached = self.cached_search(&provider, &sent);
+        let answered = |page: &Page, cached: bool| {
+            let works = page.hits.len();
+            progress::source(
+                &provider,
+                op::SEARCH,
+                SourceState::Answered { works, cached },
+            );
+        };
+        let failed = |error: &Error| {
+            progress::source(&provider, op::SEARCH, SourceState::Failed(error.clone()));
+        };
         if self.options.offline {
-            return match cached {
-                Some((page, fresh)) => {
-                    let cached = if fresh {
-                        FromCache::Hit
-                    } else {
-                        FromCache::Stale("offline")
-                    };
-                    observe::served(&provider, op::SEARCH, cached, 1);
-                    Ok(report(
-                        page,
-                        None,
-                        if fresh { Served::Cache } else { Served::Stale },
-                    ))
-                }
-                None => Err(EngineError::Provider {
+            let Some((page, fresh)) = cached else {
+                failed(&Error::Offline);
+                return Err(EngineError::Provider {
                     provider: provider.clone(),
                     error: Error::Offline,
-                }),
+                });
             };
+            let cached = if fresh {
+                FromCache::Hit
+            } else {
+                failed(&Error::Offline);
+                FromCache::Stale("offline")
+            };
+            observe::served(&provider, op::SEARCH, cached, 1);
+            answered(&page, true);
+            let served = if fresh { Served::Cache } else { Served::Stale };
+            return Ok(report(page, None, served));
         }
         if let Some((page, true)) = cached {
             observe::served(&provider, op::SEARCH, FromCache::Hit, 1);
+            answered(&page, true);
             return Ok(report(page, None, Served::Cache));
         }
         // Finished and cached, once sent, even if the caller stops waiting.
@@ -242,8 +253,16 @@ impl Engine {
             }
         };
         let usage = |answer: &Result<Response<Page>, Error>| answer.as_ref().ok()?.usage;
-        match self.finish_paid(entry, live, usage).await {
-            Ok(resp) => Ok(report(resp.value, resp.usage, Served::Live)),
+        progress::source(&provider, op::SEARCH, SourceState::Asked);
+        let answer = self.finish_paid(entry, live, usage).await;
+        if let Err(error) = &answer {
+            failed(error);
+        }
+        match answer {
+            Ok(resp) => {
+                answered(&resp.value, false);
+                Ok(report(resp.value, resp.usage, Served::Live))
+            }
             Err(error) => match cached {
                 Some((page, _)) => {
                     observe::served(
@@ -252,6 +271,7 @@ impl Engine {
                         FromCache::Stale(error.kind().as_str()),
                         1,
                     );
+                    answered(&page, true);
                     Ok(report(page, None, Served::Stale))
                 }
                 None => Err(EngineError::Provider {

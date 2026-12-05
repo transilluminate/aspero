@@ -37,7 +37,8 @@ use futures::FutureExt as _;
 use futures::stream::{self, Stream, StreamExt};
 
 use crate::verdict::{Verification, judge};
-use crate::{Engine, EngineError, LookupResult};
+use crate::{Engine, EngineError, LookupResult, Progress, progress};
+use std::sync::Arc;
 
 mod gather;
 mod merge;
@@ -182,6 +183,8 @@ impl Engine {
         }
         let mut report = self.gather(&wide, limit, true).await;
         let settled = settle_alternatives(claim, &mut report);
+        // Rescored against the reading settled on.
+        progress::candidates(&report.candidates);
         self.detail_notices(&mut report).await;
         let mut v = judge(&settled, report);
         self.check_edition(&settled, &mut v).await;
@@ -199,8 +202,28 @@ impl Engine {
         claims: &'a [Claim],
         limit: u32,
     ) -> impl Stream<Item = (usize, Verification)> + 'a {
+        self.verify_many_with(claims, limit, None)
+    }
+
+    /// As [`verify_many`](Self::verify_many), saying each claim's progress
+    /// to `progress` while it's verified ([`crate::Progress`]).
+    pub(crate) fn verify_many_with<'a>(
+        &'a self,
+        claims: &'a [Claim],
+        limit: u32,
+        progress: Option<Arc<dyn Progress>>,
+    ) -> impl Stream<Item = (usize, Verification)> + 'a {
         stream::iter(claims.iter().enumerate())
-            .map(move |(i, claim)| async move { (i, self.verify(claim, limit).await) })
+            .map(move |(i, claim)| {
+                let scope = progress.clone().map(|p| progress::Scope::new(p, i));
+                async move {
+                    let v = progress::within(scope.clone(), self.verify(claim, limit)).await;
+                    if let Some(scope) = scope {
+                        scope.close();
+                    }
+                    (i, v)
+                }
+            })
             .buffer_unordered(CLAIM_CONCURRENCY)
     }
 

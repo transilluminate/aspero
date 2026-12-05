@@ -8,6 +8,7 @@ use aspero_core::{
 
 use crate::inflight::Answer;
 use crate::observe::{self, FromCache, op};
+use crate::progress::{self, SourceState};
 use crate::{Engine, Entry, Served, add_usage, transport};
 
 /// The outcome of one provider's attempt at one ID.
@@ -239,7 +240,15 @@ impl Engine {
             served,
         };
         if self.options.offline {
-            return self.offline_lookups(&provider, ids, fields);
+            let answers = self.offline_lookups(&provider, ids, fields);
+            if answers.iter().any(|(a, _)| a.served == Served::Live) {
+                progress::source(&provider, op::LOOKUP, SourceState::Failed(Error::Offline));
+            }
+            let cached = answers.iter().filter(|(a, _)| a.served != Served::Live);
+            if answers.iter().any(|(a, _)| a.served != Served::Live) {
+                answered(&provider, cached, true);
+            }
+            return answers;
         }
         let mut answers: Vec<Option<Answer>> = vec![None; ids.len()];
 
@@ -261,6 +270,9 @@ impl Engine {
         }
 
         observe::served(&provider, op::LOOKUP, FromCache::Hit, from_cache);
+        if from_cache > 0 {
+            answered(&provider, answers.iter().flatten(), true);
+        }
         // Ask about the rest, unless another caller is already asking.
         let wanted: Vec<(usize, WorkId)> = pending.iter().map(|&i| (i, ids[i].clone())).collect();
         let (mut leads, joined) = self.inflight.claim(&provider, &wanted, fields);
@@ -336,17 +348,33 @@ impl Engine {
             }
             let cached = FromCache::Stale(error.kind().as_str());
             observe::served(&provider, op::LOOKUP, cached, stale_served);
+            if stale_served > 0 {
+                let stale = affected.iter().filter_map(|&i| answers[i].as_ref());
+                let stale = stale.filter(|(a, _)| a.served == Served::Stale);
+                answered(&provider, stale, true);
+            }
         }
         leads.publish(&answers);
         drop(leads);
 
         // Answers others fetched; ask again for any they gave up on.
         let mut abandoned = Vec::new();
+        if !joined.is_empty() {
+            progress::source(&provider, op::LOOKUP, SourceState::Asked);
+        }
+        let mut fetched = Vec::new();
         for (i, call) in joined {
             match call.answer().await {
-                Some(answer) => answers[i] = Some(answer),
+                Some(answer) => {
+                    fetched.push(i);
+                    answers[i] = Some(answer);
+                }
                 None => abandoned.push(i),
             }
+        }
+        if !fetched.is_empty() {
+            let others = fetched.iter().filter_map(|&i| answers[i].as_ref());
+            answered(&provider, others, false);
         }
         if !abandoned.is_empty() {
             let retry: Vec<WorkId> = abandoned.iter().map(|&i| ids[i].clone()).collect();
@@ -372,6 +400,11 @@ impl Engine {
         fields: FieldSet,
     ) -> Result<(Option<Usage>, Option<Vec<Answer>>), Error> {
         let free = entry.provider.capabilities().max_free_batch;
+        let provider = entry.provider.id();
+        let said = !transport::peeking();
+        if said {
+            progress::source(&provider, op::LOOKUP, SourceState::Asked);
+        }
         let (engine, owned) = (self.clone(), entry.clone());
         let ask = async move {
             let entry = &owned;
@@ -386,8 +419,22 @@ impl Engine {
                 (resp.usage, answered)
             })
         };
-        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0)
-            .await
+        let answer = self
+            .finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0)
+            .await;
+        if said {
+            match &answer {
+                Ok((_, Some(answers))) => answered(&provider, answers.iter(), false),
+                Ok((_, None)) => {
+                    let failed = SourceState::Failed(Error::decode(ContractViolation));
+                    progress::source(&provider, op::LOOKUP, failed);
+                }
+                Err(error) => {
+                    progress::source(&provider, op::LOOKUP, SourceState::Failed(error.clone()));
+                }
+            }
+        }
+        answer
     }
 
     /// A provider's answers to `batch`, live, remembered in the cache; `None`
@@ -585,3 +632,20 @@ impl Engine {
 #[derive(Debug, thiserror::Error)]
 #[error("provider answered a batch lookup out of order or incompletely")]
 struct ContractViolation;
+
+/// Says `answers` (a provider's to a lookup) as answered: the works they
+/// found.
+fn answered<'a>(
+    provider: &ProviderId,
+    answers: impl Iterator<Item = &'a (Attempt, Option<SourceRecord>)>,
+    cached: bool,
+) {
+    if progress::listening() {
+        let works = answers.filter(|(_, record)| record.is_some()).count();
+        progress::source(
+            provider,
+            op::LOOKUP,
+            SourceState::Answered { works, cached },
+        );
+    }
+}

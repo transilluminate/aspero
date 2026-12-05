@@ -653,3 +653,27 @@ fn a_year_with_a_soft_hyphen_does_not_panic() {
         let _ = probable_title(text);
     }
 }
+
+#[test]
+fn a_year_run_on_after_a_title_is_the_citations() {
+    // #279: the year searched as a title word found "EMNLP 2015 Report"
+    // and lost Nature's "Deep learning".
+    assert_eq!(
+        probable_title("deep learning 2015").as_deref(),
+        Some("deep learning")
+    );
+    // A title's own year: too short without it, or the year given again.
+    assert_eq!(
+        probable_title("Vision 2020").as_deref(),
+        Some("Vision 2020")
+    );
+    assert_eq!(
+        probable_title("World Health Statistics 2019. Geneva: WHO; 2019").as_deref(),
+        Some("World Health Statistics 2019")
+    );
+    // A range stays.
+    assert_eq!(
+        probable_title("The evolution of public health in Ethiopia 1950-2000").as_deref(),
+        Some("The evolution of public health in Ethiopia 1950-2000")
+    );
+}

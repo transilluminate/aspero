@@ -583,6 +583,7 @@ fn guessed_title(text: &str) -> Option<String> {
         })
         .map(|(_, s)| {
             let s = without_byline_year(without_leading_year(layout::without_body_byline(s)));
+            let s = without_cited_year(s, text);
             layout::without_volumes(layout::without_trailing_publisher(layout::without_edition(
                 s,
             )))
@@ -731,6 +732,32 @@ fn without_leading_year(s: &str) -> &str {
         Some(after) if digits == 4 => after.trim_start_matches(['.', ',']).trim_start(),
         _ => s,
     }
+}
+
+/// A sentence without a year ending it, unpunctuated, when that year is
+/// written nowhere else in `text`: the citation's own date run on after
+/// its title ("deep learning 2015", #279). Not when fewer than two words
+/// would be left ("Vision 2020"), nor a year also given elsewhere, which
+/// is then the title's own ("World Health Statistics 2019. Geneva: WHO;
+/// 2019"), nor one set off by a comma or colon ("Cancer statistics,
+/// 2020"), nor a range ("… Ethiopia 1950-2000").
+fn without_cited_year<'a>(s: &'a str, text: &str) -> &'a str {
+    let t = s.trim_end();
+    let Some((before, year)) = t.rsplit_once(' ') else {
+        return s;
+    };
+    let is_year = year.len() == 4
+        && year.bytes().all(|b| b.is_ascii_digit())
+        && matches!(&year[..2], "15" | "16" | "17" | "18" | "19" | "20");
+    let words = before
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .count();
+    let elsewhere = text.matches(year).count() > 1;
+    if !is_year || words < 2 || elsewhere || before.ends_with(['-', '–', ',', ':']) {
+        return s;
+    }
+    before.trim_end()
 }
 
 /// The title after a byline written "Family, Given," (French and some

@@ -184,6 +184,26 @@ fn citing_the_exact_place_corroborates_like_authors() {
 }
 
 #[test]
+fn a_longer_title_holding_only_the_texts_two_words_is_not_enough() {
+    // #279: "deep learning 2015" made an encyclopedia's "Deep Learning
+    // Architecture" plausible (title partial, year), above Nature's "Deep
+    // learning", held below plausible as a two-word title.
+    let claim = Claim::from_text("deep learning 2015");
+    let entry = record(&[], "Deep Learning Architecture", &[], 2015);
+    let nature = record(&[], "Deep learning", &["LeCun", "Bengio", "Hinton"], 2015);
+    let (entry, nature) = (assess(&claim, &entry), assess(&claim, &nature));
+    assert!(entry.confidence < PLAUSIBLE, "{entry:?}");
+    assert!(
+        nature.confidence >= entry.confidence,
+        "{nature:?} {entry:?}"
+    );
+    // Three of its words in the text are a title found.
+    let claim = Claim::from_text("deep learning architecture 2015");
+    let entry = record(&[], "Deep Learning Architecture", &[], 2015);
+    assert!(assess(&claim, &entry).confidence >= PLAUSIBLE);
+}
+
+#[test]
 fn a_short_title_inside_text_is_not_enough() {
     // Dogfood: a one-word encyclopedia entry inside a chat message.
     let entry = record(&[], "Aspero", &[], 2012);

@@ -475,6 +475,8 @@ fn clause(differs: &[Difference]) -> Option<String> {
     let fields: Vec<String> = differs.iter().map(ToString::to_string).collect();
     match fields.len() {
         0 => None,
+        // "its authors differ", "its year (2017) differs".
+        1 if differs[0].field == CitedField::Authors => Some(format!("its {} differ", fields[0])),
         1 => Some(format!("its {} differs", fields[0])),
         _ => Some(format!("its {} differ", fields.join(" and "))),
     }

@@ -583,6 +583,7 @@ fn guessed_title(text: &str) -> Option<String> {
         })
         .map(|(_, s)| {
             let s = without_byline_year(without_leading_year(layout::without_body_byline(s)));
+            let s = without_cited_year(s, text);
             layout::without_volumes(layout::without_trailing_publisher(layout::without_edition(
                 s,
             )))
@@ -731,6 +732,52 @@ fn without_leading_year(s: &str) -> &str {
         Some(after) if digits == 4 => after.trim_start_matches(['.', ',']).trim_start(),
         _ => s,
     }
+}
+
+/// A sentence without a year ending it, unpunctuated, when that is the
+/// only year `text` gives: the citation's own date run on after its title
+/// ("deep learning 2015", #279). Not when fewer than two words would be
+/// left ("Vision 2020"), nor beside another year, the citation's, which
+/// makes it the title's own ("National survey of … capacity 2019"
+/// "(2020)"), nor after a word that ties it to the title ("… since 1700",
+/// "… seit 1995", "… plague of 1630"), nor one set off by a comma or
+/// colon ("Cancer statistics, 2020"), nor a range ("… 1950-2000"), nor in
+/// a table's row, whose year is a cell of its own.
+fn without_cited_year<'a>(s: &'a str, text: &str) -> &'a str {
+    const TIED: &[&str] = &[
+        "since", "from", "to", "until", "till", "after", "before", "of", "in", "by", "circa",
+        "seit", "bis", "von", "depuis", "desde", "dal", "sinds", "sedan",
+    ];
+    let is_year = |w: &str| {
+        w.len() == 4
+            && w.bytes().all(|b| b.is_ascii_digit())
+            && matches!(&w[..2], "15" | "16" | "17" | "18" | "19" | "20")
+    };
+    let t = s.trim_end();
+    let Some((before, year)) = t.rsplit_once(' ') else {
+        return s;
+    };
+    let words: Vec<&str> = before
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .collect();
+    let tied = words
+        .last()
+        .is_some_and(|w| TIED.contains(&w.to_lowercase().as_str()));
+    let years = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|w| is_year(w))
+        .count();
+    if !is_year(year)
+        || words.len() < 2
+        || tied
+        || years > 1
+        || text.contains('|')
+        || before.ends_with(['-', '–', ',', ':'])
+    {
+        return s;
+    }
+    before.trim_end()
 }
 
 /// The title after a byline written "Family, Given," (French and some

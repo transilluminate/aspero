@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use aspero_core::{PageClaim, PageKind, PageSource, PartialDate, ProviderId, Usage, WebPage};
 use aspero_engine::{
-    Candidate, Difference, Engine, Reason, Verdict, Verification, describe_notice,
+    Candidate, CitedField, Difference, Engine, Reason, Verdict, Verification, describe_notice,
 };
 use aspero_json::{ClaimInput, InputClaim};
 use futures::StreamExt;
@@ -470,6 +470,8 @@ fn clause(differs: &[Difference]) -> Option<String> {
     let fields: Vec<String> = differs.iter().map(ToString::to_string).collect();
     match fields.len() {
         0 => None,
+        // "its authors differ", "its year (2017) differs".
+        1 if differs[0].field == CitedField::Authors => Some(format!("its {} differ", fields[0])),
         1 => Some(format!("its {} differs", fields[0])),
         _ => Some(format!("its {} differ", fields.join(" and "))),
     }

@@ -654,12 +654,18 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     }
     // A title of a word or two inside free text ("Aspero" in "aspero 0.6.5
     // is in") is no evidence by itself, nor with a year: it takes the
-    // authors, the journal, the place or an identifier.
+    // authors, the journal, the place or an identifier. Nor is a longer
+    // title of which the text holds only a word or two ("Deep Learning
+    // Architecture" for "deep learning 2015", #279).
     let short_title_in_text = claim.title.is_none()
-        && text.is_some()
-        && work_title
-            .as_deref()
-            .is_some_and(|t| content_words(t).len() < SHORT_TITLE_WORDS);
+        && text
+            .as_ref()
+            .zip(work_title.as_deref())
+            .is_some_and(|(text, t)| {
+                let content = content_words(t);
+                let found = content.iter().filter(|w| text.words.contains(w)).count();
+                content.len() < SHORT_TITLE_WORDS || found < SHORT_TITLE_WORDS
+            });
     if short_title_in_text && !corroborated && container.agreement != Agreement::Match {
         confidence = confidence.min(NO_EVIDENCE_CAP);
     }

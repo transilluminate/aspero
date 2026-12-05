@@ -7,6 +7,17 @@ and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
 Added:
 
+- FFI: progress while citations are verified (#274). `verify` and
+  `verifyEach` take a last, optional `progress: VerifyProgress`, which
+  hears, for each claim by its index: `onRead` (what was read, once,
+  before any source is asked), `onSource` (a `SourceStep`: the source's
+  id, whether it's a lookup or a search, and its `SourceState`: `asked`,
+  `waiting(seconds:)` for pacing or a retry's backoff, `answered(works:,
+  cached:)`, or `failed(failure:)`) and `onCandidates` (the whole ranked
+  list so far, after each answer that changes it). A fresh cached answer
+  comes as `answered(cached: true)` with no `asked`; everything for a
+  claim comes before its result. Existing calls compile unchanged. The
+  engine's `verify_batch_with` takes a `Progress` for the same.
 - aspero runs in a web page: `crates/wasm` (aspero-wasm, not published)
   exports `verify`, `lookup` and `search` as WebAssembly, asking the
   sources straight from the browser with no server, and returns the CLI's

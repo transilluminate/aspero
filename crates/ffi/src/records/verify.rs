@@ -481,7 +481,7 @@ impl Verification {
     }
 }
 
-fn key(claim: &InputClaim) -> Option<String> {
+pub(super) fn key(claim: &InputClaim) -> Option<String> {
     claim.key.as_ref().map(|k| match k {
         serde_json::Value::String(s) => s.clone(),
         other => other.to_string(),

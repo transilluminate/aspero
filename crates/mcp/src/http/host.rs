@@ -243,12 +243,28 @@ pub struct Activity {
     pub estimate_only: bool,
 }
 
+/// The most a host's [`instructions`](Host::instructions) may be, in
+/// characters: a client puts them in its agent's context.
+pub const MAX_INSTRUCTIONS_CHARS: usize = 2_000;
+
 /// The embedding app: its tools, served through aspero's protocol, auth and
 /// timeouts, and a callback after every tool call.
 #[async_trait]
 pub trait Host: Send + Sync {
     /// The app's tools: asked at start and when the app says they changed.
     fn tools(&self) -> Vec<HostTool>;
+
+    /// The app's own instructions for the agent opening a session (what its
+    /// tools are, how they fit with aspero's, where to start), said after
+    /// aspero's at `initialize`. Asked as each session opens, for its
+    /// `caller`, so they can follow the tools the app offers now and the
+    /// key's scopes. `None` or blank, unless the app overrides it: aspero's
+    /// alone. Longer than [`MAX_INSTRUCTIONS_CHARS`] characters, the session
+    /// isn't opened: `initialize` answers an error saying so.
+    fn instructions(&self, caller: &Caller) -> Option<String> {
+        let _ = caller;
+        None
+    }
 
     /// Calls the tool `name` with `arguments` (a JSON object whose schema's
     /// required fields are present) for `caller`, whose key has the

@@ -57,6 +57,13 @@ impl McpHost for App {
         tools
     }
 
+    fn instructions(&self, caller: McpCaller) -> Option<String> {
+        Some(format!(
+            "The app's history tools: start with history_recent (for {}).",
+            caller.scopes.join(", ")
+        ))
+    }
+
     async fn call(
         &self,
         name: String,
@@ -381,7 +388,15 @@ fn activity_says_when_an_analysis_only_estimated() {
             "clientInfo": {"name": "test", "version": "1"}}});
         let (_, answer) = rpc(&http, port, TOKEN, &mut session, init).await;
         let said = answer.unwrap()["result"]["instructions"].clone();
-        assert!(said.as_str().unwrap().contains("`held: true`"), "{said}");
+        let said = said.as_str().unwrap();
+        assert!(said.contains("`held: true`"), "{said}");
+        // The app's own, after aspero's, for the key opening the session.
+        assert!(
+            said.ends_with(
+                "again.\n\nThe app's history tools: start with history_recent (for sources)."
+            ),
+            "{said}"
+        );
         // Refused before anything is looked up (no network), and still
         // an estimate, as asked.
         for (id, estimate) in [(2, true), (3, false)] {
@@ -449,6 +464,10 @@ impl McpHost for Drawer {
             destructive: false,
             idempotent: true,
         }]
+    }
+
+    fn instructions(&self, _: McpCaller) -> Option<String> {
+        None
     }
 
     async fn call(

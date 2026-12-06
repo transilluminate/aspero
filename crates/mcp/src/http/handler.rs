@@ -14,7 +14,10 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::{Map, Value};
 
 use super::auth::Credential;
-use super::host::{Activity, Host, HostError, HostOutput, content, image_bytes, image_problem};
+use super::host::{
+    Activity, Host, HostError, HostOutput, MAX_INSTRUCTIONS_CHARS, content, image_bytes,
+    image_problem,
+};
 use super::{HELD_TIMEOUT, Shared};
 use crate::scope::SOURCES;
 use crate::server::{
@@ -233,6 +236,31 @@ impl Handler {
             }
         }
     }
+
+    /// The host's instructions for `caller`'s session, trimmed: none when
+    /// it has none, an error when they're too long to say.
+    fn host_instructions(&self, caller: &Caller) -> Result<Option<String>, ErrorData> {
+        let Some(own) = self
+            .shared
+            .host
+            .as_ref()
+            .and_then(|h| h.instructions(caller))
+        else {
+            return Ok(None);
+        };
+        let own = own.trim();
+        let chars = own.chars().count();
+        if chars > MAX_INSTRUCTIONS_CHARS {
+            return Err(ErrorData::internal_error(
+                format!(
+                    "the app's MCP instructions are {chars} characters, over the \
+                     {MAX_INSTRUCTIONS_CHARS} allowed: the app must shorten them"
+                ),
+                None,
+            ));
+        }
+        Ok((!own.is_empty()).then(|| own.to_owned()))
+    }
 }
 
 impl ServerHandler for Handler {
@@ -259,11 +287,17 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
-        let result = self.negotiate_initialize(&request)?;
+        let mut result = self.negotiate_initialize(&request)?;
         let key = authed(&context)?;
+        let caller = caller(&key.key, &context);
+        // The app's own, after aspero's (#285).
+        if let Some(own) = self.host_instructions(&caller)? {
+            let ours = result.instructions.take().unwrap_or_default();
+            result.instructions = Some(format!("{ours}\n\n{own}"));
+        }
         // The key and client as they opened it; a call reads its key's
         // scopes as they are then.
-        let session = Session::new(caller(&key.key, &context), self.shared.session_budget_usd)
+        let session = Session::new(caller, self.shared.session_budget_usd)
             .with_raise_hint("ask the user to raise the session budget in the app's settings");
         // Initialized again, the session stays as it was.
         let _ = self.session.set(session);

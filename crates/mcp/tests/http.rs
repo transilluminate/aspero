@@ -84,6 +84,9 @@ struct FakeHost {
     tools: Mutex<Vec<HostTool>>,
     calls: Mutex<Vec<(String, Value, Caller)>>,
     activity: Mutex<Vec<Activity>>,
+    /// Its own instructions, and the scopes of each session asking.
+    instructions: Mutex<Option<String>>,
+    asked: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeHost {
@@ -124,6 +127,11 @@ impl FakeHost {
 impl Host for FakeHost {
     fn tools(&self) -> Vec<HostTool> {
         self.tools.lock().unwrap().clone()
+    }
+
+    fn instructions(&self, caller: &Caller) -> Option<String> {
+        self.asked.lock().unwrap().push(caller.scopes.clone());
+        self.instructions.lock().unwrap().clone()
     }
 
     async fn call(
@@ -2121,4 +2129,87 @@ async fn a_host_tools_images_follow_its_text_within_the_limits() {
         assert!(!logged, "{text} logged");
     }
     assert!(ours.iter().any(|e| e.field("image_bytes") == Some("16")));
+}
+
+/// `initialize`'s instructions, as `token`'s agent is told them.
+async fn told(server: &HttpServer, token: &str) -> String {
+    let mut agent = Agent::new(server.port(), token);
+    let info = agent.initialize().await;
+    info["instructions"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_own_instructions_follow_asperos_for_each_session() {
+    let host = FakeHost::new();
+    let server = start(&host).await;
+    // None, or blank: aspero's alone.
+    let alone = told(&server, FULL).await;
+    assert!(alone.starts_with("aspero finds"), "{alone}");
+    *host.instructions.lock().unwrap() = Some(" \n ".into());
+    assert_eq!(told(&server, FULL).await, alone);
+
+    // Trimmed, after a blank line; asked as each session opens, for its key.
+    *host.instructions.lock().unwrap() = Some("  Start with history_search.\n".into());
+    assert_eq!(
+        told(&server, FULL).await,
+        format!("{alone}\n\nStart with history_search.")
+    );
+    assert_eq!(
+        told(&server, READER).await,
+        format!("{alone}\n\nStart with history_search.")
+    );
+    assert_eq!(
+        host.asked.lock().unwrap().last().unwrap(),
+        &vec![READ.to_owned()]
+    );
+    assert_eq!(host.asked.lock().unwrap().len(), 4);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_instructions_follow_its_own_line_when_only_its_tools_are_served() {
+    let host = FakeHost::new();
+    *host.instructions.lock().unwrap() = Some("Start with history_search.".into());
+    let mut config = config(free_port());
+    config.engine_tools = false;
+    let server = start_with(config, Some(host), Arc::new(MemoryLedger::default()))
+        .await
+        .unwrap();
+    assert_eq!(
+        told(&server, READER).await,
+        "Tools provided by the app that embeds aspero.\n\nStart with history_search."
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn instructions_too_long_to_say_open_no_session() {
+    let host = FakeHost::new();
+    let server = start(&host).await;
+    // At the limit, said; past it, the session isn't opened and the error
+    // says why.
+    let limit = aspero_mcp::http::MAX_INSTRUCTIONS_CHARS;
+    *host.instructions.lock().unwrap() = Some("é".repeat(limit));
+    assert!(told(&server, FULL).await.ends_with(&"é".repeat(limit)));
+    *host.instructions.lock().unwrap() = Some("é".repeat(limit + 1));
+    let mut agent = Agent::new(server.port(), FULL);
+    let (_, answer) = agent
+        .request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test-agent", "version": "1.0"},
+            }),
+        )
+        .await;
+    let answer = answer.unwrap();
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert_eq!(
+        message,
+        "the app's MCP instructions are 2001 characters, over the 2000 allowed: the app must \
+         shorten them"
+    );
+    assert!(answer.get("result").is_none(), "{answer}");
+    server.stop().await;
 }

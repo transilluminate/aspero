@@ -3,6 +3,17 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- MCP over HTTP: an app's own instructions, said after aspero's when a
+  session initializes (#285): what its tools are and where to start.
+  `Host::instructions(caller)`, asked for each session's key, defaults
+  to none; trimmed, at most 2,000 characters, else `initialize` answers
+  an error naming the limit. FFI: `McpHost.instructions(caller:) ->
+  String?`, a new requirement of the protocol.
+
 ## 0.47.0
 
 Added:

@@ -253,6 +253,15 @@ pub trait McpHost: Send + Sync {
     /// The app's tools: asked at start and on `hostToolsChanged()`.
     fn tools(&self) -> Vec<HostTool>;
 
+    /// The app's own instructions for the agent opening a session: what
+    /// its tools are, how they fit with aspero's, where to start. Said
+    /// after aspero's in `initialize`'s instructions. Asked as each session
+    /// opens, for its `caller` (its key's scopes), so they can follow the
+    /// tools the app offers now. `nil` or blank: aspero's alone. Plain
+    /// text, at most 2,000 characters: longer, and the session isn't opened
+    /// (`initialize` answers an error saying so). Return quickly.
+    fn instructions(&self, caller: McpCaller) -> Option<String>;
+
     /// Calls the tool `name` with `arguments` (a JSON object, with its
     /// schema's required fields) for `caller`, whose key has the tool's
     /// scope. Abandoned after 30 seconds, when the agent gets an error.
@@ -394,6 +403,16 @@ impl From<StartError> for McpError {
     }
 }
 
+impl From<Caller> for McpCaller {
+    fn from(caller: Caller) -> Self {
+        McpCaller {
+            key_id: caller.key_id.unwrap_or_default(),
+            key_name: caller.key_name.unwrap_or_default(),
+            scopes: caller.scopes,
+        }
+    }
+}
+
 /// The app's [`McpHost`] and [`McpHoldings`], either or both, as the
 /// server's host.
 struct ForeignHost {
@@ -423,6 +442,10 @@ impl http::Host for ForeignHost {
             .collect()
     }
 
+    fn instructions(&self, caller: &Caller) -> Option<String> {
+        self.host.as_ref()?.instructions(caller.clone().into())
+    }
+
     async fn call(
         &self,
         name: String,
@@ -433,12 +456,7 @@ impl http::Host for ForeignHost {
         let Some(host) = &self.host else {
             return Err(http::HostError::Failed(format!("no tool named {name:?}")));
         };
-        let caller = McpCaller {
-            key_id: caller.key_id.unwrap_or_default(),
-            key_name: caller.key_name.unwrap_or_default(),
-            scopes: caller.scopes,
-        };
-        match host.call(name, arguments, caller).await {
+        match host.call(name, arguments, caller.into()).await {
             Ok(r) => Ok(r.into()),
             Err(e) => Err(match e {
                 HostToolError::InvalidArguments { message } => {
@@ -695,6 +713,24 @@ mod tests {
         assert_eq!(debugged, "HostToolImage { bytes: 64, kind: Png }");
     }
 
+    /// The instructions' limit its docs give is aspero-mcp's.
+    #[test]
+    fn the_instructions_limit_is_aspero_mcps() {
+        let source = include_str!("mcp.rs");
+        let doc: String = source
+            .split_once("fn tools(&self) -> Vec<HostTool>;")
+            .and_then(|(_, rest)| rest.split_once("fn instructions"))
+            .expect("McpHost's instructions")
+            .0
+            .lines()
+            .map(|l| l.trim().trim_start_matches("///").trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let n = http::MAX_INSTRUCTIONS_CHARS;
+        let limit = format!("at most {},{:03} characters", n / 1000, n % 1000);
+        assert!(doc.contains(&limit), "{limit}: {doc}");
+    }
+
     /// An activity says it only estimated unless set: an app's existing
     /// `McpActivity(…)` calls are unchanged.
     #[test]
@@ -733,6 +769,7 @@ mod tests {
         };
         assert_eq!(given.held(works()).await, Some(vec![true, false]));
         assert!(given.tools().is_empty());
+        assert_eq!(given.instructions(&Caller::default()), None);
         let none = ForeignHost {
             host: None,
             holdings: None,

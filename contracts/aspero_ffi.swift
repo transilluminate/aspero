@@ -2031,6 +2031,17 @@ public protocol McpHost: AnyObject, Sendable {
     func tools()  -> [HostTool]
     
     /**
+     * The app's own instructions for the agent opening a session: what
+     * its tools are, how they fit with aspero's, where to start. Said
+     * after aspero's in `initialize`'s instructions. Asked as each session
+     * opens, for its `caller` (its key's scopes), so they can follow the
+     * tools the app offers now. `nil` or blank: aspero's alone. Plain
+     * text, at most 2,000 characters: longer, and the session isn't opened
+     * (`initialize` answers an error saying so). Return quickly.
+     */
+    func instructions(caller: McpCaller)  -> String?
+    
+    /**
      * Calls the tool `name` with `arguments` (a JSON object, with its
      * schema's required fields) for `caller`, whose key has the tool's
      * scope. Abandoned after 30 seconds, when the agent gets an error.
@@ -2113,6 +2124,25 @@ open func tools() -> [HostTool]  {
 }
     
     /**
+     * The app's own instructions for the agent opening a session: what
+     * its tools are, how they fit with aspero's, where to start. Said
+     * after aspero's in `initialize`'s instructions. Asked as each session
+     * opens, for its `caller` (its key's scopes), so they can follow the
+     * tools the app offers now. `nil` or blank: aspero's alone. Plain
+     * text, at most 2,000 characters: longer, and the session isn't opened
+     * (`initialize` answers an error saying so). Return quickly.
+     */
+open func instructions(caller: McpCaller) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_mcphost_instructions(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMcpCaller_lower(caller),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Calls the tool `name` with `arguments` (a JSON object, with its
      * schema's required fields) for `caller`, whose key has the tool's
      * scope. Abandoned after 30 seconds, when the agent gets an error.
@@ -2190,6 +2220,30 @@ fileprivate struct UniffiCallbackInterfaceMcpHost {
 
             
             let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceTypeHostTool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        instructions: { (
+            uniffiHandle: UInt64,
+            caller: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeMcpHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.instructions(
+                     caller: try FfiConverterTypeMcpCaller_lift(caller)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
@@ -16913,10 +16967,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_mcphost_tools() != 33497) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_mcphost_call() != 51480) {
+    if (uniffi_aspero_ffi_checksum_method_mcphost_instructions() != 46373) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_mcphost_activity() != 50185) {
+    if (uniffi_aspero_ffi_checksum_method_mcphost_call() != 29328) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_mcphost_activity() != 57160) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpserver_host_tools_changed() != 14329) {

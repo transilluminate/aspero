@@ -653,6 +653,17 @@ so free; abandoned after its wait (below), when nothing is marked. A host that d
 say (the default), stdio and the CLI change nothing. Activity's
 `estimate_only` (#211) says an `analyse` call only estimated.
 
+**The host's instructions** (#285). An app serving families of its own
+tools can say what they are and where to start: `Host::instructions`
+(over FFI, `McpHost.instructions`, a new requirement of the protocol) is
+asked as each session initializes, for its caller, so it can follow the
+tools offered now and the key's scopes. Trimmed, it's said after aspero's
+own instructions (or after the line for an app serving only its tools),
+past a blank line; `None` or blank says nothing more. Past 2,000
+characters it would crowd the client's context, so `initialize` answers
+an error naming the limit and no session opens, as a host tool breaking
+the rules fails the start.
+
 **Images** (#223). A host tool's result may carry images
 (`HostOutput.images`; over FFI `HostToolResult.images`, PNG or JPEG by an
 enum, so the types allowed are the contract): a page as it's drawn, a

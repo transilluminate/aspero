@@ -181,6 +181,14 @@ fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool
     };
     a.work.cited_by_count = count;
     b.work.cited_by_count = count;
+    // OpenAlex's count of the works it cites where its count of citations
+    // is the one kept, else the larger.
+    let cites = match (a.work.references_count, b.work.references_count, counts) {
+        (Some(n), _, (true, _)) | (_, Some(n), (_, true)) => Some(n),
+        (x, y, _) => x.max(y),
+    };
+    a.work.references_count = cites;
+    b.work.references_count = cites;
     if authored_by_another(a, b) {
         written_as(a, b);
     } else if authored_by_another(b, a) {
@@ -916,6 +924,26 @@ mod tests {
             assert_eq!(c.record.source.as_str(), "crossref", "{order:?}");
             assert_eq!(c.record.work.cited_by_count, Some(3400), "{order:?}");
         }
+    }
+
+    #[test]
+    fn the_count_of_works_cited_follows_the_count_of_citations() {
+        // OpenAlex's, when its count of citations is kept (#282)…
+        let mut a = plasticenta("crossref", &[DOI], "2021-01", Some(3339), None);
+        let mut b = plasticenta("openalex", &[DOI], "2021-01", Some(3400), None);
+        a.work.references_count = Some(80);
+        b.work.references_count = Some(62);
+        merged_values(&mut a, &mut b, (false, true));
+        assert_eq!(
+            (a.work.references_count, b.work.references_count),
+            (Some(62), Some(62))
+        );
+        // …else the larger, or the one known.
+        let mut a = plasticenta("crossref", &[DOI], "2021-01", Some(3339), None);
+        let mut b = plasticenta("europepmc", &[DOI], "2021-01", None, None);
+        a.work.references_count = Some(80);
+        merged_values(&mut a, &mut b, (false, false));
+        assert_eq!(b.work.references_count, Some(80));
     }
 
     #[test]

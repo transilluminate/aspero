@@ -63,6 +63,11 @@ pub struct CslItem {
     #[serde(rename = "abstract")]
     pub abstract_text: Option<String>,
     pub is_referenced_by_count: Option<u64>,
+    /// How many references Crossref holds for it. Its API also says it as
+    /// `references-count`, beside this (so not an alias: serde would read
+    /// the two as one field given twice).
+    pub reference_count: Option<u64>,
+    pub references_count: Option<u64>,
     /// Crossref-registered DOIs carry their notices here (see
     /// [`CrossrefUpdate`]).
     #[serde(deserialize_with = "null_default")]
@@ -400,6 +405,10 @@ impl CslItem {
                 .filter(|a| !a.is_empty()),
             url: self.url.clone(),
             cited_by_count: self.is_referenced_by_count,
+            references_count: self
+                .reference_count
+                .or(self.references_count)
+                .filter(|&n| n > 0),
             notices: self
                 .updated_by
                 .iter()
@@ -439,7 +448,8 @@ mod tests {
             "issued": {"date-parts": [[2015, 5, 27]]},
             "published-print": {"date-parts": [[2015, 5, 28]]},
             "volume": "521", "page": "436-444",
-            "is-referenced-by-count": 79265
+            "is-referenced-by-count": 79265,
+            "reference-count": 103
         }))
         .to_work();
         assert_eq!(w.work_type, Some(WorkType::JournalArticle));
@@ -447,6 +457,14 @@ mod tests {
         assert_eq!(w.issued_print.unwrap().to_string(), "2015-05-28");
         assert_eq!(w.authors[0].display_name().as_deref(), Some("Yann LeCun"));
         assert_eq!(w.cited_by_count, Some(79265));
+        assert_eq!(w.references_count, Some(103));
+        // Its other name; 0, no references deposited, reads as unknown.
+        let count = |v| item(v).to_work().references_count;
+        assert_eq!(count(serde_json::json!({"references-count": 7})), Some(7));
+        assert_eq!(count(serde_json::json!({"reference-count": 0})), None);
+        // Crossref gives both.
+        let both = serde_json::json!({"reference-count": 5, "references-count": 5});
+        assert_eq!(count(both), Some(5));
     }
 
     #[test]

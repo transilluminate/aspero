@@ -9686,6 +9686,13 @@ public struct Work: Equatable, Hashable {
      * a full lookup reads both.
      */
     public var issuedPrint: String?
+    /**
+     * How many works it cites, as the source counts them (OpenAlex's or
+     * Crossref's count of its references). `nil` where no source says, or
+     * says 0: a work whose references weren't deposited reads the same as
+     * one citing nothing.
+     */
+    public var referencesCount: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9735,7 +9742,13 @@ public struct Work: Equatable, Hashable {
          * earliest date (usually online first), and sometimes in the next
          * year. Known only where Crossref's or Europe PMC's record was read:
          * a full lookup reads both.
-         */issuedPrint: String? = nil) {
+         */issuedPrint: String? = nil, 
+        /**
+         * How many works it cites, as the source counts them (OpenAlex's or
+         * Crossref's count of its references). `nil` where no source says, or
+         * says 0: a work whose references weren't deposited reads the same as
+         * one citing nothing.
+         */referencesCount: UInt64? = nil) {
         self.source = source
         self.ids = ids
         self.canonicalId = canonicalId
@@ -9760,6 +9773,7 @@ public struct Work: Equatable, Hashable {
         self.accessed = accessed
         self.language = language
         self.issuedPrint = issuedPrint
+        self.referencesCount = referencesCount
     }
 
     
@@ -9801,7 +9815,8 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
                 json: FfiConverterString.read(from: &buf), 
                 accessed: FfiConverterOptionString.read(from: &buf), 
                 language: FfiConverterOptionString.read(from: &buf), 
-                issuedPrint: FfiConverterOptionString.read(from: &buf)
+                issuedPrint: FfiConverterOptionString.read(from: &buf), 
+                referencesCount: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -9830,6 +9845,7 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.accessed, into: &buf)
         FfiConverterOptionString.write(value.language, into: &buf)
         FfiConverterOptionString.write(value.issuedPrint, into: &buf)
+        FfiConverterOptionUInt64.write(value.referencesCount, into: &buf)
     }
 }
 

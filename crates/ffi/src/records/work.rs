@@ -78,6 +78,12 @@ pub struct Work {
     /// a full lookup reads both.
     #[uniffi(default = None)]
     pub issued_print: Option<String>,
+    /// How many works it cites, as the source counts them (OpenAlex's or
+    /// Crossref's count of its references). `nil` where no source says, or
+    /// says 0: a work whose references weren't deposited reads the same as
+    /// one citing nothing.
+    #[uniffi(default = None)]
+    pub references_count: Option<u64>,
 }
 
 impl Work {
@@ -122,6 +128,7 @@ impl Work {
             accessed: w.accessed.map(|d| d.to_string()),
             language: w.language.clone(),
             issued_print: w.issued_print.map(|d| d.to_string()),
+            references_count: w.references_count,
         }
     }
 

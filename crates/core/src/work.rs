@@ -52,6 +52,12 @@ pub struct Work {
     /// As counted by the providing source; counts differ between sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cited_by_count: Option<u64>,
+    /// How many works it cites, as the source counts them (OpenAlex's
+    /// `referenced_works_count`, Crossref's `reference-count`). None where
+    /// the source gives 0: a work whose references weren't deposited reads
+    /// the same as one citing nothing, and those are rare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references_count: Option<u64>,
     /// Retractions, corrections and other editorial notices about the work.
     ///
     /// Stored as `updates`, its name before 0.35, so caches written by

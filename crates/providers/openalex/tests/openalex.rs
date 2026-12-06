@@ -93,6 +93,8 @@ fn single_doi_lookup_uses_free_endpoint_and_maps_the_work() {
     assert_eq!(first.display_name().as_deref(), Some("Yann LeCun"));
     assert_eq!(first.orcid.as_deref(), Some("0000-0002-1992-2684"));
     assert!(w.cited_by_count.unwrap() > 80_000);
+    // How many works it cites (#282).
+    assert_eq!(w.references_count, Some(62));
     assert_eq!(record.fields, FieldSet::ALL);
     assert_eq!(record.fetched_at, FIXTURE_TIME);
     assert!(record.raw.body.contains("https://openalex.org/W2919115771"));
@@ -1189,6 +1191,8 @@ fn works_without_listed_references_have_unknown_references() {
     let record = resp.value[0].record.as_ref().unwrap();
     assert!(record.raw.body.contains(r#""referenced_works":[]"#));
     assert_eq!(record.references, None);
+    // Its count of 0 reads as unknown too (#282).
+    assert_eq!(record.work.references_count, None);
 }
 
 /// The check of a hundred works for retractions: an id filter with

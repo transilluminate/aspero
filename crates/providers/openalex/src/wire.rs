@@ -39,6 +39,9 @@ pub(crate) struct WireWork {
     biblio: WireBiblio,
     abstract_inverted_index: Option<BTreeMap<String, Vec<usize>>>,
     cited_by_count: Option<u64>,
+    /// 0 for a work OpenAlex has no references for, as for one citing
+    /// nothing ([`Self::references`]): read as unknown.
+    referenced_works_count: Option<u64>,
     /// From Retraction Watch; OpenAlex gives no notice details.
     #[serde(deserialize_with = "null_default")]
     is_retracted: bool,
@@ -273,6 +276,7 @@ impl WireWork {
             .as_ref()
             .and_then(|l| l.landing_page_url.clone());
         work.cited_by_count = self.cited_by_count;
+        work.references_count = self.referenced_works_count.filter(|&n| n > 0);
         work.open_access = self.open_access();
         if self.is_retracted {
             let mut retraction = Notice::new(NoticeKind::Retraction);

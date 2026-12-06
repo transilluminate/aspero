@@ -5,6 +5,14 @@ and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
 ## Unreleased
 
+Added:
+
+- `references_count`: how many works a work cites, from OpenAlex's
+  `referenced_works_count` and Crossref's `reference-count` (#282). A
+  count of 0, often no list deposited, reads as unknown. In full JSON
+  and the FFI's `Work.referencesCount` (last, defaulting to nil); a
+  record cached before this has none until it's fetched again.
+
 Fixed:
 
 - A title followed by a bare year ("deep learning 2015") no longer

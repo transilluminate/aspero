@@ -565,6 +565,15 @@ impl Accumulator<'_> {
         }
     }
 
+    /// The report so far, contested and ranked as [`finish`](Self::finish)
+    /// leaves it.
+    pub(super) fn so_far(&self) -> ResolveReport {
+        let mut report = self.report.clone();
+        contest(&mut report.candidates, self.claim);
+        report.chosen_by_site = rank(&mut report.candidates, self.claim);
+        report
+    }
+
     pub(super) fn finish(mut self) -> ResolveReport {
         contest(&mut self.report.candidates, self.claim);
         self.report.chosen_by_site = rank(&mut self.report.candidates, self.claim);

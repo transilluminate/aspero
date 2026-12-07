@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aspero_engine as engine;
 use aspero_json::InputClaim;
 
-use super::{Candidate, Claim, Failure, count};
+use super::{Candidate, Claim, Failure, Verification, count};
 use crate::VerifyProgress;
 
 /// One step at one source, for one claim.
@@ -69,6 +69,10 @@ pub(crate) struct Relay {
     pub(crate) to: Arc<dyn VerifyProgress>,
     /// The call's position of each claim the engine verifies.
     pub(crate) positions: Vec<usize>,
+    /// The call's claims and whether it wants every field, for a
+    /// provisional verification.
+    pub(crate) claims: Arc<Vec<InputClaim>>,
+    pub(crate) full: bool,
 }
 
 impl Relay {
@@ -91,5 +95,17 @@ impl engine::Progress for Relay {
         let candidates = candidates.iter().map(Candidate::from).collect();
         self.to
             .on_candidates(count(self.positions[index]), candidates);
+    }
+
+    fn provisional(
+        &self,
+        index: usize,
+        verification: &engine::Verification,
+        waiting: &[aspero_core::ProviderId],
+    ) {
+        let i = self.positions[index];
+        let verification = Verification::new(i, &self.claims[i], verification, self.full);
+        let waiting = waiting.iter().map(ToString::to_string).collect();
+        self.to.on_provisional(count(i), verification, waiting);
     }
 }

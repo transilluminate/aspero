@@ -3,6 +3,20 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- Verify progress: a provisional verdict (#278). When every source
+  searched but one has answered and the search goes on, the verification
+  it would get if that one never answered is said once, with the source
+  still out: the verdict a slow source holds up can be shown at once,
+  and the result still follows. Measured on the red-team tape first:
+  dropping a late source instead would change about 1 in 18 of the
+  verdicts it holds. Engine: `Progress::provisional` (a default no-op).
+  FFI: `VerifyProgress.onProvisional(index:verification:waiting:)`, a new
+  requirement of the protocol.
+
 ## 0.48.0
 
 Added:

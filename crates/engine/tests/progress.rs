@@ -11,7 +11,9 @@ use aspero_core::{
     Capabilities, Claim, Error, Page, Provider, ProviderId, ResiliencePolicy, Response, Result,
     SearchQuery,
 };
-use aspero_engine::{Candidate, Engine, Progress, SourceState, SourceStep, SqliteCache};
+use aspero_engine::{
+    Candidate, Engine, Progress, SourceState, SourceStep, SqliteCache, Verification,
+};
 use async_trait::async_trait;
 use common::*;
 use futures::StreamExt;
@@ -57,6 +59,15 @@ impl Progress for Log {
     fn candidates(&self, index: usize, candidates: &[Candidate]) {
         let ids: Vec<String> = candidates.iter().map(|c| c.ids[0].to_string()).collect();
         self.push(format!("{index} candidates {}", ids.join(" ")));
+    }
+
+    fn provisional(&self, index: usize, v: &Verification, waiting: &[ProviderId]) {
+        let waiting: Vec<String> = waiting.iter().map(ToString::to_string).collect();
+        self.push(format!(
+            "{index} provisional {} waiting {}",
+            v.verdict.as_str(),
+            waiting.join(" ")
+        ));
     }
 }
 
@@ -252,4 +263,70 @@ async fn without_progress_nothing_is_said() {
         .await;
     assert_eq!(plain[0].1.verdict, followed[0].1.verdict);
     assert!(!log.lines().is_empty());
+}
+
+/// "Deep learning" as Nature printed it, cited without its DOI: found only
+/// by searching, verified once a second source sees it.
+fn nature_by_text() -> Claim {
+    Claim::from_text("LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-444.")
+}
+
+/// A keyword source holding "Deep learning", its searches taking `delay`.
+fn searcher(id: &'static str, delay: Duration) -> Arc<Scripted> {
+    Arc::new(
+        Scripted::new(id)
+            .keyword()
+            .slow(delay)
+            .with(vec![deep_learning()]),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_one_source_left_the_verdict_so_far_is_said_once_before_the_result() {
+    // Seen by one source until the slow one answers: what it would be
+    // without that one is said while it's out (here as it ends, verified:
+    // the search stops early only on a second source's sighting).
+    let slow = engine(vec![
+        searcher("openalex", Duration::ZERO),
+        Arc::new(Scripted::new("datacite").keyword()),
+        searcher("europepmc", Duration::from_secs(6)),
+    ]);
+    let lines = verify(&slow, &[nature_by_text()]).await.of(0);
+    let provisional: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("provisional"))
+        .collect();
+    assert_eq!(
+        provisional,
+        ["provisional verified waiting europepmc"],
+        "{lines:#?}"
+    );
+    let at = |p: &str| lines.iter().position(|l| l.starts_with(p)).unwrap();
+    // Before the late source answers, which still counts: the result follows.
+    assert!(
+        at("provisional") < at("source europepmc search answered"),
+        "{lines:#?}"
+    );
+    assert_eq!(lines.last().unwrap(), "result", "{lines:#?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_provisional_once_verified_or_where_one_source_alone_is_searched() {
+    // Verified by the second source to see it, the third still out.
+    let quick = engine(vec![
+        searcher("openalex", Duration::ZERO),
+        searcher("datacite", Duration::from_millis(100)),
+        searcher("europepmc", Duration::from_secs(6)),
+    ]);
+    let lines = verify(&quick, &[nature_by_text()]).await.of(0);
+    assert!(
+        !lines.iter().any(|l| l.starts_with("provisional")),
+        "{lines:#?}"
+    );
+    let alone = engine(vec![searcher("openalex", Duration::from_secs(1))]);
+    let lines = verify(&alone, &[nature_by_text()]).await.of(0);
+    assert!(
+        !lines.iter().any(|l| l.starts_with("provisional")),
+        "{lines:#?}"
+    );
 }

@@ -2882,6 +2882,17 @@ public protocol VerifyProgress: AnyObject, Sendable {
      */
     func onCandidates(index: UInt32, candidates: [Candidate]) 
     
+    /**
+     * The claim at `index`'s verdict so far, at most once: when every
+     * source searched but those `waiting` (their ids, as
+     * `SourceStep.provider`) has answered and the search goes on, the
+     * `Verification` it would get if they never answered. Its result
+     * still follows, always, the same or not: only that settles it. Not
+     * for a claim settled before its searches end (an identifier's lookup,
+     * a work two sources have seen), nor where one source alone searches.
+     */
+    func onProvisional(index: UInt32, verification: Verification, waiting: [String]) 
+    
 }
 /**
  * Follows each claim while it's verified, for showing the work as it
@@ -2983,6 +2994,26 @@ open func onCandidates(index: UInt32, candidates: [Candidate])  {try! rustCall()
 }
 }
     
+    /**
+     * The claim at `index`'s verdict so far, at most once: when every
+     * source searched but those `waiting` (their ids, as
+     * `SourceStep.provider`) has answered and the search goes on, the
+     * `Verification` it would get if they never answered. Its result
+     * still follows, always, the same or not: only that settles it. Not
+     * for a claim settled before its searches end (an identifier's lookup,
+     * a work two sources have seen), nor where one source alone searches.
+     */
+open func onProvisional(index: UInt32, verification: Verification, waiting: [String])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifyprogress_on_provisional(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterTypeVerification_lower(verification),
+        FfiConverterSequenceString.lower(waiting),uniffiCallStatus
+    )
+}
+}
+    
 
     
 }
@@ -3078,6 +3109,34 @@ fileprivate struct UniffiCallbackInterfaceVerifyProgress {
                 return uniffiObj.onCandidates(
                      index: try FfiConverterUInt32.lift(index),
                      candidates: try FfiConverterSequenceTypeCandidate.lift(candidates)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onProvisional: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            verification: RustBuffer,
+            waiting: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyProgress.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onProvisional(
+                     index: try FfiConverterUInt32.lift(index),
+                     verification: try FfiConverterTypeVerification_lift(verification),
+                     waiting: try FfiConverterSequenceString.lift(waiting)
                 )
             }
 
@@ -16959,6 +17018,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_candidates() != 18414) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_provisional() != 21206) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpholdings_held() != 63198) {

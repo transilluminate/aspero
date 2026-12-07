@@ -20,6 +20,7 @@ use aspero_core::{Error, ProviderId, WorkId};
 use crate::lock;
 use crate::observe::op;
 use crate::resolve::Candidate;
+use crate::verdict::Verification;
 
 /// Receives a batch's progress, claim by claim. Called on the engine's
 /// tasks while they work: return quickly, and never call back into the
@@ -31,6 +32,16 @@ pub trait Progress: Send + Sync {
     /// The claim's candidates so far, most confident first, after each
     /// answer that changes them.
     fn candidates(&self, index: usize, candidates: &[Candidate]);
+
+    /// The claim's verdict so far, at most once: when every source
+    /// searched but those `waiting` has answered and the search goes on
+    /// (it stops early only once a work is seen by two sources), the
+    /// verification as it would be if they never answered (#278). Its
+    /// result still follows, whether the same or not. Ignored unless
+    /// overridden.
+    fn provisional(&self, index: usize, verification: &Verification, waiting: &[ProviderId]) {
+        let _ = (index, verification, waiting);
+    }
 }
 
 /// One step at one source.
@@ -169,4 +180,11 @@ pub(crate) fn candidates(candidates: &[Candidate]) {
         *said = now;
     }
     scope.sink.candidates(scope.index, candidates);
+}
+
+/// Says the claim's verdict so far, waiting on `waiting`.
+pub(crate) fn provisional(verification: &Verification, waiting: &[ProviderId]) {
+    if let Some(scope) = open() {
+        scope.sink.provisional(scope.index, verification, waiting);
+    }
 }

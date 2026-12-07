@@ -676,6 +676,17 @@ impl aspero_ffi::VerifyProgress for Heard {
     fn on_candidates(&self, index: u32, candidates: Vec<aspero_ffi::records::Candidate>) {
         self.push(format!("{index} candidates {}", candidates.len()));
     }
+    fn on_provisional(
+        &self,
+        index: u32,
+        verification: aspero_ffi::records::Verification,
+        waiting: Vec<String>,
+    ) {
+        self.push(format!(
+            "{index} provisional {:?} {} waiting {waiting:?}",
+            verification.verdict, verification.index
+        ));
+    }
 }
 
 impl aspero_ffi::VerifyListener for Heard {

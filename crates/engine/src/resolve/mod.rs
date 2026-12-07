@@ -147,7 +147,7 @@ impl Engine {
     /// Gathers and scores every candidate for `claim`. `limit` caps results
     /// per provider search.
     pub async fn resolve(&self, claim: &Claim, limit: u32) -> ResolveReport {
-        let work = Box::pin(self.gather(claim, limit, false));
+        let work = Box::pin(self.gather(claim, limit, None));
         let input = || format!("{claim:?}");
         self.observed("resolve", 1, input, work, crate::observe::never_fails)
             .await
@@ -181,7 +181,13 @@ impl Engine {
                 wide.ids.push(a.alternative.clone());
             }
         }
-        let mut report = self.gather(&wide, limit, true).await;
+        let report = self.gather(&wide, limit, Some(claim)).await;
+        self.judged(claim, report).await
+    }
+
+    /// `report` judged for `claim`: its alternative readings settled,
+    /// retraction notices detailed, a book's edition checked.
+    pub(super) async fn judged(&self, claim: &Claim, mut report: ResolveReport) -> Verification {
         let settled = settle_alternatives(claim, &mut report);
         // Rescored against the reading settled on.
         progress::candidates(&report.candidates);

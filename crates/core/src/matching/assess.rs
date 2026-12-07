@@ -160,7 +160,8 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
         // ("Pakistan Country Economic Memorandum: From Swimming in Sand …"
         // for the World Bank Group's "From Swimming in Sand …", wild-6
         // #600) is no byline of others, unless it names people.
-        let body_found = title_span.as_ref().is_some_and(|s| !s.is_empty())
+        let spanned = title_span.as_ref().is_some_and(|s| !s.is_empty());
+        let body_found = spanned
             && work
                 .authors
                 .iter()
@@ -172,7 +173,10 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
                         byline_strangers(&b, &work.authors, work.container_title.as_deref())
                     }))
         };
-        match text.author_coverage(&families) {
+        // A name that is all its record's title is sought outside it (#289).
+        let own_name = spanned && authors::self_titled(work_title.as_deref(), &families);
+        let outside = own_name.then(|| Normalised::new(&outside_title()));
+        match outside.as_ref().unwrap_or(text).author_coverage(&families) {
             0.0 if group_byline || !others() => FieldCheck::UNKNOWN,
             coverage => FieldCheck::scored(coverage),
         }

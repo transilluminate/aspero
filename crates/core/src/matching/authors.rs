@@ -1,6 +1,6 @@
 //! Author names: family names from records and from claims.
 
-use super::text::{STOPWORDS, normalise, spanned_words, words};
+use super::text::{STOPWORDS, content_words, normalise, spanned_words, words};
 use crate::publication::{is_month, journal_word, significant};
 use crate::work::{Person, is_body_word, is_particle};
 
@@ -205,6 +205,19 @@ fn shortened(name: &str, parts: &[&str], authors: &[Person]) -> bool {
                 parts.iter().any(|w| near(w, &family))
             }) && p.initials().is_some_and(|i| i.starts_with(initial))
         })
+}
+
+/// Whether a record is titled only by its authors' names ("nothing", by
+/// Nothing): that name, found inside the title found in a reference ("A
+/// study of nothing at all", #289), is the title's word, not a byline's.
+/// Any other title may hold its author's name as a byline would ("Mayes'
+/// Midwifery", "Averroes on Plato's Republic").
+pub(super) fn self_titled(title: Option<&str>, families: &[String]) -> bool {
+    title.is_some_and(|t| {
+        content_words(t)
+            .iter()
+            .all(|w| families.iter().any(|f| words(f).contains(w)))
+    })
 }
 
 /// Whether a record's byline is a study's group alone ("The EINSTEIN–PE

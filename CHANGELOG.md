@@ -3,6 +3,16 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.49.1
+
+Fixed:
+
+- A made-up reference was plausible for a record titled by its author's
+  name alone (#289): "A study of nothing at all…" for "nothing", by
+  Nothing, the one word counted as both title and author. A name that is
+  all its record's title now counts as the author only outside the title
+  the reference was found to give.
+
 ## 0.49.0
 
 Added:

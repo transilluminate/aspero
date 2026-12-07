@@ -204,6 +204,26 @@ fn a_longer_title_holding_only_the_texts_two_words_is_not_enough() {
 }
 
 #[test]
+fn an_author_named_only_by_a_word_of_the_title_found_is_no_byline() {
+    // #289: a made-up citation made Zenodo's "nothing", by Nothing,
+    // plausible: its title and its author each the same word of the text.
+    let claim = Claim::from_text(
+        "Smith J. A study of nothing at all in particular. J Imaginary Res. 2019;12:1-9.",
+    );
+    let nothing = record(&[], "nothing", &["Nothing"], 2019);
+    let a = assess(&claim, &nothing);
+    assert!(a.confidence < PLAUSIBLE, "{a:?}");
+    assert_ne!(a.authors.agreement, Agreement::Match, "{a:?}");
+    // A name in the byline still counts, though the title holds it too.
+    let claim = Claim::from_text("Darwin C. The life of Darwin. 1887.");
+    let life = record(&[], "The life of Darwin", &["Darwin"], 1887);
+    assert_eq!(assess(&claim, &life).authors.agreement, Agreement::Match);
+    // And a title that is the name, its byline the name again.
+    let claim = Claim::from_text("Nothing. Nothing. Zenodo. 2019.");
+    assert_eq!(assess(&claim, &nothing).authors.agreement, Agreement::Match);
+}
+
+#[test]
 fn a_short_title_inside_text_is_not_enough() {
     // Dogfood: a one-word encyclopedia entry inside a chat message.
     let entry = record(&[], "Aspero", &[], 2012);

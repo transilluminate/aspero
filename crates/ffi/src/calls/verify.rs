@@ -98,7 +98,8 @@ async fn verify_all(
     progress: Option<Arc<dyn VerifyProgress>>,
     mut each: impl FnMut(Verification),
 ) -> Vec<ProviderUsage> {
-    let claims: Vec<InputClaim> = claims.into_iter().map(ClaimRecord::into_input).collect();
+    let claims: Arc<Vec<InputClaim>> =
+        Arc::new(claims.into_iter().map(ClaimRecord::into_input).collect());
     let (positions, valid) = InputClaim::valid(&claims);
     for (i, claim) in claims.iter().enumerate() {
         if let Err(e) = &claim.claim {
@@ -109,6 +110,8 @@ async fn verify_all(
         let relay = Relay {
             to,
             positions: positions.clone(),
+            claims: claims.clone(),
+            full,
         };
         for &i in &positions {
             relay.read(i, &claims[i]);

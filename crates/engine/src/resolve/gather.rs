@@ -22,12 +22,17 @@ const PLACE_LIMIT: u32 = 25;
 const PREFIX_SEARCHER: &str = "crossref";
 
 impl Engine {
+    /// The candidates for `claim`. When `verifying` (the claim as given,
+    /// before its alternative readings were added), stops once one
+    /// verifies, and says the verdict so far when one source is left
+    /// ([`Progress::provisional`](crate::Progress::provisional)).
     pub(super) async fn gather(
         &self,
         claim: &Claim,
         limit: u32,
-        stop_when_verified: bool,
+        verifying: Option<&Claim>,
     ) -> ResolveReport {
+        let stop_when_verified = verifying.is_some();
         let mut acc = Accumulator {
             claim,
             report: ResolveReport::default(),
@@ -181,6 +186,8 @@ impl Engine {
             .collect();
         let before = acc.report.clone();
         let mut answers: Vec<Option<Result<SearchReport, EngineError>>> = vec![None; jobs.len()];
+        let asked = distinct_providers(jobs.iter().map(|(p, _, _)| p));
+        let mut provisional = verifying.filter(|_| asked.len() > 1);
         while let Some((i, result)) = pending.next().await {
             answers[i] = Some(result);
             acc.report = before.clone();
@@ -193,6 +200,23 @@ impl Engine {
             if done(&acc) {
                 crate::observe::drop_for(crate::observe::Why::Done, pending);
                 break;
+            }
+            // One source left, and someone to tell: the verdict if it never
+            // answered, once (#278).
+            if let Some(given) = provisional
+                && crate::progress::listening()
+            {
+                let out = distinct_providers(
+                    jobs.iter()
+                        .zip(&answers)
+                        .filter(|(_, a)| a.is_none())
+                        .map(|((p, _, _), _)| p),
+                );
+                if let [last] = out[..] {
+                    provisional = None;
+                    let v = self.judged(given, acc.so_far()).await;
+                    crate::progress::provisional(&v, std::slice::from_ref(last));
+                }
             }
         }
         acc.finish()
@@ -228,6 +252,17 @@ impl Engine {
             .map(|p| p.id())
             .collect()
     }
+}
+
+/// Each provider once, in order.
+fn distinct_providers<'a>(providers: impl Iterator<Item = &'a ProviderId>) -> Vec<&'a ProviderId> {
+    let mut out: Vec<&ProviderId> = Vec::new();
+    for p in providers {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// `titles`, the runs a matcher's hits share with `text` (distinct, in hit

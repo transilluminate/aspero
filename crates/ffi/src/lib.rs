@@ -69,6 +69,14 @@ pub trait VerifyProgress: Send + Sync {
     /// Every candidate so far for the claim at `index`, most confident
     /// first, after each answer that changes them.
     fn on_candidates(&self, index: u32, candidates: Vec<records::Candidate>);
+    /// The claim at `index`'s verdict so far, at most once: when every
+    /// source searched but those `waiting` (their ids, as
+    /// `SourceStep.provider`) has answered and the search goes on, the
+    /// `Verification` it would get if they never answered. Its result
+    /// still follows, always, the same or not: only that settles it. Not
+    /// for a claim settled before its searches end (an identifier's lookup,
+    /// a work two sources have seen), nor where one source alone searches.
+    fn on_provisional(&self, index: u32, verification: records::Verification, waiting: Vec<String>);
 }
 
 /// Cancels the calls it's passed. One token may cancel several calls; a

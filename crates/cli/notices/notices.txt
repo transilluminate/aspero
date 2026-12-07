@@ -255,7 +255,7 @@ Used by:
   ryu 1.0.23 (authors: David Tolnay)
   serde 1.0.229 (authors: Erick Tryzelaar, David Tolnay)
   serde_core 1.0.229 (authors: Erick Tryzelaar, David Tolnay)
-  serde_json 1.0.154
+  serde_json 1.0.157
   serde_path_to_error 0.1.20 (authors: David Tolnay)
   serde_yaml 0.9.34+deprecated (authors: David Tolnay)
   sync_wrapper 1.0.2 (authors: Actyx AG)
@@ -3067,7 +3067,7 @@ Used by:
   scopeguard 1.2.0 (Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers)
   serde 1.0.229 (authors: Erick Tryzelaar, David Tolnay)
   serde_core 1.0.229 (authors: Erick Tryzelaar, David Tolnay)
-  serde_json 1.0.154
+  serde_json 1.0.157
   serde_path_to_error 0.1.20 (authors: David Tolnay)
   serde_yaml 0.9.34+deprecated (authors: David Tolnay)
   sha2 0.11.1 (Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare)

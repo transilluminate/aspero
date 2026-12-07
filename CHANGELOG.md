@@ -15,6 +15,14 @@ Added:
   Engine: `SourceStep::request`. FFI: `SourceStep.request: UInt32`, last,
   defaulting to 0 in the initializer.
 
+Security:
+
+- serde_json 1.0.157, required by every crate (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650): crafted JSON could overflow the stack while being
+  parsed, and a `RawValue` read from a map could skip validation. aspero
+  parses providers' answers and its callers' input with it; it doesn't
+  use `RawValue` itself.
+
 ## 0.49.1
 
 Fixed:

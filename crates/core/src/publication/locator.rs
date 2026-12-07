@@ -53,9 +53,24 @@ pub(crate) struct Locator {
     pub pages: Option<String>,
 }
 
-/// Pages as a reference writes them, without the stop after them.
+/// Pages as a reference writes them, without the stop after them, nor
+/// what's run on to them: a bracket's or a clause's start ("517–528(In",
+/// "418-20;quiz") or a link after a stop ("21–29.https://…"). A page's
+/// own letters after a stop stay ("232.e1").
 fn written(pages: &str) -> Option<String> {
-    let pages = pages.trim().trim_end_matches(['.', ',', ';']);
+    let pages = pages.trim();
+    let run_on = pages.char_indices().find(|&(i, c)| {
+        matches!(c, '(' | '[' | ')' | ']' | ';')
+            || c == '.'
+                && pages[i + 1..]
+                    .chars()
+                    .take(3)
+                    .filter(char::is_ascii_alphabetic)
+                    .count()
+                    == 3
+    });
+    let pages = &pages[..run_on.map_or(pages.len(), |(i, _)| i)];
+    let pages = pages.trim_end_matches(['.', ',', ';']);
     (!pages.is_empty()).then(|| pages.to_owned())
 }
 
@@ -85,6 +100,15 @@ pub(crate) fn locator(text: &str) -> Locator {
     }
     // Chicago without pages: "Journal 94, no. 2 (2004)."
     let found = labelled(&tokens);
+    if found.page.is_none()
+        && let Some(pages) = chapter_pages(&tokens)
+    {
+        return Locator {
+            page: page_number(pages),
+            pages: written(pages),
+            ..found
+        };
+    }
     Locator {
         volume: found
             .volume
@@ -133,6 +157,7 @@ pub(crate) fn cites_journal_place(text: &str) -> bool {
 /// Chinese and Japanese text sets its punctuation ("2020， 391： 122001"),
 /// are read as their ASCII.
 pub(super) fn compact(text: &str) -> String {
+    let text = dated_years(text);
     let mut compact = String::with_capacity(text.len());
     for c in text.chars().map(half_width) {
         if c.is_whitespace() && compact.ends_with([';', ':']) {
@@ -159,6 +184,54 @@ pub(super) fn compact(text: &str) -> String {
         compact.push(c);
     }
     compact
+}
+
+/// The reference with a bracketed date's month, season or day dropped
+/// for its year, as Chicago dates an issue: "(August, 2007)", "(Aug.
+/// 2007)", "(Fall 2007)", "(August 15, 2007)" → "(2007)", so each style
+/// finds the bracketed year it looks for.
+fn dated_years(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(open) = rest.find('(') {
+        let after = &rest[open + 1..];
+        let Some(close) = after
+            .find([')', '('])
+            .filter(|&c| after[c..].starts_with(')'))
+        else {
+            out.push_str(&rest[..=open]);
+            rest = after;
+            continue;
+        };
+        let words: Vec<&str> = after[..close]
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty())
+            .collect();
+        let dated = words.len() > 1
+            && words.last().is_some_and(|y| is_year(y))
+            && words[..words.len() - 1].iter().all(|w| {
+                let w = w.trim_end_matches('.');
+                is_month(w)
+                    || ["spring", "summer", "fall", "autumn", "winter"]
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(w))
+                    || w.parse::<u8>().is_ok_and(|d| (1..=31).contains(&d))
+            });
+        out.push_str(&rest[..=open]);
+        if dated {
+            out.push_str(words[words.len() - 1]);
+            changed = true;
+        } else {
+            out.push_str(&after[..close]);
+        }
+        rest = &after[close..];
+    }
+    if !changed {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
 /// A full-width form as its ASCII ("，" → ","), and the ideographic
@@ -307,6 +380,22 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
         }
     }
     None
+}
+
+/// A chapter's pages in Chicago's edited book: the first range after its
+/// editors, set off by a comma or a stop ("In The Book, edited by A.
+/// Editor, 659–79. Oxford: OUP, 2004.", wild-2 #613).
+fn chapter_pages<'a>(tokens: &[&'a str]) -> Option<&'a str> {
+    let edited = tokens
+        .windows(2)
+        .position(|w| w[0] == "edited" && w[1] == "by")?;
+    if !tokens[..edited].contains(&"In") {
+        return None;
+    }
+    tokens[edited + 2..]
+        .iter()
+        .find(|t| t.ends_with([',', '.']) && ranged(t) && page_number(t).is_some())
+        .copied()
 }
 
 /// Volume and page labelled as such: "vol. 376, pp. 2545–2555".
@@ -491,6 +580,28 @@ mod tests {
                 "484",
             ),
             ("JAMA. 2014;311(11):e1117.", "e1117"),
+            // Not what's run on to them (pages-end side findings).
+            ("Int J Surg. 2014;12(5):517–528(In press).", "517–528"),
+            (
+                "Nurs Educ. 2019;44(1):21–29.https://doi.org/10.1/x",
+                "21–29",
+            ),
+            ("AJN. 2008;108(4):418-20;quiz 421.", "418-20"),
+            ("Rev. 2020;12:1–29;updated 2021.", "1–29"),
+            ("J Surg. 2019;220(1):226-232.e1.", "226-232.e1"),
+            // Chicago's issue dated by month or season, not only year.
+            (
+                "Chang, C.C. \"Adult Intussusception.\" Journal of Gastroenterology 22, no. 11 (August, 2007): 1767–1771.",
+                "1767–1771",
+            ),
+            (
+                "Smith, J. \"A Title.\" Journal of Things 22, no. 11 (Aug. 2007): 1767–71.",
+                "1767–71",
+            ),
+            (
+                "Smith, J. \"A Title.\" Journal of Things 22, no. 3 (Fall 2007): 17–30.",
+                "17–30",
+            ),
             (
                 "@article{x, volume = {521}, pages = {436--444}}",
                 "436--444",
@@ -499,6 +610,24 @@ mod tests {
             assert_eq!(locator(text).pages.as_deref(), Some(pages), "{text}");
         }
         assert_eq!(locator("Smith J. Title. Publisher, 2010.").pages, None);
+        // The volume, not the issue, before a month's date (real-1 #978).
+        let chicago = "Journal of Gastroenterology 22, no. 11 (August, 2007): 1767–1771.";
+        assert_eq!(locator(chicago).volume.as_deref(), Some("22"));
+        assert_eq!(locator(chicago).page.as_deref(), Some("1767"));
+        // A chapter's pages after its book's editors (wild-2 #613).
+        let chapter =
+            "Smith, J. \"A Chapter.\" In The Book, edited by A. Editor, 659–79. Oxford: OUP, 2004.";
+        assert_eq!(locator(chapter).pages.as_deref(), Some("659–79"));
+        assert_eq!(locator(chapter).page.as_deref(), Some("659"));
+        assert_eq!(locator(chapter).volume, None);
+        // Not without the "In" before the editors.
+        let edited = "Essays, edited by A. Editor, 1990-2000. Oxford: OUP.";
+        assert_eq!(locator(edited).pages, None);
+        // A bracket that isn't a date is left as it is.
+        assert_eq!(
+            dated_years("Smith (in press) 2007"),
+            "Smith (in press) 2007"
+        );
     }
 
     #[test]

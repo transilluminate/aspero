@@ -3,6 +3,25 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.50.1
+
+Fixed:
+
+- A reference's pages as read (`read.pages`) no longer keep what's run on
+  to them: "517–528(In press", "418-20;quiz", "21–29.https://…" read as
+  "517–528", "418-20", "21–29". A page's own letters stay ("226-232.e1").
+  36 claims on the red-team corpora read cleaner pages; no verdict moved.
+- A volume and pages dated by month, season or day in their bracket are
+  read: Chicago's "22, no. 11 (August, 2007): 1767–1771" (volume 22, not
+  the issue's 11, and not "2007" as its page) and "(Fall 2007)", Nature's
+  "552, 378–381 (December 2017)". 8 claims on the red-team corpora read
+  their volume and pages where they read none or the wrong ones; no
+  verdict moved.
+- A chapter's pages in Chicago's edited book are read: "In The Book,
+  edited by A. Editor, 659–79." Its page is then checked: 6 chapters on
+  the red-team corpora read their pages, one with a last page that
+  differs from its record's now marked `partial`; no verdict moved.
+
 ## 0.50.0
 
 Added:

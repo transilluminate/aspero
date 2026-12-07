@@ -100,6 +100,15 @@ pub(crate) fn locator(text: &str) -> Locator {
     }
     // Chicago without pages: "Journal 94, no. 2 (2004)."
     let found = labelled(&tokens);
+    if found.page.is_none()
+        && let Some(pages) = chapter_pages(&tokens)
+    {
+        return Locator {
+            page: page_number(pages),
+            pages: written(pages),
+            ..found
+        };
+    }
     Locator {
         volume: found
             .volume
@@ -373,6 +382,22 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
     None
 }
 
+/// A chapter's pages in Chicago's edited book: the first range after its
+/// editors, set off by a comma or a stop ("In The Book, edited by A.
+/// Editor, 659–79. Oxford: OUP, 2004.", wild-2 #613).
+fn chapter_pages<'a>(tokens: &[&'a str]) -> Option<&'a str> {
+    let edited = tokens
+        .windows(2)
+        .position(|w| w[0] == "edited" && w[1] == "by")?;
+    if !tokens[..edited].contains(&"In") {
+        return None;
+    }
+    tokens[edited + 2..]
+        .iter()
+        .find(|t| t.ends_with([',', '.']) && ranged(t) && page_number(t).is_some())
+        .copied()
+}
+
 /// Volume and page labelled as such: "vol. 376, pp. 2545–2555".
 fn labelled(tokens: &[&str]) -> Locator {
     let mut found = Locator::default();
@@ -589,6 +614,15 @@ mod tests {
         let chicago = "Journal of Gastroenterology 22, no. 11 (August, 2007): 1767–1771.";
         assert_eq!(locator(chicago).volume.as_deref(), Some("22"));
         assert_eq!(locator(chicago).page.as_deref(), Some("1767"));
+        // A chapter's pages after its book's editors (wild-2 #613).
+        let chapter =
+            "Smith, J. \"A Chapter.\" In The Book, edited by A. Editor, 659–79. Oxford: OUP, 2004.";
+        assert_eq!(locator(chapter).pages.as_deref(), Some("659–79"));
+        assert_eq!(locator(chapter).page.as_deref(), Some("659"));
+        assert_eq!(locator(chapter).volume, None);
+        // Not without the "In" before the editors.
+        let edited = "Essays, edited by A. Editor, 1990-2000. Oxford: OUP.";
+        assert_eq!(locator(edited).pages, None);
         // A bracket that isn't a date is left as it is.
         assert_eq!(
             dated_years("Smith (in press) 2007"),

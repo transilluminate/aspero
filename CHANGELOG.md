@@ -17,6 +17,10 @@ Fixed:
   "552, 378–381 (December 2017)". 8 claims on the red-team corpora read
   their volume and pages where they read none or the wrong ones; no
   verdict moved.
+- A chapter's pages in Chicago's edited book are read: "In The Book,
+  edited by A. Editor, 659–79." Its page is then checked: 6 chapters on
+  the red-team corpora read their pages, one with a last page that
+  differs from its record's now marked `partial`; no verdict moved.
 
 ## 0.50.0
 

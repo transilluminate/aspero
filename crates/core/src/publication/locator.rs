@@ -53,9 +53,24 @@ pub(crate) struct Locator {
     pub pages: Option<String>,
 }
 
-/// Pages as a reference writes them, without the stop after them.
+/// Pages as a reference writes them, without the stop after them, nor
+/// what's run on to them: a bracket's or a clause's start ("517–528(In",
+/// "418-20;quiz") or a link after a stop ("21–29.https://…"). A page's
+/// own letters after a stop stay ("232.e1").
 fn written(pages: &str) -> Option<String> {
-    let pages = pages.trim().trim_end_matches(['.', ',', ';']);
+    let pages = pages.trim();
+    let run_on = pages.char_indices().find(|&(i, c)| {
+        matches!(c, '(' | '[' | ')' | ']' | ';')
+            || c == '.'
+                && pages[i + 1..]
+                    .chars()
+                    .take(3)
+                    .filter(char::is_ascii_alphabetic)
+                    .count()
+                    == 3
+    });
+    let pages = &pages[..run_on.map_or(pages.len(), |(i, _)| i)];
+    let pages = pages.trim_end_matches(['.', ',', ';']);
     (!pages.is_empty()).then(|| pages.to_owned())
 }
 
@@ -491,6 +506,15 @@ mod tests {
                 "484",
             ),
             ("JAMA. 2014;311(11):e1117.", "e1117"),
+            // Not what's run on to them (pages-end side findings).
+            ("Int J Surg. 2014;12(5):517–528(In press).", "517–528"),
+            (
+                "Nurs Educ. 2019;44(1):21–29.https://doi.org/10.1/x",
+                "21–29",
+            ),
+            ("AJN. 2008;108(4):418-20;quiz 421.", "418-20"),
+            ("Rev. 2020;12:1–29;updated 2021.", "1–29"),
+            ("J Surg. 2019;220(1):226-232.e1.", "226-232.e1"),
             (
                 "@article{x, volume = {521}, pages = {436--444}}",
                 "436--444",

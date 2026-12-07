@@ -3,6 +3,15 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A reference's pages as read (`read.pages`) no longer keep what's run on
+  to them: "517–528(In press", "418-20;quiz", "21–29.https://…" read as
+  "517–528", "418-20", "21–29". A page's own letters stay ("226-232.e1").
+  36 claims on the red-team corpora read cleaner pages; no verdict moved.
+
 ## 0.50.0
 
 Added:

@@ -148,6 +148,7 @@ pub(crate) fn cites_journal_place(text: &str) -> bool {
 /// Chinese and Japanese text sets its punctuation ("2020， 391： 122001"),
 /// are read as their ASCII.
 pub(super) fn compact(text: &str) -> String {
+    let text = dated_years(text);
     let mut compact = String::with_capacity(text.len());
     for c in text.chars().map(half_width) {
         if c.is_whitespace() && compact.ends_with([';', ':']) {
@@ -174,6 +175,54 @@ pub(super) fn compact(text: &str) -> String {
         compact.push(c);
     }
     compact
+}
+
+/// The reference with a bracketed date's month, season or day dropped
+/// for its year, as Chicago dates an issue: "(August, 2007)", "(Aug.
+/// 2007)", "(Fall 2007)", "(August 15, 2007)" → "(2007)", so each style
+/// finds the bracketed year it looks for.
+fn dated_years(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(open) = rest.find('(') {
+        let after = &rest[open + 1..];
+        let Some(close) = after
+            .find([')', '('])
+            .filter(|&c| after[c..].starts_with(')'))
+        else {
+            out.push_str(&rest[..=open]);
+            rest = after;
+            continue;
+        };
+        let words: Vec<&str> = after[..close]
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty())
+            .collect();
+        let dated = words.len() > 1
+            && words.last().is_some_and(|y| is_year(y))
+            && words[..words.len() - 1].iter().all(|w| {
+                let w = w.trim_end_matches('.');
+                is_month(w)
+                    || ["spring", "summer", "fall", "autumn", "winter"]
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(w))
+                    || w.parse::<u8>().is_ok_and(|d| (1..=31).contains(&d))
+            });
+        out.push_str(&rest[..=open]);
+        if dated {
+            out.push_str(words[words.len() - 1]);
+            changed = true;
+        } else {
+            out.push_str(&after[..close]);
+        }
+        rest = &after[close..];
+    }
+    if !changed {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
 /// A full-width form as its ASCII ("，" → ","), and the ideographic
@@ -515,6 +564,19 @@ mod tests {
             ("AJN. 2008;108(4):418-20;quiz 421.", "418-20"),
             ("Rev. 2020;12:1–29;updated 2021.", "1–29"),
             ("J Surg. 2019;220(1):226-232.e1.", "226-232.e1"),
+            // Chicago's issue dated by month or season, not only year.
+            (
+                "Chang, C.C. \"Adult Intussusception.\" Journal of Gastroenterology 22, no. 11 (August, 2007): 1767–1771.",
+                "1767–1771",
+            ),
+            (
+                "Smith, J. \"A Title.\" Journal of Things 22, no. 11 (Aug. 2007): 1767–71.",
+                "1767–71",
+            ),
+            (
+                "Smith, J. \"A Title.\" Journal of Things 22, no. 3 (Fall 2007): 17–30.",
+                "17–30",
+            ),
             (
                 "@article{x, volume = {521}, pages = {436--444}}",
                 "436--444",
@@ -523,6 +585,15 @@ mod tests {
             assert_eq!(locator(text).pages.as_deref(), Some(pages), "{text}");
         }
         assert_eq!(locator("Smith J. Title. Publisher, 2010.").pages, None);
+        // The volume, not the issue, before a month's date (real-1 #978).
+        let chicago = "Journal of Gastroenterology 22, no. 11 (August, 2007): 1767–1771.";
+        assert_eq!(locator(chicago).volume.as_deref(), Some("22"));
+        assert_eq!(locator(chicago).page.as_deref(), Some("1767"));
+        // A bracket that isn't a date is left as it is.
+        assert_eq!(
+            dated_years("Smith (in press) 2007"),
+            "Smith (in press) 2007"
+        );
     }
 
     #[test]

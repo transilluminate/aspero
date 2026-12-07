@@ -22,7 +22,7 @@ use futures::StreamExt;
 /// lookup|search state`, `i candidates <first id> …`, and the test's own
 /// `i result` lines.
 #[derive(Default)]
-struct Log(Mutex<Vec<String>>);
+struct Log(Mutex<Vec<String>>, Mutex<Vec<(usize, u32, String)>>);
 
 impl Log {
     fn push(&self, line: String) {
@@ -31,6 +31,46 @@ impl Log {
 
     fn lines(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Claim `i`'s source steps, each with its request number: `state`
+    /// alone (`asked`, `waiting`, `answered`, `failed`, `cached`).
+    fn requests(&self, i: usize) -> Vec<(u32, String)> {
+        let steps = self.1.lock().unwrap();
+        steps
+            .iter()
+            .filter(|(index, _, _)| *index == i)
+            .map(|(_, n, state)| (*n, state.clone()))
+            .collect()
+    }
+
+    /// Checks claim `i`'s steps request by request (#277): numbered from
+    /// 1 without a gap, each an `asked`, any `waiting` (or `asked` again),
+    /// then `answered`
+    /// or `failed` (unless still out at the result), or a cached answer
+    /// alone (`cached`); returns how many.
+    fn paired(&self, i: usize) -> u32 {
+        let steps = self.requests(i);
+        let last = steps.iter().map(|(n, _)| *n).max().unwrap_or(0);
+        for n in 1..=last {
+            let states: Vec<&str> = steps
+                .iter()
+                .filter(|(m, _)| *m == n)
+                .map(|(_, s)| s.as_str())
+                .collect();
+            let fine = match states.as_slice() {
+                ["cached"] => true,
+                // Asked again after a wait on another caller's.
+                ["asked", middle @ .., "answered" | "failed"] => {
+                    middle.iter().all(|s| *s == "waiting" || *s == "asked")
+                }
+                // Still out when the claim's result came.
+                ["asked", rest @ ..] => rest.iter().all(|s| *s == "waiting" || *s == "asked"),
+                _ => false,
+            };
+            assert!(fine, "request {n}: {states:?} in {steps:?}");
+        }
+        last
     }
 
     /// The lines about claim `i`, without its index.
@@ -53,6 +93,15 @@ impl Progress for Log {
             SourceState::Failed(e) => format!("failed {}", e.kind().as_str()),
             _ => "?".to_owned(),
         };
+        let bare = match &step.state {
+            SourceState::Answered { cached: true, .. } => "cached",
+            SourceState::Answered { .. } => "answered",
+            SourceState::Failed(_) => "failed",
+            SourceState::Waiting { .. } => "waiting",
+            _ => "asked",
+        };
+        let numbered = (index, step.request, bare.to_owned());
+        self.1.lock().unwrap().push(numbered);
         self.push(format!("{index} source {} {kind} {state}", step.provider));
     }
 
@@ -109,6 +158,9 @@ async fn each_source_is_said_as_asked_and_answered_before_the_result() {
     let asked = at("source crossref lookup asked").expect("the DOI's lookup asked");
     let answered = at("source crossref lookup answered 1 cached=false").expect("and answered");
     assert!(asked < answered, "{lines:#?}");
+    // Each request numbered, its steps sharing it (#277).
+    // Crossref is asked twice, a lookup and a search: two numbers.
+    assert!(log.paired(0) >= 2, "{:?}", log.requests(0));
     let ranked = at("candidates doi:10.1038/nature14539").expect("the candidate said");
     assert!(answered < ranked, "{lines:#?}");
     // The same list isn't said twice.
@@ -129,7 +181,8 @@ async fn a_cached_answer_comes_with_no_asked() {
     let claim = Claim::from_text("doi:10.1038/nature14539");
     verify(&engine, std::slice::from_ref(&claim)).await;
 
-    let again = verify(&engine, &[claim]).await.of(0);
+    let log = verify(&engine, &[claim]).await;
+    let again = log.of(0);
     assert_eq!(
         again,
         [
@@ -139,6 +192,8 @@ async fn a_cached_answer_comes_with_no_asked() {
         ],
         "{again:#?}"
     );
+    // A number of its own (#277).
+    assert_eq!(log.requests(0), [(1, "cached".to_owned())]);
 }
 
 /// A matcher that fails each search with `error`, after `ok_after`
@@ -198,6 +253,7 @@ async fn a_failed_source_says_why() {
             "result"
         ]
     );
+    assert_eq!(log.paired(0), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -223,6 +279,40 @@ async fn a_retry_after_a_429_is_said_as_waiting() {
         .unwrap_or_else(|| panic!("{lines:#?}"));
     assert!(waiting.parse::<f64>().unwrap() >= 7.0, "{lines:#?}");
     assert_eq!(lines[2], "source matcher search answered 0 cached=false");
+    // The wait is the request's, not one of its own (#277).
+    assert_eq!(log.paired(0), 1, "{:?}", log.requests(0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lookup_another_caller_gave_up_is_asked_again_under_its_number() {
+    let crossref = Arc::new(
+        Scripted::new("crossref")
+            .with(vec![deep_learning()])
+            .slow_lookups(Duration::from_secs(1)),
+    );
+    let engine = engine(vec![crossref]);
+    let doi: Vec<aspero_core::WorkId> = vec!["10.1038/nature14539".parse().unwrap()];
+    let leader = engine.lookup(&doi, aspero_core::FieldSet::DEFAULT);
+    let joiner = async {
+        // Join once the leader's request is under way; it gives up first.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        verify(&engine, &[Claim::from_text("doi:10.1038/nature14539")]).await
+    };
+    let (_, log) = tokio::join!(
+        tokio::time::timeout(Duration::from_millis(500), leader),
+        joiner
+    );
+
+    let steps = log.requests(0);
+    assert_eq!(log.paired(0), 1, "{steps:?}");
+    assert_eq!(
+        steps,
+        [
+            (1, "asked".to_owned()),
+            (1, "asked".to_owned()),
+            (1, "answered".to_owned())
+        ]
+    );
 }
 
 #[tokio::test]

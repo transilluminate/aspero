@@ -12,7 +12,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use aspero_core::{Error, ProviderId, WorkId};
@@ -52,6 +52,17 @@ pub struct SourceStep {
     /// An identifier lookup, else a search.
     pub lookup: bool,
     pub state: SourceState,
+    /// Which request this step is of, from 1, unique within the claim's
+    /// verify (#277): every step of one request has it, from its
+    /// [`Asked`](SourceState::Asked) through any
+    /// [`Waiting`](SourceState::Waiting) to its
+    /// [`Answered`](SourceState::Answered) or
+    /// [`Failed`](SourceState::Failed). A cached answer, fresh or served
+    /// when a source failed, has a number of its own. A request that
+    /// waited on another caller's asking the same, which gave it up, is
+    /// asked again under its number. One still out when the claim's
+    /// result comes says nothing more.
+    pub request: u32,
 }
 
 /// What a source is doing.
@@ -80,6 +91,8 @@ const WORTH_SAYING: Duration = Duration::from_millis(200);
 
 tokio::task_local! {
     static SCOPE: Arc<Scope>;
+    /// The number of the request in progress ([`numbered`]).
+    static REQUEST: u32;
 }
 
 /// One claim's verify in progress.
@@ -87,6 +100,8 @@ pub(crate) struct Scope {
     sink: Arc<dyn Progress>,
     index: usize,
     open: AtomicBool,
+    /// The last request number given, none at first.
+    requests: AtomicU32,
     /// The candidates last said, none at first: each one's identifiers
     /// and confidence.
     said: std::sync::Mutex<Vec<(Vec<WorkId>, u64)>>,
@@ -98,6 +113,7 @@ impl Scope {
             sink,
             index,
             open: AtomicBool::new(true),
+            requests: AtomicU32::new(0),
             said: std::sync::Mutex::default(),
         })
     }
@@ -106,6 +122,10 @@ impl Scope {
     /// nothing.
     pub(crate) fn close(&self) {
         self.open.store(false, Ordering::Relaxed);
+    }
+
+    fn next_request(&self) -> u32 {
+        self.requests.fetch_add(1, Ordering::Relaxed) + 1
     }
 }
 
@@ -117,9 +137,25 @@ pub(crate) async fn within<F: Future>(scope: Option<Arc<Scope>>, work: F) -> F::
     }
 }
 
-/// `work`, to be spawned, with the scope in progress here.
+/// `work`, to be spawned, with the scope and request in progress here.
 pub(crate) fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
-    within(SCOPE.try_with(Arc::clone).ok(), work)
+    let request = REQUEST.try_with(|n| *n).ok();
+    within(SCOPE.try_with(Arc::clone).ok(), async move {
+        match request {
+            Some(n) => REQUEST.scope(n, work).await,
+            None => work.await,
+        }
+    })
+}
+
+/// Runs `work` as one request: the steps it says (asked, waiting, then
+/// answered or failed) share a number of their own. Inside another
+/// request, it's part of that one: sent again for it.
+pub(crate) async fn numbered<F: Future>(work: F) -> F::Output {
+    match open().filter(|_| REQUEST.try_with(|_| ()).is_err()) {
+        Some(scope) => REQUEST.scope(scope.next_request(), work).await,
+        None => work.await,
+    }
 }
 
 fn open() -> Option<Arc<Scope>> {
@@ -143,10 +179,14 @@ pub(crate) fn source(provider: &ProviderId, op: &str, state: SourceState) {
         _ => return,
     };
     if let Some(scope) = open() {
+        let request = REQUEST
+            .try_with(|n| *n)
+            .unwrap_or_else(|_| scope.next_request());
         let step = SourceStep {
             provider: provider.clone(),
             lookup,
             state,
+            request,
         };
         scope.sink.source(scope.index, &step);
     }

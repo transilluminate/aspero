@@ -671,7 +671,10 @@ impl aspero_ffi::VerifyProgress for Heard {
             SourceState::Failed { failure } => format!("failed {:?}", failure.kind),
             other => format!("{other:?}"),
         };
-        self.push(format!("{index} {} {state}", step.provider));
+        self.push(format!(
+            "{index} {} #{} {state}",
+            step.provider, step.request
+        ));
     }
     fn on_candidates(&self, index: u32, candidates: Vec<aspero_ffi::records::Candidate>) {
         self.push(format!("{index} candidates {}", candidates.len()));
@@ -723,6 +726,11 @@ fn progress_names_each_claim_by_its_place_in_the_call() {
     );
     assert!(
         lines.iter().any(|l| l.ends_with("failed NotCached")),
+        "{lines:#?}"
+    );
+    // Each step says its request's number, from 1 (#277).
+    assert!(
+        lines.iter().any(|l| l.contains(" #1 ")) && !lines.iter().any(|l| l.contains(" #0 ")),
         "{lines:#?}"
     );
     assert_eq!(lines.last().unwrap(), "1 result", "{lines:#?}");

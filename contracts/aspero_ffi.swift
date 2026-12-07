@@ -9069,6 +9069,17 @@ public struct SourceStep: Equatable, Hashable {
      */
     public var lookup: Bool
     public var state: SourceState
+    /**
+     * Which request this step is of, from 1, unique within the claim's
+     * verify: the same on every step of one request, from its `asked`
+     * through any `waiting` to its `answered` or `failed`, so each can
+     * be paired with its answer when a source is asked more than once.
+     * A cached answer, fresh or served because the source failed, has a
+     * number of its own. A request that waited on another call's asking
+     * the same, which gave it up, is asked again under its number. One
+     * still out when the claim's result comes says nothing more.
+     */
+    public var request: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9079,10 +9090,21 @@ public struct SourceStep: Equatable, Hashable {
          */provider: String, 
         /**
          * An identifier lookup, else a search.
-         */lookup: Bool, state: SourceState) {
+         */lookup: Bool, state: SourceState, 
+        /**
+         * Which request this step is of, from 1, unique within the claim's
+         * verify: the same on every step of one request, from its `asked`
+         * through any `waiting` to its `answered` or `failed`, so each can
+         * be paired with its answer when a source is asked more than once.
+         * A cached answer, fresh or served because the source failed, has a
+         * number of its own. A request that waited on another call's asking
+         * the same, which gave it up, is asked again under its number. One
+         * still out when the claim's result comes says nothing more.
+         */request: UInt32 = UInt32(0)) {
         self.provider = provider
         self.lookup = lookup
         self.state = state
+        self.request = request
     }
 
     
@@ -9103,7 +9125,8 @@ public struct FfiConverterTypeSourceStep: FfiConverterRustBuffer {
             try SourceStep(
                 provider: FfiConverterString.read(from: &buf), 
                 lookup: FfiConverterBool.read(from: &buf), 
-                state: FfiConverterTypeSourceState.read(from: &buf)
+                state: FfiConverterTypeSourceState.read(from: &buf), 
+                request: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -9111,6 +9134,7 @@ public struct FfiConverterTypeSourceStep: FfiConverterRustBuffer {
         FfiConverterString.write(value.provider, into: &buf)
         FfiConverterBool.write(value.lookup, into: &buf)
         FfiConverterTypeSourceState.write(value.state, into: &buf)
+        FfiConverterUInt32.write(value.request, into: &buf)
     }
 }
 

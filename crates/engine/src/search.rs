@@ -253,16 +253,18 @@ impl Engine {
             }
         };
         let usage = |answer: &Result<Response<Page>, Error>| answer.as_ref().ok()?.usage;
-        progress::source(&provider, op::SEARCH, SourceState::Asked);
-        let answer = self.finish_paid(entry, live, usage).await;
-        if let Err(error) = &answer {
-            failed(error);
-        }
-        match answer {
-            Ok(resp) => {
-                answered(&resp.value, false);
-                Ok(report(resp.value, resp.usage, Served::Live))
+        let answer = progress::numbered(async {
+            progress::source(&provider, op::SEARCH, SourceState::Asked);
+            let answer = self.finish_paid(entry, live, usage).await;
+            match &answer {
+                Ok(resp) => answered(&resp.value, false),
+                Err(error) => failed(error),
             }
+            answer
+        })
+        .await;
+        match answer {
+            Ok(resp) => Ok(report(resp.value, resp.usage, Served::Live)),
             Err(error) => match cached {
                 Some((page, _)) => {
                     observe::served(

@@ -3,6 +3,26 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.50.0
+
+Added:
+
+- Verify progress: each source step says which request it's of (#277),
+  so a source asked more than once for a claim (a lookup, then title
+  searches) can have each request paired with its answer. Numbered from
+  1 within the claim; every step of one request shares it, from asked
+  through any waits to answered or failed; a cached answer has its own.
+  Engine: `SourceStep::request`. FFI: `SourceStep.request: UInt32`, last,
+  defaulting to 0 in the initializer.
+
+Security:
+
+- serde_json 1.0.157, required by every crate (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650): crafted JSON could overflow the stack while being
+  parsed, and a `RawValue` read from a map could skip validation. aspero
+  parses providers' answers and its callers' input with it; it doesn't
+  use `RawValue` itself.
+
 ## 0.49.1
 
 Fixed:

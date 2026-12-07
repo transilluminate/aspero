@@ -19,6 +19,16 @@ pub struct SourceStep {
     /// An identifier lookup, else a search.
     pub lookup: bool,
     pub state: SourceState,
+    /// Which request this step is of, from 1, unique within the claim's
+    /// verify: the same on every step of one request, from its `asked`
+    /// through any `waiting` to its `answered` or `failed`, so each can
+    /// be paired with its answer when a source is asked more than once.
+    /// A cached answer, fresh or served because the source failed, has a
+    /// number of its own. A request that waited on another call's asking
+    /// the same, which gave it up, is asked again under its number. One
+    /// still out when the claim's result comes says nothing more.
+    #[uniffi(default = 0)]
+    pub request: u32,
 }
 
 /// What a source is doing.
@@ -59,6 +69,7 @@ impl From<&engine::SourceStep> for SourceStep {
             provider: step.provider.to_string(),
             lookup: step.lookup,
             state,
+            request: step.request,
         }
     }
 }

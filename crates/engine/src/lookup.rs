@@ -359,34 +359,57 @@ impl Engine {
 
         // Answers others fetched; ask again for any they gave up on.
         let mut abandoned = Vec::new();
-        if !joined.is_empty() {
-            progress::source(&provider, op::LOOKUP, SourceState::Asked);
-        }
-        let mut fetched = Vec::new();
-        for (i, call) in joined {
-            match call.answer().await {
-                Some(answer) => {
-                    fetched.push(i);
-                    answers[i] = Some(answer);
+        progress::numbered(async {
+            if !joined.is_empty() {
+                progress::source(&provider, op::LOOKUP, SourceState::Asked);
+            }
+            let mut fetched = Vec::new();
+            for (i, call) in joined {
+                match call.answer().await {
+                    Some(answer) => {
+                        fetched.push(i);
+                        answers[i] = Some(answer);
+                    }
+                    None => abandoned.push(i),
                 }
-                None => abandoned.push(i),
             }
-        }
-        if !fetched.is_empty() {
-            let others = fetched.iter().filter_map(|&i| answers[i].as_ref());
-            answered(&provider, others, false);
-        }
-        if !abandoned.is_empty() {
-            let retry: Vec<WorkId> = abandoned.iter().map(|&i| ids[i].clone()).collect();
-            let again = Box::pin(self.lookup_at(entry, &retry, fields, usage)).await;
-            for (i, answer) in abandoned.into_iter().zip(again) {
-                answers[i] = Some(answer);
+            if !fetched.is_empty() {
+                let others = fetched.iter().filter_map(|&i| answers[i].as_ref());
+                answered(&provider, others, false);
+            } else if !abandoned.is_empty() {
+                // Nothing answered: asked again under this request.
+                self.ask_again(entry, ids, fields, usage, &mut abandoned, &mut answers)
+                    .await;
             }
-        }
+        })
+        .await;
+        self.ask_again(entry, ids, fields, usage, &mut abandoned, &mut answers)
+            .await;
         answers
             .into_iter()
             .map(|a| a.expect("every ID answered from cache, provider or failure"))
             .collect()
+    }
+
+    /// Asks `entry` again about the `abandoned` (their indices in `ids`):
+    /// the IDs another caller was asking, then gave up on.
+    async fn ask_again(
+        &self,
+        entry: &Entry,
+        ids: &[WorkId],
+        fields: FieldSet,
+        usage: &mut Vec<(ProviderId, Usage)>,
+        abandoned: &mut Vec<usize>,
+        answers: &mut [Option<Answer>],
+    ) {
+        if abandoned.is_empty() {
+            return;
+        }
+        let retry: Vec<WorkId> = abandoned.iter().map(|&i| ids[i].clone()).collect();
+        let again = Box::pin(self.lookup_at(entry, &retry, fields, usage)).await;
+        for (i, answer) in abandoned.drain(..).zip(again) {
+            answers[i] = Some(answer);
+        }
     }
 
     /// Asks `entry` about `batch` (paid past its free batch size), and
@@ -399,12 +422,39 @@ impl Engine {
         batch: Vec<WorkId>,
         fields: FieldSet,
     ) -> Result<(Option<Usage>, Option<Vec<Answer>>), Error> {
-        let free = entry.provider.capabilities().max_free_batch;
         let provider = entry.provider.id();
         let said = !transport::peeking();
-        if said {
-            progress::source(&provider, op::LOOKUP, SourceState::Asked);
-        }
+        progress::numbered(async {
+            if said {
+                progress::source(&provider, op::LOOKUP, SourceState::Asked);
+            }
+            let answer = self.send_batch(entry, batch, fields).await;
+            if said {
+                match &answer {
+                    Ok((_, Some(answers))) => answered(&provider, answers.iter(), false),
+                    Ok((_, None)) => {
+                        let failed = SourceState::Failed(Error::decode(ContractViolation));
+                        progress::source(&provider, op::LOOKUP, failed);
+                    }
+                    Err(error) => {
+                        let failed = SourceState::Failed(error.clone());
+                        progress::source(&provider, op::LOOKUP, failed);
+                    }
+                }
+            }
+            answer
+        })
+        .await
+    }
+
+    /// Sends `batch` to `entry` for [`ask_batch`](Self::ask_batch).
+    async fn send_batch(
+        &self,
+        entry: &Entry,
+        batch: Vec<WorkId>,
+        fields: FieldSet,
+    ) -> Result<(Option<Usage>, Option<Vec<Answer>>), Error> {
+        let free = entry.provider.capabilities().max_free_batch;
         let (engine, owned) = (self.clone(), entry.clone());
         let ask = async move {
             let entry = &owned;
@@ -419,22 +469,8 @@ impl Engine {
                 (resp.usage, answered)
             })
         };
-        let answer = self
-            .finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0)
-            .await;
-        if said {
-            match &answer {
-                Ok((_, Some(answers))) => answered(&provider, answers.iter(), false),
-                Ok((_, None)) => {
-                    let failed = SourceState::Failed(Error::decode(ContractViolation));
-                    progress::source(&provider, op::LOOKUP, failed);
-                }
-                Err(error) => {
-                    progress::source(&provider, op::LOOKUP, SourceState::Failed(error.clone()));
-                }
-            }
-        }
-        answer
+        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0)
+            .await
     }
 
     /// A provider's answers to `batch`, live, remembered in the cache; `None`

@@ -1,6 +1,6 @@
 //! Author names: family names from records and from claims.
 
-use super::text::{STOPWORDS, content_words, normalise, spanned_words, words};
+use super::text::{Normalised, STOPWORDS, content_words, normalise, spanned_words, words};
 use crate::publication::{is_month, journal_word, significant};
 use crate::work::{Person, is_body_word, is_particle};
 
@@ -398,6 +398,36 @@ pub(super) fn family_name(p: &Person) -> Option<String> {
         words(name).pop()?
     };
     (!last.is_empty()).then_some(last)
+}
+
+/// The record's family names as a free-text reference cites them: a
+/// person's given name for the family name where the record has the two
+/// swapped, as Crossref does some Chinese names ("Huang Dong", family
+/// "Dong", cited "Huang, D.", real-2 #1012). Swapped only where the text
+/// doesn't hold the family name, and holds the given name with the
+/// family name's initial after it.
+pub(super) fn as_cited(text: Option<&Normalised>, persons: &[Person]) -> Vec<String> {
+    let swapped = |p: &Person, family: &str| -> Option<String> {
+        let words = &text?.words;
+        let given = normalise(p.given.as_deref()?);
+        let initial = family.chars().next()?;
+        let cited = |i: usize| {
+            words
+                .get(i + 1)
+                .is_some_and(|w| w.chars().count() <= 2 && w.starts_with(initial))
+        };
+        (!given.contains(' ') && !words.iter().any(|w| w == family))
+            .then(|| words.iter().position(|w| *w == given).filter(|&i| cited(i)))
+            .flatten()
+            .map(|_| given)
+    };
+    persons
+        .iter()
+        .filter_map(|p| {
+            let family = family_name(p)?;
+            Some(swapped(p, &family).unwrap_or(family))
+        })
+        .collect()
 }
 
 /// Whether two bylines name a person in common, by family name: two

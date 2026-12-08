@@ -3,6 +3,27 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A DOI split by a line break after a hyphen, read as a space
+  ("10.1037//0022- 3514.51.6.1173"), is looked up joined, the hyphen
+  kept, as an ISSN's in a DOI is.
+- A Cyrillic or Greek letter that looks Latin, inside a Latin word
+  ("Perоzo" with a Cyrillic "о"), is read as its Latin twin when
+  matching: such a slip made a correct reference not found. Words all
+  in Cyrillic or Greek are as written.
+- A year with a letter telling an author's works apart, "(2002a)", is
+  read as its year.
+- A record that swaps a person's given and family names, as Crossref
+  does some Chinese names ("Huang Dong", family "Dong", cited "Huang,
+  D."), has its authors found as cited: only where the text lacks the
+  family name and gives the given name with the family name's initial.
+
+Each was a correct real-2 reference flagged as wrong or not found
+(#494, #540, #1012); the 14 red-team corpora's verdicts are unchanged.
+
 ## 0.50.1
 
 Fixed:

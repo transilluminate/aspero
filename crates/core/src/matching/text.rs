@@ -7,7 +7,9 @@ use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
 use super::caps::{EXTENDED_TITLE, SHORT_TITLE_WORDS};
-use super::slips::{glued_initials, loose_accent, without_loose_accents};
+use super::slips::{
+    glued_initials, latin_twin, loose_accent, with_latin_twins, without_loose_accents,
+};
 use super::titles::{
     first_sentence, main_title, opposite, probable_title, replaced, significant_word,
     significant_words, unmarked,
@@ -20,6 +22,7 @@ const AUTHORS_COMPARED: usize = 3;
 /// Lowercase ASCII-folded words: accents dropped, punctuation as spaces.
 pub fn normalise(s: &str) -> String {
     let s = without_loose_accents(s);
+    let s = with_latin_twins(&s);
     let folded: String = s
         .nfkd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
@@ -46,12 +49,13 @@ pub(super) fn spanned_words(s: &str) -> Vec<(String, Range<usize>)> {
         if loose_accent(s, at, c) {
             continue;
         }
-        let folded: String = c
+        let end = at + c.len_utf8();
+        let folded: String = latin_twin(s, at, c)
+            .unwrap_or(c)
             .nfkd()
             .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
             .flat_map(char::to_lowercase)
             .collect();
-        let end = at + c.len_utf8();
         for f in folded.chars() {
             match found.last_mut() {
                 _ if !word_char(f) => open = false,
@@ -931,6 +935,7 @@ impl Normalised {
                     && month.is_some_and(|m| (1..=12).contains(&m))
                     && !rest.starts_with(|c: char| c.is_alphanumeric() && c != 'v'))
         };
+        // A year told from the author's others that year ("2002a") is it.
         // A page range numbered like years, after its volume and a comma
         // or colon ("Org. Lett. 8, 2131 – 2134", "2006;8:2131-34"): pages.
         let between = |i: usize| self.raw[self.spans[i - 1].end..self.spans[i].start].trim();
@@ -948,6 +953,10 @@ impl Normalised {
             self.words
                 .iter()
                 .enumerate()
+                .map(|(i, w)| {
+                    let lettered = w.strip_suffix(['a', 'b', 'c', 'd', 'e', 'f']);
+                    (i, lettered.filter(|y| y.len() == 4).unwrap_or(w))
+                })
                 .filter(|(i, w)| {
                     w.len() == 4
                         && !span.contains(i)

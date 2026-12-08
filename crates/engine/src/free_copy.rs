@@ -79,6 +79,25 @@ impl Engine {
             .await
     }
 
+    /// [`free_copy`](Self::free_copy), but a copy other than `url`: for a
+    /// caller whose fetch of `url` (the record's `pdf_url`) wasn't the work
+    /// (another work's PDF, a sign-in or challenge page, a refusal). The
+    /// record's PDF is dropped when it is `url`, so the free-copy source is
+    /// asked as for a work without a fetchable PDF; a copy still at `url`
+    /// is never given back. PMC's open data is cached apart from the
+    /// work's other sources, so an earlier answer doesn't stand in for it.
+    pub async fn free_copy_besides(&self, record: &SourceRecord, url: &str) -> FreeCopy {
+        let mut record = record.clone();
+        if let Some(oa) = record.work.open_access.as_mut() {
+            drop_pdf(oa, url);
+        }
+        let mut copy = self.free_copy(&record).await;
+        if let Some(oa) = copy.open_access.as_mut() {
+            drop_pdf(oa, url);
+        }
+        copy
+    }
+
     /// [`free_copy`](Self::free_copy) for each record found, in place.
     pub(crate) async fn add_free_copies(&self, report: &mut LookupReport) {
         let found: Vec<(usize, &SourceRecord)> = found_records(&report.results, |_| true).collect();
@@ -124,6 +143,13 @@ impl Engine {
             out[i].1 = Some(attempt);
         }
         out
+    }
+}
+
+/// `oa` without its PDF when that is `url`.
+fn drop_pdf(oa: &mut OpenAccess, url: &str) {
+    if oa.pdf_url.as_deref().map(str::trim) == Some(url.trim()) {
+        oa.pdf_url = None;
     }
 }
 

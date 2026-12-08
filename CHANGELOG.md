@@ -3,6 +3,24 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- `free_copy_besides(work, url)` (Swift; `Engine::free_copy_besides`):
+  a work's free copy other than `url`, for an app whose fetch of the
+  work's own PDF wasn't the work (another work's PDF, as PLoS's
+  correspondence files are, a sign-in or challenge page, a 403). PMC's
+  open data is asked as for a work without a fetchable PDF; a work
+  without a PMCID, or outside PMC's open-access subset, answers
+  `browserOnly` or `noneKnown` (#299).
+
+Fixed:
+
+- A Swift `Work`'s open access, as the app holds it, is what aspero
+  reads: a `pdfUrl` the app cleared before `free_copy` was read again
+  from the work's full JSON, so PMC wasn't asked (#299).
+
 ## 0.50.2
 
 Fixed:

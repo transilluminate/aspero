@@ -265,12 +265,16 @@ impl From<aspero_core::FreeCopyKind> for FreeCopyKind {
 impl Work {
     /// The record the work came from, for comparing with a claim: read
     /// from its full `json` (every field), else from its fields here.
+    /// Its open access is the work's own fields here, which an app may
+    /// have changed (a `pdf_url` cleared), over the JSON's (#299).
     pub(crate) fn to_record(&self) -> SourceRecord {
         let full = serde_json::from_str(&self.json).ok();
-        if let Some(record) = full.as_ref().and_then(super::record_from) {
+        if let Some(mut record) = full.as_ref().and_then(super::record_from) {
+            record.work.open_access = self.open_access_over(record.work.open_access.take());
             return record;
         }
-        let (work, ids) = self.to_core();
+        let (mut work, ids) = self.to_core();
+        work.open_access = self.open_access_over(None);
         let source = aspero_core::ProviderId::parse(&self.source)
             .unwrap_or(aspero_core::ProviderId::from_static("app"));
         let raw = aspero_core::Raw {
@@ -280,6 +284,22 @@ impl Work {
         let fetched =
             jiff::Timestamp::try_from(self.fetched_at).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         SourceRecord::new(source, ids, work, aspero_core::FieldSet::ALL, raw, fetched)
+    }
+
+    /// This work's open access fields over `known` (the full JSON's),
+    /// which keeps the version and source they don't carry.
+    fn open_access_over(
+        &self,
+        known: Option<aspero_core::OpenAccess>,
+    ) -> Option<aspero_core::OpenAccess> {
+        let here = self.open_access.as_ref()?;
+        let mut oa = known.unwrap_or_default();
+        oa.is_oa = here.is_oa;
+        oa.status.clone_from(&here.status);
+        oa.pdf_url.clone_from(&here.pdf_url);
+        oa.url.clone_from(&here.url);
+        oa.license.clone_from(&here.license);
+        Some(oa)
     }
 
     /// The work and its identifiers as found, for writing out.

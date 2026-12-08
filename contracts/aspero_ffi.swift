@@ -742,6 +742,19 @@ public protocol AsperoProtocol: AnyObject, Sendable {
     func freeCopy(work: Work, patience: Patience, cancel: CallToken?) async throws  -> FreeCopy
     
     /**
+     * [`free_copy`](Self::free_copy), but a copy other than `url`: for an
+     * app whose fetch of the work's `pdfUrl` turned out not to be the
+     * work (another work's PDF, a sign-in or challenge page, a 403).
+     * Asks PMC's open data as for a work without a fetchable PDF, even
+     * when the work's own PDF would have been answered; a work without a
+     * PMCID, or outside PMC's open-access subset, answers `.browserOnly`
+     * or `.noneKnown`, with the `attempt` when PMC was asked. Never
+     * answers `url` again. PMC's answer is cached apart from the work's
+     * other sources, so an earlier `free_copy` doesn't stand in for it.
+     */
+    func freeCopyBesides(work: Work, url: String, patience: Patience, cancel: CallToken?) async throws  -> FreeCopy
+    
+    /**
      * Analyses of the set of works `seeds` names (identifiers as
      * written): retracted references, odd ones out, probably missing
      * works, and related works (the best `related_limit` around the set,
@@ -1107,6 +1120,33 @@ open func freeCopy(work: Work, patience: Patience, cancel: CallToken? = nil)asyn
             rustFutureFunc: {
                 uniffi_aspero_ffi_fn_method_aspero_free_copy(
                         self.uniffiCloneHandle(),FfiConverterTypeWork_lower(work),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFreeCopy_lift,
+            errorHandler: FfiConverterTypeAsperoError_lift
+        )
+}
+    
+    /**
+     * [`free_copy`](Self::free_copy), but a copy other than `url`: for an
+     * app whose fetch of the work's `pdfUrl` turned out not to be the
+     * work (another work's PDF, a sign-in or challenge page, a 403).
+     * Asks PMC's open data as for a work without a fetchable PDF, even
+     * when the work's own PDF would have been answered; a work without a
+     * PMCID, or outside PMC's open-access subset, answers `.browserOnly`
+     * or `.noneKnown`, with the `attempt` when PMC was asked. Never
+     * answers `url` again. PMC's answer is cached apart from the work's
+     * other sources, so an earlier `free_copy` doesn't stand in for it.
+     */
+open func freeCopyBesides(work: Work, url: String, patience: Patience, cancel: CallToken? = nil)async throws  -> FreeCopy  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aspero_ffi_fn_method_aspero_free_copy_besides(
+                        self.uniffiCloneHandle(),FfiConverterTypeWork_lower(work),FfiConverterString.lower(url),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel)
                 )
             },
             pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
@@ -16952,6 +16992,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_free_copy() != 24338) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_aspero_free_copy_besides() != 31477) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_analyse() != 400) {

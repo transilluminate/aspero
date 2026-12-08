@@ -2,8 +2,7 @@
 //! compared, then the caps and floors of [`super::caps`] applied in turn.
 
 use super::authors::{
-    self, author_overlap, byline_strangers, claimed_strangers, complete_byline, family_name,
-    name_words,
+    self, author_overlap, byline_strangers, claimed_strangers, complete_byline, name_words,
 };
 use super::caps::{
     CORROBORATING_AUTHORS, DERIVATIVE_CITED_CAP, DERIVATIVE_PENALTY, EDITION, EXTENDED_TITLE,
@@ -80,7 +79,7 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
     };
     let named = matches!(ids, Agreement::Match | Agreement::Partial);
 
-    let families: Vec<String> = work.authors.iter().filter_map(family_name).collect();
+    let families = authors::as_cited(text.as_ref(), &work.authors);
     // A reference that gives no title ("Wittermans E, et al. ERJ Open Res.
     // 2022") doesn't give a different one.
     let untitled = claim.title.is_none()

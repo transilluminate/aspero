@@ -204,6 +204,36 @@ fn a_longer_title_holding_only_the_texts_two_words_is_not_enough() {
 }
 
 #[test]
+fn a_cyrillic_letter_in_a_latin_name_reads_as_its_latin_twin() {
+    // real-2 #540: "Perоzo" with a Cyrillic "о" made the byline a
+    // stranger's, and the reference not found.
+    let claim = Claim::from_text(
+        "[17] E. Per\u{43e}zo, B. Martinac et.al., Open channel structure of MscL and the gating mechanism of mechanosensitive Channels, Nature, 418, 942 (2002a)",
+    );
+    let mscl = record(
+        &[],
+        "Open channel structure of MscL and the gating mechanism of mechanosensitive channels",
+        &["Perozo", "Martinac"],
+        2002,
+    );
+    let a = assess(&claim, &mscl);
+    assert_eq!(a.authors.agreement, Agreement::Match, "{a:?}");
+    // "(2002a)" is 2002, told from the authors' other works that year.
+    assert_eq!(claim.cited_years(), [2002]);
+    assert_eq!(a.year.agreement, Agreement::Match, "{a:?}");
+    assert!(a.confidence >= PLAUSIBLE, "{a:?}");
+    // A name all in Cyrillic is as written, not another's.
+    assert_eq!(super::super::text::normalise("Романцова"), "романцова");
+    assert_eq!(super::super::text::normalise("Per\u{43e}zo"), "perozo");
+    // Its span is the letter as written, two bytes, not its twin's one:
+    // the words' spans slice the text (a Greek "Μ" in "CΜ", corpus #94).
+    let text = "Hendrix C\u{39c}, Lindsay DS";
+    for (word, span) in super::super::text::spanned_words(text) {
+        assert_eq!(super::super::text::normalise(&text[span]), word);
+    }
+}
+
+#[test]
 fn an_author_named_only_by_a_word_of_the_title_found_is_no_byline() {
     // #289: a made-up citation made Zenodo's "nothing", by Nothing,
     // plausible: its title and its author each the same word of the text.

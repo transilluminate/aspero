@@ -285,3 +285,37 @@ fn a_stranger_among_names_in_a_script_without_capitals_is_seen() {
     let a = assess(&claim(&stranger), &r);
     assert!((PLAUSIBLE..VERIFIED).contains(&a.confidence), "{a:?}");
 }
+
+#[test]
+fn a_record_with_given_and_family_names_swapped_is_cited_by_its_given_names() {
+    // real-2 #1012: Crossref's "Huang Dong" has family "Dong", given
+    // "Huang"; the reference cites "Huang, D.".
+    let claim = Claim::from_text(
+        "29. Huang, D.; Li, X.; Zhang, Y.; Zhang, Q. Novel high-precision full autocontrol \
+         multi-waveband sun photometer. J. Appl. Opt. 2019, 40, 109–113.",
+    );
+    let mut photometer = record(
+        &[],
+        "Novel high-precision full autocontrol multi-waveband sun photometer",
+        &[],
+        2019,
+    );
+    photometer.work.authors = vec![
+        Person::new("Huang", "Dong"),
+        Person::new("Xin", "Li"),
+        Person::new("ZHANG", "Yanna"),
+        Person::new("Quan", "Zhang"),
+    ];
+    let a = assess(&claim, &photometer);
+    assert_eq!(a.authors.agreement, Agreement::Match, "{a:?}");
+    // Not without the family name's initial after the given name: "Huang,
+    // X." is someone else.
+    let other = Claim::from_text(
+        "29. Huang, X.; Li, X.; Zhang, Y.; Zhang, Q. Novel high-precision full autocontrol \
+         multi-waveband sun photometer. J. Appl. Opt. 2019, 40, 109–113.",
+    );
+    assert_ne!(
+        assess(&other, &photometer).authors.agreement,
+        Agreement::Match
+    );
+}

@@ -77,7 +77,8 @@ impl Mention {
         if !broken {
             return self
                 .continued(text, written)
-                .or_else(|| self.spaced(text, written));
+                .or_else(|| self.spaced(text, written))
+                .or_else(|| self.hyphened(text, written));
         }
         let joined: String = joined.split_whitespace().collect::<Vec<_>>().join(" ");
         let id: WorkId = scan_clean(&joined)
@@ -161,6 +162,31 @@ impl Mention {
             joined.push('.');
         }
         None
+    }
+
+    /// The DOI `written` continued on its line after a space, where a
+    /// line break after a hyphen was read as one (real-2 #494,
+    /// `10.1037//0022- 3514.51.6.1173`): the hyphen kept, as an ISSN's
+    /// in a DOI is, and the one word after it holding only what a suffix
+    /// does, a digit among it.
+    fn hyphened(&self, text: &str, written: &str) -> Option<WorkId> {
+        let next = text.get(self.span.end..)?;
+        let line = next.split('\n').next().unwrap_or(next);
+        if !written.ends_with('-') || !line.starts_with([' ', '\t']) {
+            return None;
+        }
+        let word = line.split_whitespace().next()?;
+        let token = clean_pasted(word).trim_end_matches(['.', ',', ';']);
+        let suffix = |c: char| c.is_ascii_alphanumeric() || "._-()/".contains(c);
+        if !token.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !token.chars().all(suffix)
+            || !token.contains(|c: char| c.is_ascii_digit())
+            || crate::references::key_label(word)
+        {
+            return None;
+        }
+        let id = WorkId::parse_as(IdKind::Doi, &format!("{written}{token}")).ok()?;
+        (id != self.id).then_some(id)
     }
 }
 
@@ -1066,6 +1092,24 @@ mod tests {
             "doi:10.1016/j.cell.2020.01.001 2020",
         ] {
             assert_eq!(alternative(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn dois_split_by_a_space_after_a_hyphen_have_the_joined_alternative() {
+        // real-2 #494: an ISSN's hyphen ending the line, read as a space.
+        let text = "J Pers Soc Psychol. 1986;51(6):1173-1182. https://doi.org/10.1037//0022- 3514.51.6.1173";
+        let m = &scan(text)[0];
+        assert_eq!(
+            m.alternative(text).map(|id| id.to_string()).as_deref(),
+            Some("doi:10.1037//0022-3514.51.6.1173")
+        );
+        // A word with no digit, or a label, after it: none.
+        for text in ["doi:10.1037/abc- See also", "doi:10.1037/abc- PMID: 31"] {
+            assert!(
+                scan(text).iter().all(|m| m.alternative(text).is_none()),
+                "{text}"
+            );
         }
     }
 

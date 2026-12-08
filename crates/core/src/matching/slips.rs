@@ -29,6 +29,70 @@ pub(super) fn without_loose_accents(s: &str) -> std::borrow::Cow<'_, str> {
         .collect()
 }
 
+/// The Latin letter a Cyrillic or Greek one at byte `at` of `s` stands
+/// for, if it's one that looks the same and the word it's in has a Latin
+/// letter too: a slip of a keyboard or an OCR, "Perоzo" with a Cyrillic
+/// "о" (real-2 #540). A word all Cyrillic or Greek is as written.
+pub(super) fn latin_twin(s: &str, at: usize, c: char) -> Option<char> {
+    let twin = match c {
+        'а' => 'a',
+        'е' => 'e',
+        'о' | 'ο' => 'o',
+        'р' | 'ρ' => 'p',
+        'с' => 'c',
+        'у' => 'y',
+        'х' | 'χ' => 'x',
+        'і' | 'ι' => 'i',
+        'ј' => 'j',
+        'ѕ' => 's',
+        'А' | 'Α' => 'A',
+        'В' | 'Β' => 'B',
+        'Е' | 'Ε' => 'E',
+        'К' | 'Κ' => 'K',
+        'М' | 'Μ' => 'M',
+        'Н' | 'Η' => 'H',
+        'О' | 'Ο' => 'O',
+        'Р' | 'Ρ' => 'P',
+        'С' => 'C',
+        'Т' | 'Τ' => 'T',
+        'Х' | 'Χ' => 'X',
+        'І' | 'Ι' => 'I',
+        'Ј' => 'J',
+        'Ѕ' => 'S',
+        'Ζ' => 'Z',
+        'Ν' => 'N',
+        _ => return None,
+    };
+    let word = |c: &char| c.is_alphabetic();
+    let latin = s[..at]
+        .chars()
+        .rev()
+        .take_while(word)
+        .any(|c| c.is_ascii_alphabetic())
+        || s[at + c.len_utf8()..]
+            .chars()
+            .take_while(word)
+            .any(|c| c.is_ascii_alphabetic());
+    latin.then_some(twin)
+}
+
+/// `s` with its [`latin_twin`]s for the letters that have one.
+pub(super) fn with_latin_twins(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.is_ascii() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let twins: Vec<(usize, char)> = s
+        .char_indices()
+        .filter_map(|(at, c)| latin_twin(s, at, c).map(|t| (at, t)))
+        .collect();
+    if twins.is_empty() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    s.char_indices()
+        .map(|(at, c)| twins.iter().find(|(t, _)| *t == at).map_or(c, |&(_, t)| t))
+        .collect()
+}
+
 /// How many capitals end `written`, a name with initials run into it
 /// (`RossiF`, `LeeKW`, `ChenXY`): one to three ASCII capitals after a
 /// lowercase letter, the word before them capitalised and at least two

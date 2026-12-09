@@ -3503,6 +3503,13 @@ public struct Author: Equatable, Hashable {
      * record of the work gives it: for `SearchField.authorId`.
      */
     public var openalexId: String?
+    /**
+     * Whether the name is a group's ("Open Science Collaboration",
+     * "National Institutes of Health"): written whole by its source and
+     * naming a body. `family` is then absent; it is absent too for a
+     * whole name that isn't known to be either ("WHO").
+     */
+    public var isGroup: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3523,13 +3530,20 @@ public struct Author: Equatable, Hashable {
         /**
          * The author's OpenAlex id, bare ("A5023888391"), where an OpenAlex
          * record of the work gives it: for `SearchField.authorId`.
-         */openalexId: String? = nil) {
+         */openalexId: String? = nil, 
+        /**
+         * Whether the name is a group's ("Open Science Collaboration",
+         * "National Institutes of Health"): written whole by its source and
+         * naming a body. `family` is then absent; it is absent too for a
+         * whole name that isn't known to be either ("WHO").
+         */isGroup: Bool = false) {
         self.name = name
         self.orcid = orcid
         self.family = family
         self.given = given
         self.short = short
         self.openalexId = openalexId
+        self.isGroup = isGroup
     }
 
     
@@ -3553,7 +3567,8 @@ public struct FfiConverterTypeAuthor: FfiConverterRustBuffer {
                 family: FfiConverterOptionString.read(from: &buf), 
                 given: FfiConverterOptionString.read(from: &buf), 
                 short: FfiConverterString.read(from: &buf), 
-                openalexId: FfiConverterOptionString.read(from: &buf)
+                openalexId: FfiConverterOptionString.read(from: &buf), 
+                isGroup: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3564,6 +3579,7 @@ public struct FfiConverterTypeAuthor: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.given, into: &buf)
         FfiConverterString.write(value.short, into: &buf)
         FfiConverterOptionString.write(value.openalexId, into: &buf)
+        FfiConverterBool.write(value.isGroup, into: &buf)
     }
 }
 

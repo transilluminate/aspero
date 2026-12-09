@@ -309,12 +309,20 @@ impl Person {
     }
 
     /// The given names' initials: "Dong Vu" → "DV", "Jean-Pierre" → "JP",
-    /// "T. D. N." → "TDN".
+    /// "T. D. N." → "TDN", and initials as Vancouver runs them together,
+    /// "CW" → "CW" (two or three capitals).
     pub fn initials(&self) -> Option<String> {
         let (_, given) = self.parts()?;
+        let run = |part: &str| {
+            (2..=3).contains(&part.len()) && part.chars().all(|c| c.is_ascii_uppercase())
+        };
         let initials: String = given?
             .split(|c: char| c.is_whitespace() || c == '-' || c == '.')
-            .filter_map(|part| part.chars().find(|c| c.is_alphabetic()))
+            .flat_map(|part| {
+                let first = part.chars().find(|c| c.is_alphabetic());
+                let all = run(part).then(|| part.chars().collect::<Vec<_>>());
+                all.unwrap_or_else(|| first.into_iter().collect())
+            })
             .flat_map(char::to_uppercase)
             .collect();
         (!initials.is_empty()).then_some(initials)
@@ -358,6 +366,27 @@ impl Person {
             .into_iter()
             .flatten()
             .any(|part| part.replace("&NA;", "").chars().any(char::is_alphabetic))
+    }
+
+    /// Whether the name is a group's: written whole, with no family or
+    /// given name, and naming a body ("Open Science Collaboration",
+    /// "National Institutes of Health", "GBD 2019 Collaborators"). Sources
+    /// give a group whole (Crossref's `name`, Europe PMC's collective
+    /// name, DataCite's organisational creator), and OpenAlex gives every
+    /// name whole, so the words decide. A whole name without such a word
+    /// ("WHO", "Anonymous") isn't known to be one: [`parts`](Self::parts)
+    /// is `None` for both.
+    pub fn is_group(&self) -> bool {
+        self.family.is_none()
+            && self.given.is_none()
+            && self.literal.as_deref().is_some_and(|name| {
+                name.split_whitespace().any(|w| {
+                    let w = w
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase();
+                    BODIES.contains(&w.as_str())
+                })
+            })
     }
 
     /// The best single-string name: "Given Family", or the literal.
@@ -529,6 +558,9 @@ fn split_literal(literal: &str) -> Option<(String, Option<String>)> {
             .map(|(family, given)| (family.to_owned(), Some(given.to_owned())));
     }
     let words: Vec<&str> = literal.split_whitespace().collect();
+    if let Some(split) = initials_last(&words) {
+        return split;
+    }
     let acronym = |w: &str| w.chars().count() > 2 && w.chars().all(|c| !c.is_lowercase());
     // A family name in capitals after given names written otherwise
     // ("Seok-Bae LEE", "A. H. LINSSEN"), as some sources print it; not
@@ -560,6 +592,47 @@ fn split_literal(literal: &str) -> Option<(String, Option<String>)> {
         return None;
     }
     Some((words[start..].join(" "), Some(words[..start].join(" "))))
+}
+
+/// A name ending in initials, as OpenAlex prints some: "Seymour CW",
+/// "Barbarini G" (Vancouver's order: the family name, then initials), and
+/// "Glenn Hernández P" (given and family names, then a second family
+/// name's initial). `None` when the last word isn't initials; else the
+/// split, which is `None` where the rest isn't a name. Capitals with a
+/// vowel stay a family name in capitals ("Wei MA", "Chao XUE"), as do
+/// "NG" and a name of initials only ("S. C. S"). Of 557,057 OpenAlex
+/// names on the red-team tape (2026-12-09), 239 end in two words like
+/// "Seymour CW" and 243 like "Glenn Hernández P"; where Crossref's record
+/// of the same work splits them, 20 of 21 of the latter have the middle
+/// word as the family name.
+#[allow(clippy::option_option)]
+fn initials_last(words: &[&str]) -> Option<Option<(String, Option<String>)>> {
+    let (last, rest) = words.split_last()?;
+    let vowel = |c: char| "AEIOU".contains(c);
+    let letters: Vec<char> = last.chars().collect();
+    let initials = letters.iter().all(char::is_ascii_uppercase)
+        && *last != "NG"
+        && match letters.len() {
+            1 => true,
+            2 => !vowel(letters[1]),
+            3 => !letters.iter().any(|&c| vowel(c)),
+            _ => false,
+        };
+    let worded = |w: &&str| {
+        w.chars().any(char::is_lowercase)
+            && w.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && !BODIES.contains(&w.to_lowercase().as_str())
+    };
+    if !initials || rest.is_empty() || !rest.first().is_some_and(worded) {
+        return None;
+    }
+    Some(match rest {
+        [family] => Some(((*family).to_owned(), Some((*last).to_owned()))),
+        _ if letters.len() == 1 && rest.last().is_some_and(worded) => {
+            split_literal(&rest.join(" "))
+        }
+        _ => None,
+    })
 }
 
 /// Removes an "Abstract" heading that some sources leave at the start of
@@ -878,6 +951,49 @@ mod tests {
             assert_eq!(Person::literal(body).parts(), None, "{body}");
             assert_eq!(short(Person::literal(body)), body);
         }
+    }
+
+    /// #302: OpenAlex's names ending in initials, and groups.
+    #[test]
+    fn names_ending_in_initials_split_and_groups_are_known() {
+        let parts = |name: &str| Person::literal(name).parts();
+        let split = |f: &str, g: &str| Some((f.to_owned(), Some(g.to_owned())));
+        assert_eq!(parts("Seymour CW"), split("Seymour", "CW"));
+        assert_eq!(parts("Barbarini G"), split("Barbarini", "G"));
+        assert_eq!(parts("Sadiq AM"), split("Sadiq", "AM"));
+        assert_eq!(parts("Abramoff MDJ"), split("Abramoff", "MDJ"));
+        assert_eq!(parts("Glenn Hernández P"), split("Hernández", "Glenn"));
+        assert_eq!(parts("Joaquim Bellmunt B"), split("Bellmunt", "Joaquim"));
+        assert_eq!(
+            Person::literal("Seymour CW").short().as_deref(),
+            Some("Seymour CW")
+        );
+        // A family name in capitals keeps its vowel, or is "NG".
+        assert_eq!(parts("Wei MA"), split("MA", "Wei"));
+        assert_eq!(parts("Chao XUE"), split("XUE", "Chao"));
+        assert_eq!(parts("Wei LI"), split("LI", "Wei"));
+        assert_eq!(parts("Hong NG"), split("NG", "Hong"));
+        // Not a name before the initials.
+        assert_eq!(parts("S. C. S"), None);
+        assert_eq!(parts("Health CW"), None);
+        assert_eq!(parts("Barbara Smith KM"), None);
+
+        for group in [
+            "Open Science Collaboration",
+            "National Institutes of Health",
+            "GBD 2019 Collaborators",
+            "The PROTECT Consortium",
+            "ATLAS Collaboration",
+        ] {
+            assert!(Person::literal(group).is_group(), "{group}");
+        }
+        for not in ["WHO", "Anonymous", "Yann LeCun", "Seymour CW"] {
+            assert!(!Person::literal(not).is_group(), "{not}");
+        }
+        assert!(
+            !Person::new("Research", "Health").is_group(),
+            "split names are a person's"
+        );
     }
 
     /// OpenAlex gives Siobhan Creanor, on one of the PASTIES trials, as

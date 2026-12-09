@@ -3,6 +3,23 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.51.0
+
+Added:
+
+- `Author.isGroup` (Swift; `Person::is_group`): whether an author is a
+  group, for names a source gives whole: "Open Science Collaboration",
+  "National Institutes of Health". `family` is absent for a group, and
+  for a whole name not known to be either ("WHO") (#302).
+
+Fixed:
+
+- A name OpenAlex prints ending in initials is split: "Seymour CW" is
+  family "Seymour" (not "CW"), "Barbarini G" family "Barbarini", and
+  "Glenn Hernández P" family "Hernández", given "Glenn". A family name in
+  capitals keeps its vowel ("Wei MA", "Chao XUE"). Initials run together
+  ("CW") give both letters in the short form, "Seymour CW" (#302).
+
 ## 0.50.3
 
 Added:

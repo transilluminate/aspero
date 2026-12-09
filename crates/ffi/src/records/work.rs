@@ -24,6 +24,12 @@ pub struct Author {
     /// record of the work gives it: for `SearchField.authorId`.
     #[uniffi(default = None)]
     pub openalex_id: Option<String>,
+    /// Whether the name is a group's ("Open Science Collaboration",
+    /// "National Institutes of Health"): written whole by its source and
+    /// naming a body. `family` is then absent; it is absent too for a
+    /// whole name that isn't known to be either ("WHO").
+    #[uniffi(default = false)]
+    pub is_group: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -106,6 +112,7 @@ impl Work {
                         given: parts.and_then(|(_, g)| g),
                         short: p.short()?,
                         openalex_id: p.openalex_id.clone(),
+                        is_group: p.is_group(),
                     })
                 })
                 .collect(),

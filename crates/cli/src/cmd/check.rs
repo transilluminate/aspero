@@ -105,8 +105,19 @@ pub fn entries(path: &str, source: &[u8]) -> Result<Vec<BibEntry>, Failure> {
     }
     let text =
         std::str::from_utf8(source).map_err(|_| Failure::usage(format!("{path}: not text")))?;
-    let (_, entries) =
-        aspero_bib::read(text).map_err(|e| Failure::usage(format!("{path}: {e}")))?;
+    let (_, entries) = aspero_bib::read(text).map_err(|e| {
+        // Text or Markdown: a reference list is verified, and
+        // identifiers in prose are scanned.
+        let hint = if matches!(e, aspero_bib::ReadError::Unrecognised) {
+            format!(
+                "; for a reference list in text or Markdown, `aspero verify --split - < {path}`; \
+                     for the identifiers in it, `aspero scan {path} | aspero lookup -`"
+            )
+        } else {
+            String::new()
+        };
+        Failure::usage(format!("{path}: {e}{hint}"))
+    })?;
     Ok(entries)
 }
 

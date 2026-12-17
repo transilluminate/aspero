@@ -3,6 +3,18 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- A reference list pasted from Markdown (`verify --split`, the app's
+  paste) no longer takes a heading ("# Review", "## References") or a
+  rule ("---") as a reference, or joins one to the reference before it;
+  an emphasised "**References**" is dropped like "References".
+- `check` given a text or Markdown file says what to run instead:
+  `aspero verify --split - < FILE` for a reference list, `aspero scan
+  FILE | aspero lookup -` for the identifiers in it.
+
 ## 0.51.0
 
 Added:

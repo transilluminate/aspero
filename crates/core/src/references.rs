@@ -202,7 +202,10 @@ impl<'a> List<'a> {
         let mut at = 0;
         for raw in text.split_inclusive('\n') {
             let trimmed = raw.trim();
-            lines.push((!trimmed.is_empty()).then(|| {
+            // A Markdown heading or rule separates, as a blank line does:
+            // never a reference, nor joined to one.
+            let blank = trimmed.is_empty() || markdown_heading(trimmed) || markdown_rule(trimmed);
+            lines.push((!blank).then(|| {
                 let start = at + (raw.len() - raw.trim_start().len());
                 start..start + trimmed.len()
             }));
@@ -689,8 +692,29 @@ fn in_link(text: &str) -> bool {
     starts_with_ci(word, "http") || starts_with_ci(word, "doi:") || word.starts_with("10.")
 }
 
+/// A Markdown heading: "# Review", "## References".
+fn markdown_heading(line: &str) -> bool {
+    let hashes = line.len() - line.trim_start_matches('#').len();
+    (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t'])
+}
+
+/// A Markdown rule: "---", "***", "___", three or more alone.
+fn markdown_rule(line: &str) -> bool {
+    let bare: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    bare.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|&c| bare.chars().all(|b| b == c))
+}
+
+/// A list's heading, as written or emphasised ("**References**").
 fn is_heading(text: &str) -> bool {
-    let t = text.trim_end_matches(':').trim().to_lowercase();
+    let t = text
+        .trim()
+        .trim_matches(['*', '_'])
+        .trim_end_matches(':')
+        .trim()
+        .to_lowercase();
     matches!(
         t.as_str(),
         "references"
@@ -724,6 +748,33 @@ mod tests {
                 "Vaswani A, et al. Attention is all you need. NeurIPS 2017.",
             ]
         );
+    }
+
+    #[test]
+    fn markdown_headings_and_rules_are_no_references() {
+        let doc = "# Review\n\n\
+            Prose citing a work (Seymour et al., 2016).\n\
+            ## References\n\n\
+            - Seymour CW, et al. Assessment of clinical criteria for sepsis. JAMA. 2016;315:762-74.\n\
+            - Vaswani A, et al. Attention is all you need. NeurIPS 2017.\n\
+            ---\n\
+            **References**\n";
+        let got = texts(doc);
+        assert!(
+            got.iter().all(|t| !t.contains('#') && !t.contains("---")),
+            "{got:?}"
+        );
+        assert!(got.iter().any(|t| t.starts_with("Seymour CW")), "{got:?}");
+        assert!(got.iter().any(|t| t.starts_with("Vaswani A")), "{got:?}");
+        assert!(got.iter().all(|t| t != "**References**"), "{got:?}");
+        assert_eq!(
+            texts(
+                "# Review\n\nLeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-44.\n"
+            ),
+            ["LeCun Y, Bengio Y, Hinton G. Deep learning. Nature. 2015;521:436-44."]
+        );
+        assert!(!markdown_heading("#hashtag"));
+        assert!(!markdown_rule("--"));
     }
 
     #[test]

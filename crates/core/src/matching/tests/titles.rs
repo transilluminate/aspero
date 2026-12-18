@@ -688,3 +688,39 @@ fn a_year_run_on_after_a_title_is_the_citations() {
         Some("The evolution of public health in Ethiopia 1950-2000")
     );
 }
+
+/// #309: a manuscript's margin line numbers share no title with a chapter
+/// list whose title runs "References, Chapter 1 … Chapter 29" (its words
+/// run together in the record): numbers alone are no title.
+#[test]
+fn numbers_alone_are_no_title() {
+    let list: Vec<String> = (1..=29)
+        .map(|n| format!("ReferencesChapter {n}"))
+        .chain(std::iter::once("References".to_owned()))
+        .collect();
+    let chapters = record(
+        &["doi:10.1016/b978-0-12-374551-4.00037-3"],
+        &list.join(" "),
+        &[],
+        2009,
+    );
+    let numbers: Vec<String> = (1..=28).map(|n| n.to_string()).collect();
+    let page = format!(
+        "{} Justify Your Alpha In Press, Nature Human Behavior Daniel Lakens, Federico G. Adolfi",
+        numbers.join(" ")
+    );
+    let a = assess(&Claim::from_text(&page), &chapters);
+    assert_ne!(a.title.agreement, Agreement::Match);
+    assert_ne!(a.title.agreement, Agreement::Partial);
+    // A title with a number in it still counts its number beside words.
+    let cancer = record(
+        &["doi:10.3322/caac.21590"],
+        "Cancer statistics, 2020",
+        &[],
+        2020,
+    );
+    let cited = Claim::from_text(
+        "Siegel RL, Miller KD, Jemal A. Cancer statistics, 2020. CA Cancer J Clin. 2020;70:7-30.",
+    );
+    assert_eq!(assess(&cited, &cancer).title.agreement, Agreement::Match);
+}

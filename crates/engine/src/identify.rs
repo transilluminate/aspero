@@ -119,6 +119,7 @@ impl Engine {
         title: Option<&str>,
         title_hint: Option<&str>,
     ) -> IdentifyReport {
+        let first_page = &without_line_numbers(first_page);
         // Metadata titles of a word or two are more often placeholders than
         // titles; the largest type on the page is the title, however short.
         let titles: Vec<&str> = [(title_hint, 1), (title, 3)]
@@ -254,6 +255,42 @@ fn candidates(page: &str) -> Vec<WorkId> {
 /// A title that isn't one: empty, a placeholder, a word processor's file
 /// name ("Microsoft Word - draft3.docx"), a file name, or under
 /// `min_words` words.
+/// The page without a manuscript's margin line numbers: lines that are
+/// a number alone, at least [`LINE_NUMBER_RUN`] in a row counting up by
+/// one ("1", "2", … "28"). Page furniture: read as text they matched a
+/// chapter list's "Chapter 1 … Chapter 29" (#309). Other numbers alone on
+/// a line (a page number, a table's column) stay.
+fn without_line_numbers(page: &str) -> String {
+    let lines: Vec<&str> = page.lines().collect();
+    let number = |l: &str| l.trim().parse::<u32>().ok();
+    let mut drop = vec![false; lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        let mut j = i;
+        while let Some(n) = number(lines[j]) {
+            if j + 1 < lines.len() && number(lines[j + 1]) == Some(n + 1) {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if number(lines[i]).is_some() && j + 1 - i >= LINE_NUMBER_RUN {
+            drop[i..=j].fill(true);
+        }
+        i = j + 1;
+    }
+    lines
+        .iter()
+        .zip(&drop)
+        .filter(|(_, d)| !**d)
+        .map(|(l, _)| *l)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// How many numbered lines in a row make margin line numbers.
+const LINE_NUMBER_RUN: usize = 5;
+
 fn junk_title(title: &str, min_words: usize) -> bool {
     let lower = title.trim().to_lowercase();
     let placeholder = [
@@ -334,6 +371,22 @@ mod tests {
                 .filter(|id| id.to_string() == "doi:10.1234/jt.2020.1")
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn margin_line_numbers_are_dropped() {
+        let mut page = String::new();
+        for n in 1..=28 {
+            let _ = writeln!(page, "{n}");
+        }
+        page.push_str("Justify Your Alpha\nIn Press, Nature Human Behavior\n3\n4\nTable 1\n");
+        let kept = without_line_numbers(&page);
+        assert!(kept.starts_with("Justify Your Alpha"), "{kept:?}");
+        assert!(kept.contains("\n3\n4\n"), "short runs stay: {kept:?}");
+        assert_eq!(
+            without_line_numbers("Deep learning\n12\n"),
+            "Deep learning\n12"
         );
     }
 }

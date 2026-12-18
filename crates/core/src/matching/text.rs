@@ -570,11 +570,17 @@ impl Normalised {
         if title_words.is_empty() {
             return 0.0;
         }
-        let present = title_words
+        let found: Vec<&String> = title_words
             .iter()
             .filter(|w| self.words.contains(w))
-            .count();
-        let share = present as f64 / title_words.len() as f64;
+            .collect();
+        // Numbers count only beside a word: a page's margin line numbers
+        // aren't "Chapter 1 … Chapter 29" (#309).
+        let lettered = |w: &str| w.chars().any(char::is_alphabetic);
+        if !found.iter().any(|w| lettered(w)) && title_words.iter().any(|w| lettered(w)) {
+            return 0.0;
+        }
+        let share = found.len() as f64 / title_words.len() as f64;
         let share = if share < 2.0 / 3.0 {
             share / 2.0
         } else {

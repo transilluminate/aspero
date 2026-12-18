@@ -3,6 +3,19 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.51.2
+
+Fixed:
+
+- A record's title isn't found in a reference by its numbers alone: a
+  manuscript page's margin line numbers ("1 2 … 28") matched a chapter
+  list titled "ReferencesChapter 1 … ReferencesChapter 29 References"
+  as `title: match`. A title's numbers count only beside one of its
+  words ("Cancer statistics, 2020" is as before) (#309).
+- `identify` drops a manuscript's margin line numbers (five or more
+  lines in a row, each a number alone, counting up by one) before it
+  reads the page, so they no longer outrank the title hint (#309).
+
 ## 0.51.1
 
 Fixed:

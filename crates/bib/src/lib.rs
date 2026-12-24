@@ -15,6 +15,7 @@ pub mod cite;
 mod csl;
 #[cfg(feature = "docx")]
 pub mod docx;
+mod links;
 mod ris;
 mod write;
 
@@ -22,7 +23,7 @@ use std::fmt;
 
 use aspero_core::matching::find_ids;
 use aspero_core::{ArxivId, Claim, Doi, WorkId};
-use biblatex::{Bibliography, ChunksExt, Person};
+use biblatex::{ChunksExt, Person};
 
 pub use csl::parse_csl_json;
 pub use ris::parse_ris;
@@ -128,14 +129,11 @@ pub fn read(src: &str) -> Result<(Format, Vec<BibEntry>), ReadError> {
     Ok((format, entries))
 }
 
-/// Parses a `.bib` file's contents into entries, in file order.
+/// Parses a `.bib` file's contents into entries, in file order, each with
+/// what its `crossref` and `xdata` copy in. One that leads back to its own
+/// entry is left out; a `@string` that does is an error.
 pub fn parse(src: &str) -> Result<Vec<BibEntry>, ReadError> {
-    let bib = Bibliography::parse(src).map_err(|e| ReadError::Invalid {
-        format: Format::Bibtex,
-        line: line_at(src, e.span.start),
-        message: e.kind.to_string(),
-    })?;
-    Ok(bib.iter().map(entry).collect())
+    Ok(links::bibliography(src)?.iter().map(entry).collect())
 }
 
 /// The 1-based line of byte `at`.

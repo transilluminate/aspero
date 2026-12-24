@@ -3,6 +3,24 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.53.1
+
+Fixed:
+
+- A `.bib` entry whose `crossref` or `xdata` led back to itself, a
+  `@string` defined by itself, or a long enough chain of either
+  overflowed the stack, which ended the process. An entry's looping link
+  is now left out and the entry read; a looping `@string` that an entry
+  uses is an error naming its line, as are chains of more than 32, braces
+  more than 64 deep (thousands also took seconds to read), and strings or
+  links that expand to more than 128 MiB.
+- FFI: the last hold on an `Aspero` let go by one of its own calls (an
+  agent's, still running when the app replaced its handle) ended the app.
+  A handle now lets go of its runtime without waiting, so dropping one
+  no longer holds the app's thread for a name lookup still out, either.
+- `claim_from_page`: a page whose title or tags held a great many `&` or
+  `<` could take minutes.
+
 ## 0.53.0
 
 Added:

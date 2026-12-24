@@ -1,0 +1,6 @@
+@string{a = "A"}
+@string{b = a # a}
+@book{x, title=b, crossref={y}}
+@book{y, title={Y}, crossref={x}, ids={z}}
+@xdata{s, volume={3}, xdata={z, z}}
+@book{, title={T}, crossref={}}

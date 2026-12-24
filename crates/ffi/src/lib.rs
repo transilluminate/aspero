@@ -140,7 +140,7 @@ impl CallToken {
 #[derive(uniffi::Object)]
 pub struct Aspero {
     engine: Engine,
-    runtime: tokio::runtime::Runtime,
+    runtime: OwnRuntime,
     cache: Option<Arc<SqliteCache>>,
     mailto: Option<String>,
 }
@@ -202,7 +202,7 @@ impl Aspero {
             .map_err(|e| setup(e.to_string()))?;
         Ok(Arc::new(Aspero {
             engine,
-            runtime,
+            runtime: OwnRuntime(Some(runtime)),
             cache,
             mailto,
         }))
@@ -221,7 +221,7 @@ impl Aspero {
             .unwrap();
         Arc::new(Aspero {
             engine,
-            runtime,
+            runtime: OwnRuntime(Some(runtime)),
             cache: None,
             mailto: None,
         })
@@ -250,7 +250,7 @@ impl Aspero {
                 None => work.await,
             }
         };
-        let mut task = Abortable(self.runtime.spawn(work));
+        let mut task = Abortable(self.runtime.handle().spawn(work));
         let cancelled = async {
             match &cancel {
                 Some(token) => token.cancelled().await,
@@ -265,11 +265,82 @@ impl Aspero {
     }
 }
 
+/// A handle's runtime, let go without waiting. Dropped the usual way, a
+/// runtime waits for its blocking work, which panics on a thread that runs
+/// tasks. The last to hold a handle may be such a task, of its own: an
+/// agent's call, still running once the app has let go. UniFFI gives a
+/// panic there to Swift's `deinit`, which can only end the app. Elsewhere
+/// the wait would hold the app's thread for as long as a name lookup takes.
+struct OwnRuntime(Option<tokio::runtime::Runtime>);
+
+impl OwnRuntime {
+    fn handle(&self) -> &tokio::runtime::Handle {
+        self.0
+            .as_ref()
+            .expect("a handle has its runtime until it's dropped")
+            .handle()
+    }
+}
+
+impl Drop for OwnRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
 /// Aborts its task when dropped.
 struct Abortable<T>(JoinHandle<T>);
 
 impl<T> Drop for Abortable<T> {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// The app may let go of a handle while a call on it still runs (an
+    /// agent's, through the MCP server), leaving the call the last to hold
+    /// it: it's then dropped on one of its own workers, where dropping a
+    /// Tokio runtime the usual way panics, and a panic in a Swift `deinit`
+    /// ends the app.
+    #[test]
+    fn the_last_handle_may_drop_on_its_own_worker() {
+        let aspero = Aspero::over(Engine::builder().build());
+        let last = aspero.clone();
+        let (go, wait) = tokio::sync::oneshot::channel::<()>();
+        let (said, heard) = std::sync::mpsc::channel();
+        aspero.runtime.handle().spawn(async move {
+            let _ = wait.await;
+            // As UniFFI frees one.
+            let dropped = catch_unwind(AssertUnwindSafe(|| drop(last)));
+            let _ = said.send(dropped.is_ok());
+        });
+        drop(aspero);
+        go.send(()).unwrap();
+        assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+
+    /// Letting go of a handle, on the app's main thread as like as not,
+    /// doesn't wait for blocking work still out (a slow name lookup).
+    #[test]
+    fn dropping_a_handle_waits_for_nothing() {
+        let aspero = Aspero::over(Engine::builder().build());
+        let (started, begun) = std::sync::mpsc::channel();
+        aspero.runtime.handle().spawn_blocking(move || {
+            let _ = started.send(());
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        begun.recv_timeout(Duration::from_secs(5)).unwrap();
+        let before = Instant::now();
+        drop(aspero);
+        assert!(before.elapsed() < Duration::from_secs(1));
     }
 }

@@ -538,3 +538,20 @@ fn look_alikes_in_tags_are_folded() {
     ));
     assert_eq!(ids(&p), ["doi:10.1038/s41586-020-2649-2"]);
 }
+
+/// A page made to be slow takes no longer than its size asks: 2 MB of what
+/// would each start something, never ended. A search to the end for each
+/// took minutes.
+#[test]
+fn unended_markup_takes_no_time() {
+    for piece in ["&", "<"] {
+        let html = format!("<title>{}</title>", piece.repeat(1_900_000));
+        let started = std::time::Instant::now();
+        let _ = page(&html);
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(30),
+            "{piece}: {took:?}"
+        );
+    }
+}

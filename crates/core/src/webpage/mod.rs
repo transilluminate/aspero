@@ -476,10 +476,12 @@ fn tidy(s: &str) -> Option<String> {
             .collect();
         let tag = name.starts_with(|c: char| c.is_ascii_alphabetic())
             && (FORMATTING.contains(&name.as_str()) || name.contains(':'));
-        match after.find('>') {
-            Some(gt) if tag && !after[..gt].contains('<') => {
+        // No further than the next `<`, which no tag holds: a long text of
+        // `<`s would be searched through for each.
+        match after.find(['<', '>']) {
+            Some(end) if tag && after[end..].starts_with('>') => {
                 out.push_str(&rest[..lt]);
-                rest = &after[gt + 1..];
+                rest = &after[end + 1..];
             }
             _ => {
                 out.push_str(&rest[..=lt]);

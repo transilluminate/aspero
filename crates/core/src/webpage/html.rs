@@ -348,7 +348,8 @@ pub(super) fn decode(s: &str) -> Cow<'_, str> {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        match after.find(';').filter(|&semi| semi <= 10) {
+        // No further: a long text of `&`s would be searched through for each.
+        match after.bytes().take(11).position(|b| b == b';') {
             Some(semi) if reference(&after[..semi]).is_some() => {
                 out.push(reference(&after[..semi]).unwrap_or('&'));
                 rest = &after[semi + 1..];

@@ -31,18 +31,18 @@ pub fn mention(file: &str, text: &str, m: &Mention) -> Value {
 
 /// The mention's line, trimmed, cut to a window around it when long.
 fn context(text: &str, m: &Mention) -> String {
-    let line_start = text[..m.span.start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[m.span.end..]
-        .find('\n')
-        .map_or(text.len(), |i| m.span.end + i);
-    let before: Vec<char> = text[line_start..m.span.start].chars().collect();
-    let after: Vec<char> = text[m.span.end..line_end].chars().collect();
-    let cut_before = before.len() > CONTEXT;
-    let cut_after = after.len() > CONTEXT;
-    let before: String = before[before.len().saturating_sub(CONTEXT)..]
-        .iter()
-        .collect();
-    let after: String = after[..after.len().min(CONTEXT)].iter().collect();
+    // Read no further than shown: a line may be a whole file, with
+    // thousands of mentions.
+    let on_line = |c: &char| *c != '\n';
+    let before = text[..m.span.start].chars().rev().take_while(on_line);
+    let mut before: Vec<char> = before.take(CONTEXT + 1).collect();
+    let after = text[m.span.end..].chars().take_while(on_line);
+    let mut after: Vec<char> = after.take(CONTEXT + 1).collect();
+    let (cut_before, cut_after) = (before.len() > CONTEXT, after.len() > CONTEXT);
+    before.truncate(CONTEXT);
+    after.truncate(CONTEXT);
+    let before: String = before.iter().rev().collect();
+    let after: String = after.iter().collect();
     format!(
         "{}{}{}{}{}",
         if cut_before { "…" } else { "" },

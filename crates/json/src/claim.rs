@@ -1,7 +1,7 @@
 //! Claims as callers write them: one JSON object (or plain reference) per
 //! line, echoed back on every result.
 
-use aspero_core::{Claim, WorkId};
+use aspero_core::{Claim, IdKind, WorkId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -107,13 +107,12 @@ impl ClaimInput {
             Some(text) => Claim::from_input(text),
             None => Claim::default(),
         };
-        let prefixed = [
-            self.doi.map(|d| format!("doi:{d}")),
-            self.arxiv.map(|a| format!("arxiv:{a}")),
-            self.id,
-        ];
-        for raw in prefixed.into_iter().flatten().chain(self.ids) {
-            let id: WorkId = raw.parse().map_err(|e| format!("{e}"))?;
+        // A field's identifier may have its own label ("doi:10.…") or not.
+        let read = |kind, raw: Option<String>| raw.map(|r| WorkId::parse_as(kind, &r));
+        let given = [read(IdKind::Doi, self.doi), read(IdKind::Arxiv, self.arxiv)];
+        let written = self.id.into_iter().chain(self.ids).map(|raw| raw.parse());
+        for id in given.into_iter().flatten().chain(written) {
+            let id = id.map_err(|e| format!("{e}"))?;
             if !claim.ids.contains(&id) {
                 claim.ids.push(id);
             }

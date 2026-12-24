@@ -10,7 +10,7 @@
 //! would misread the tags: "Journal Article" after `%0` is no author's
 //! name.
 
-use crate::id::WorkId;
+use crate::id::{IdKind, WorkId};
 use crate::matching::{Claim, find_ids};
 
 /// The claim a tagged reference makes, or `None` if `text` is none.
@@ -19,7 +19,14 @@ pub fn claim(text: &str) -> Option<Claim> {
     let fields = if text.starts_with("{{") {
         template(text)?
     } else if text.starts_with("TY ") {
-        tags(text, ris_tag).map(|f| ris(&f))?
+        // One space before the hyphen is a tag's only where the record's
+        // first has one: "Whole-body CT - when and why" is a title.
+        let tag = if text.starts_with("TY  ") {
+            |text: &str, at| ris_tag(text, at).filter(|_| text[at + 2..].starts_with("  "))
+        } else {
+            ris_tag
+        };
+        tags(text, tag).map(|f| ris(&f))?
     } else if text.starts_with("%0 ") || text.starts_with("%A ") {
         tags(text, endnote_tag).map(|f| endnote(&f))?
     } else {
@@ -27,6 +34,12 @@ pub fn claim(text: &str) -> Option<Claim> {
     };
     let claim = fields.into_claim();
     (!claim.is_empty()).then_some(claim)
+}
+
+/// The identifier a field of `kind` holds, its own label before it or not
+/// (`doi = doi:10.…`, `arxiv = arXiv:1706.03762`).
+fn labelled(kind: IdKind, value: &str) -> Option<WorkId> {
+    WorkId::parse_as(kind, value).ok()
 }
 
 /// What a tagged reference gives, before it's a claim.
@@ -38,8 +51,8 @@ struct Fields {
     container: Option<String>,
     volume: Option<String>,
     page: Option<String>,
-    /// Identifiers as `kind:value`, or text to scan (a URL).
-    ids: Vec<String>,
+    ids: Vec<WorkId>,
+    /// Text to find more in: URLs.
     links: Vec<String>,
 }
 
@@ -48,8 +61,7 @@ impl Fields {
         let mut ids: Vec<WorkId> = Vec::new();
         let parsed = self
             .ids
-            .iter()
-            .filter_map(|raw| raw.parse::<WorkId>().ok())
+            .into_iter()
             .chain(self.links.iter().flat_map(|l| find_ids(l)));
         for id in parsed {
             if !ids.contains(&id) {
@@ -157,19 +169,18 @@ fn template(text: &str) -> Option<Fields> {
     fields.volume = get(&["volume"]);
     fields.page = get(&["pages", "page", "at"]);
     for (key, kind) in [
-        ("doi", "doi"),
-        ("pmid", "pmid"),
-        ("arxiv", "arxiv"),
-        ("eprint", "arxiv"),
-        ("isbn", "isbn"),
+        ("doi", IdKind::Doi),
+        ("pmid", IdKind::Pmid),
+        ("arxiv", IdKind::Arxiv),
+        ("eprint", IdKind::Arxiv),
+        ("isbn", IdKind::Isbn),
     ] {
-        if let Some(v) = get(&[key]) {
-            fields.ids.push(format!("{kind}:{v}"));
-        }
+        let value = get(&[key]);
+        fields.ids.extend(value.and_then(|v| labelled(kind, &v)));
     }
     if let Some(pmc) = get(&["pmc"]) {
-        let pmc = pmc.trim_start_matches("PMC");
-        fields.ids.push(format!("pmcid:PMC{pmc}"));
+        let pmc = format!("PMC{}", pmc.trim_start_matches("PMC"));
+        fields.ids.extend(labelled(IdKind::Pmcid, &pmc));
     }
     fields.links.extend(get(&["url"]));
     Some(fields)
@@ -351,11 +362,13 @@ fn ris(fields: &[(String, String)]) -> Fields {
         page: pages(first(&["SP"]), first(&["EP"])),
         ..Fields::default()
     };
-    out.ids
-        .extend(all(&["DO"]).into_iter().map(|d| format!("doi:{d}")));
+    let read = |tag, kind| {
+        let values = all(&[tag]);
+        values.into_iter().filter_map(move |v| labelled(kind, &v))
+    };
+    out.ids.extend(read("DO", IdKind::Doi));
     // `SN` holds a book's ISBN or a journal's ISSN: an ISBN is one.
-    out.ids
-        .extend(all(&["SN"]).into_iter().map(|n| format!("isbn:{n}")));
+    out.ids.extend(read("SN", IdKind::Isbn));
     out.links.extend(all(&["UR", "L1", "L2"]));
     out
 }
@@ -396,7 +409,7 @@ fn endnote(fields: &[(String, String)]) -> Fields {
         out.links.push(doi);
     }
     if let Some(isbn) = first("@") {
-        out.ids.push(format!("isbn:{isbn}"));
+        out.ids.extend(labelled(IdKind::Isbn, &isbn));
     }
     out.links.extend(first("U"));
     out
@@ -463,6 +476,8 @@ mod tests {
 
         let arxiv = claim("{{cite arXiv |last=Vaswani |title=Attention Is All You Need |eprint=1706.03762 |class=cs.CL |year=2017}}").unwrap();
         assert_eq!(arxiv.ids[0].to_string(), "arxiv:1706.03762");
+        let twice = claim("{{cite arXiv |title=Attention |arxiv=arXiv:1706.03762}}").unwrap();
+        assert_eq!(twice.ids, arxiv.ids);
         // Not a citation template, or nothing in it.
         assert!(claim("{{Infobox journal |title=Nature}}").is_none());
         assert!(claim("{{cite journal}}").is_none());
@@ -511,6 +526,15 @@ mod tests {
             (Some("101"), Some("39-43"))
         );
         assert_eq!(endnote.ids[0].to_string(), "doi:10.3904/kjm.2026.101.1.39");
+
+        // A title's own capitals and dash aren't a tag.
+        let ct =
+            claim("TY  - JOUR  TI  - Whole-body CT - when and why  DO  - doi:10.1000/x  ER  -")
+                .unwrap();
+        assert_eq!(ct.title.as_deref(), Some("Whole-body CT - when and why"));
+        assert_eq!(ct.ids[0].to_string(), "doi:10.1000/x", "labelled twice");
+        let single = claim("TY - JOUR AU - Smith, J TI - A title DO - 10.1000/x ER -").unwrap();
+        assert_eq!(single.title.as_deref(), Some("A title"));
 
         // Free text that merely starts so isn't a record.
         assert!(claim("TY Smith, A study of things. 2020.").is_none());

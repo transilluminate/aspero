@@ -27,6 +27,11 @@ pub async fn run(engine: &Engine, args: ClaimArgs, out: Out) -> Result<Exit, Fai
             Ok(c) => c,
             Err(e) => {
                 exit = exit.worst(Exit::Usage);
+                match out.format {
+                    Format::Json | Format::Auto => {}
+                    Format::Jsonl => print_line(&merged(echo.clone(), json!({"error": e}))),
+                    _ => output::eprint_warning(&format!("{input}: {e}")),
+                }
                 docs.push(merged(echo, json!({"error": e})));
                 continue;
             }
@@ -110,7 +115,14 @@ pub async fn run(engine: &Engine, args: ClaimArgs, out: Out) -> Result<Exit, Fai
                 }
                 output::eprint_usage(&report.usage);
             }
-            Format::Jsonl => candidates.iter().for_each(print_line),
+            Format::Jsonl => {
+                for candidate in candidates {
+                    print_line(&merged(echo.clone(), candidate));
+                }
+                for e in &errors {
+                    output::eprint_warning(e);
+                }
+            }
             Format::Bibtex | Format::Ris | Format::CslJson | Format::Cite => {
                 unreachable!("rejected in main")
             }

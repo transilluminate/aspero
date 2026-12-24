@@ -67,3 +67,28 @@ fn a_page_that_says_nothing_exits_not_found() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("says which work it is"), "{stderr}");
 }
+
+/// `resolve` in lines says which claim each line is about, a bad one too.
+#[test]
+fn resolve_in_lines_names_each_claim() {
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aspero"))
+        .args(["--format", "jsonl", "resolve", "-"])
+        .env("ASPERO_CACHE_DIR", cache.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    // A byte-order mark first, as some Windows programs write.
+    stdin
+        .write_all("\u{FEFF}{\"key\": \"a\", \"doi\": \"nonsense\"}\n".as_bytes())
+        .unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let line: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(line["claim_key"], "a");
+    assert!(line["error"].is_string(), "{line}");
+}

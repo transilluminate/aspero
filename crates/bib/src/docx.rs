@@ -119,7 +119,10 @@ impl Fields {
         let mut in_instr = false;
         let mut in_text = false;
         loop {
-            match reader.read_event() {
+            let event = reader.read_event();
+            // `<w:t/>` holds nothing, and no end follows it.
+            let empty = matches!(event, Ok(Event::Empty(_)));
+            match event {
                 Ok(Event::Start(e) | Event::Empty(e)) => match e.name().as_ref() {
                     b"w:fldChar" => match attr(&e, b"w:fldCharType").as_deref() {
                         Some("begin") => open.push(String::new()),
@@ -135,8 +138,8 @@ impl Fields {
                             self.field(&instr);
                         }
                     }
-                    b"w:instrText" => in_instr = true,
-                    b"w:t" => in_text = true,
+                    b"w:instrText" => in_instr = !empty,
+                    b"w:t" => in_text = !empty,
                     b"w:tab" => text.push('\t'),
                     b"w:br" => text.push('\n'),
                     _ => {}
@@ -160,22 +163,22 @@ impl Fields {
                     }
                 }
                 Ok(Event::GeneralRef(r)) => {
-                    // An entity inside text: `&amp;` and friends.
-                    let name: &[u8] = &r;
-                    let resolved = match name {
-                        b"amp" => "&",
-                        b"lt" => "<",
-                        b"gt" => ">",
-                        b"quot" => "\"",
-                        b"apos" => "'",
-                        _ => "",
+                    // A character inside text by name or number: `&amp;`,
+                    // `&#233;`.
+                    let resolved = match &*r {
+                        b"amp" => Some('&'),
+                        b"lt" => Some('<'),
+                        b"gt" => Some('>'),
+                        b"quot" => Some('"'),
+                        b"apos" => Some('\''),
+                        _ => r.resolve_char_ref().ok().flatten(),
                     };
                     if in_instr {
                         if let Some(instr) = open.last_mut() {
-                            instr.push_str(resolved);
+                            instr.extend(resolved);
                         }
                     } else if in_text {
-                        text.push_str(resolved);
+                        text.extend(resolved);
                     }
                 }
                 Ok(Event::Eof) | Err(_) => break,
@@ -326,6 +329,13 @@ mod tests {
             "isbn:9780262035613"
         );
         assert_eq!(read.entries[0].key, "1");
+    }
+
+    #[test]
+    fn characters_by_number_and_empty_runs_are_read() {
+        let body = "<w:p><w:r><w:t/></w:r><w:r><w:instrText/></w:r>\n<w:r><w:t>Andr&#233; &#x2013; notes &nosuch;</w:t></w:r>\n</w:p>";
+        let read = read_docx(&docx(body, None)).unwrap();
+        assert_eq!(read.text, "André – notes \n");
     }
 
     #[test]

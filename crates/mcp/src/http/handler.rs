@@ -85,7 +85,7 @@ impl Handler {
         let query = engine_query(name, &arguments);
         let estimate_only =
             name == "analyse" && arguments.get("estimate_only") == Some(&true.into());
-        let arguments = Value::Object(arguments);
+        let mut arguments = Value::Object(arguments);
         let spends = (self.shared.tools.spec(name)).is_some_and(|s| tools::spends(s, &arguments));
         // The key's sessions' paid calls in flight hold their estimates, as
         // a session's do.
@@ -101,6 +101,15 @@ impl Handler {
         let (result, cost) = match held {
             Err(e) => (Err(e), 0.0),
             Ok(held) => {
+                // An analysis spends up to what it's given: no more than
+                // the key has left, as well as the session.
+                if name == "analyse"
+                    && held.is_some()
+                    && let Ok(left) = self.daily_left(key)
+                    && left < tools::estimate(name, &arguments)
+                {
+                    arguments["budget"] = left.into();
+                }
                 let holdings = self.shared.host.as_deref().map(HostHoldings);
                 let result = (self.shared.tools)
                     .call_holding(session, name, arguments, holdings.as_ref().map(|h| h as _))

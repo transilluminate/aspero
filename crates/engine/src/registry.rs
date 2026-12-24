@@ -17,7 +17,7 @@ use aspero_core::{
     WorkId,
 };
 
-use crate::{Engine, Entry, LookupReport, LookupResult};
+use crate::{Attempt, Engine, Entry, LookupReport, LookupResult};
 
 /// Whether `record`, found by `asked`, looks like two works an aggregator
 /// merged into one: OpenAlex's record naming two works' PMIDs or DOIs in
@@ -468,9 +468,10 @@ impl Engine {
         let mut own_seen = vec![false; report.results.len()];
         // Per result, the registry's record of its own DOI.
         let mut owns: Vec<Option<SourceRecord>> = vec![None; report.results.len()];
-        for ((i, other), (_, theirs)) in wanted.into_iter().zip(answers) {
+        for ((i, other), (attempt, theirs)) in wanted.into_iter().zip(answers) {
             let own = !std::mem::replace(&mut own_seen[i], true);
             let result = &mut report.results[i];
+            result.note_failed(&attempt);
             let (Some(theirs), Some(ours)) = (theirs, result.record.as_mut()) else {
                 continue;
             };
@@ -523,11 +524,15 @@ impl Engine {
             return;
         };
         let mut notices: Vec<WorkId> = Vec::new();
-        for record in report.results.iter().filter_map(|r| r.record.as_ref()) {
+        for result in &report.results {
+            let Some(record) = &result.record else {
+                continue;
+            };
             for u in &record.work.notices {
                 if let Some(n) = &u.notice
                     && u.kind != NoticeKind::NewVersion
                     && n.kind() == IdKind::Doi
+                    && !own_notice(result, n)
                     && !notices.contains(n)
                 {
                     notices.push(n.clone());
@@ -553,6 +558,26 @@ impl Engine {
         let first = self.lookup(&notices, FieldSet::DEFAULT).await;
         for (p, u) in first.usage {
             crate::add_usage(&mut report.usage, &p, u);
+        }
+        // Per notice, every attempt at it: the failed ones are noted on
+        // each work it's about.
+        let asked: Vec<Vec<Attempt>> = registered
+            .iter()
+            .zip(&first.results)
+            .map(|((a, _), r)| [a].into_iter().chain(&r.attempts).cloned().collect())
+            .collect();
+        for result in &mut report.results {
+            let failed: Vec<Attempt> = result
+                .record
+                .iter()
+                .flat_map(|r| &r.work.notices)
+                .filter_map(|u| u.notice.as_ref().filter(|n| !own_notice(result, n)))
+                .filter_map(|n| notices.iter().position(|x| x == n))
+                .flat_map(|at| asked[at].iter().cloned())
+                .collect();
+            for attempt in &failed {
+                result.note_failed(attempt);
+            }
         }
         let appeared: Vec<Option<PartialDate>> = registered
             .into_iter()
@@ -582,9 +607,12 @@ impl Engine {
             };
             let own: Vec<&WorkId> = record.ids.iter().chain([&result.id]).collect();
             let revised: Vec<&WorkId> = record.work.notice_for.iter().map(|t| &t.work).collect();
+            // A work retracted in place is its own notice: its own dates
+            // are the work's, not the notice's.
             let at = |u: &Notice| {
                 u.notice
                     .as_ref()
+                    .filter(|n| !own.iter().any(|x| same_work_id(x, n)))
                     .and_then(|n| notices.iter().position(|x| x == n))
             };
             record.work.notices.retain(|u| {
@@ -602,6 +630,17 @@ impl Engine {
             }
         }
     }
+}
+
+/// Whether `notice` is `result`'s own work: retracted in place, it's
+/// named as its own notice.
+fn own_notice(result: &LookupResult, notice: &WorkId) -> bool {
+    same_work_id(&result.id, notice)
+        || result
+            .record
+            .iter()
+            .flat_map(|r| &r.ids)
+            .any(|id| same_work_id(id, notice))
 }
 
 /// When a date's period starts: 2026-12 is no earlier than 2026-12-01.

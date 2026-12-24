@@ -554,6 +554,11 @@ const EDITION_CHECKED_CAP: f64 = 0.8;
 /// [`weigh`], settled: a reason that lists differences always lists
 /// one. Agreeing without them is [`Reason::Unconfirmed`]; a closest work
 /// that differs in nothing named isn't a mismatch to report.
+/// The candidate [`judge`] would make the verdict about.
+pub(crate) fn best_of(claim: &Claim, report: &ResolveReport) -> Option<usize> {
+    decide(claim, report).2
+}
+
 fn decide(claim: &Claim, report: &ResolveReport) -> (Verdict, Reason, Option<usize>) {
     match weigh(claim, report) {
         (

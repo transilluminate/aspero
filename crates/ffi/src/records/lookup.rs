@@ -6,7 +6,7 @@ use aspero_engine::{
 };
 use aspero_json::Status;
 
-use super::{ErrorKind, FreeCopyKind, OpenAccess, ProviderUsage, Verification, Work};
+use super::{ErrorKind, Failure, FreeCopyKind, OpenAccess, ProviderUsage, Verification, Work};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum LookupStatus {
@@ -122,6 +122,11 @@ pub struct Lookup {
     pub latest: Option<Work>,
     /// With `full`.
     pub disagreements: Vec<Disagreement>,
+    /// Sources that failed while the work found was filled in (with
+    /// `full`: its notices, open access, the DOI's registry's check): what
+    /// they'd have added is unknown, so no notices here isn't "none".
+    #[uniffi(default = [])]
+    pub errors: Vec<Failure>,
 }
 
 impl Lookup {
@@ -139,6 +144,7 @@ impl Lookup {
                     found_with_trailing_punctuation: false,
                     latest: None,
                     disagreements: Vec::new(),
+                    errors: Vec::new(),
                 };
             }
             InputLookup::Looked(looked) => looked,
@@ -173,6 +179,7 @@ impl Lookup {
             found_with_trailing_punctuation: false,
             latest: None,
             disagreements: Vec::new(),
+            errors: result.errors.iter().map(Failure::from).collect(),
         }
     }
 }
@@ -235,6 +242,20 @@ impl From<engine::Decision> for IdentifiedBy {
             _ => IdentifiedBy::TitleSearch,
         }
     }
+}
+
+/// What [`Aspero::identify`](crate::Aspero::identify) found, and which
+/// sources failed finding it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Identified {
+    /// `None` when nothing is sure enough.
+    pub identification: Option<Identification>,
+    /// Every source that failed, identified or not: looking up the page's
+    /// identifiers, or verifying. Not identified with errors may be for
+    /// want of them: worth asking again.
+    pub errors: Vec<Failure>,
+    /// Every call's, identified or not.
+    pub usage: Vec<ProviderUsage>,
 }
 
 /// The work a document is, and how that was decided.

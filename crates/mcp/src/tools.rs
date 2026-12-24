@@ -427,12 +427,15 @@ impl Tools {
             .identify(&a.text, a.title.as_deref(), a.title_hint.as_deref())
             .await;
         let Some(found) = report.identified else {
+            let mut message = "not identified: nothing on the page is sure enough (try \
+                               `title_hint`, the largest type at the top of the page)"
+                .to_owned();
+            if !report.errors.is_empty() {
+                let failed: Vec<String> = report.errors.iter().map(ToString::to_string).collect();
+                message = format!("{message}; sources failed: {}", failed.join("; "));
+            }
             return Err(Failed {
-                error: ToolError::new(
-                    ToolErrorKind::NotFound,
-                    "not identified: nothing on the page is sure enough (try `title_hint`, \
-                     the largest type at the top of the page)",
-                ),
+                error: ToolError::new(ToolErrorKind::NotFound, message),
                 usage: report.usage,
             });
         };

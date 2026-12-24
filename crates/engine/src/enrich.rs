@@ -4,7 +4,7 @@
 
 use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
-use crate::{Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
+use crate::{Attempt, Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
 
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
@@ -21,7 +21,9 @@ impl Engine {
     pub async fn add_notices(&self, report: &mut LookupReport) {
         if let Some(entry) = self.registry() {
             let works = found_records(&report.results, |_| true);
-            for (i, found) in self.ask_about(entry, works, &mut report.usage).await {
+            let asked = self.ask_about(entry, works, &mut report.usage).await;
+            asked.note_on(&mut report.results);
+            for (i, found) in asked.found {
                 if let Some(record) = report.results[i].record.as_mut() {
                     take_authors(record, &found);
                     record.work.issued_print = resolve::print_date(record, &found);
@@ -63,7 +65,8 @@ impl Engine {
             let answers = self
                 .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
-            for ((i, asked), (_, found)) in wanted.into_iter().zip(answers) {
+            for ((i, asked), (attempt, found)) in wanted.into_iter().zip(answers) {
+                report.results[i].note_failed(&attempt);
                 let Some(record) = report.results[i].record.as_mut() else {
                     continue;
                 };
@@ -127,7 +130,9 @@ impl Engine {
                 continue;
             }
             let works = found_records(&report.results, |r| r.work.open_access.is_none());
-            for (i, found) in self.ask_about(entry, works, &mut report.usage).await {
+            let asked = self.ask_about(entry, works, &mut report.usage).await;
+            asked.note_on(&mut report.results);
+            for (i, found) in asked.found {
                 let Some(record) = report.results[i].record.as_mut() else {
                     continue;
                 };
@@ -153,13 +158,13 @@ impl Engine {
 
     /// One provider's records of works it didn't supply itself, each asked
     /// for by an identifier it accepts: `(work index, record)` per work it
-    /// knows.
+    /// knows, and the asks that failed.
     pub(crate) async fn ask_about<'a>(
         &self,
         entry: &Entry,
         works: impl IntoIterator<Item = (usize, &'a SourceRecord)>,
         usage: &mut Vec<(ProviderId, Usage)>,
-    ) -> Vec<(usize, SourceRecord)> {
+    ) -> Asked {
         let provider = entry.provider.id();
         let kinds = &entry.provider.capabilities().lookup_kinds;
         let wanted: Vec<(usize, WorkId)> = works
@@ -170,16 +175,39 @@ impl Engine {
                 Some((i, id.clone()))
             })
             .collect();
+        let mut asked = Asked::default();
         if wanted.is_empty() {
-            return Vec::new();
+            return asked;
         }
         let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
         let answers = self.lookup_at(entry, &ids, FieldSet::ALL, usage).await;
-        wanted
-            .into_iter()
-            .zip(answers)
-            .filter_map(|((i, _), (_, record))| Some((i, record?)))
-            .collect()
+        for ((i, _), (attempt, record)) in wanted.into_iter().zip(answers) {
+            match record {
+                Some(record) => asked.found.push((i, record)),
+                None => asked.failed.push((i, attempt)),
+            }
+        }
+        asked
+    }
+}
+
+/// What one provider said of works asked about ([`Engine::ask_about`]).
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// `(work index, record)` per work it knows.
+    pub found: Vec<(usize, SourceRecord)>,
+    /// `(work index, attempt)` per work it didn't, failed or not.
+    pub failed: Vec<(usize, Attempt)>,
+}
+
+impl Asked {
+    /// Notes the failed asks on the results asked about.
+    pub(crate) fn note_on(&self, results: &mut [LookupResult]) {
+        for (i, attempt) in &self.failed {
+            if let Some(result) = results.get_mut(*i) {
+                result.note_failed(attempt);
+            }
+        }
     }
 }
 

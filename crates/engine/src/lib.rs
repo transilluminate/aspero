@@ -596,6 +596,15 @@ pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Adds `error` to `errors` unless one alike (the same words, which name
+/// the provider) is there.
+pub(crate) fn push_new(errors: &mut Vec<EngineError>, error: EngineError) {
+    let words = error.to_string();
+    if !errors.iter().any(|e| e.to_string() == words) {
+        errors.push(error);
+    }
+}
+
 /// Adds `usage` to a per-provider total.
 pub fn add_usage(totals: &mut Vec<(ProviderId, Usage)>, provider: &ProviderId, usage: Usage) {
     match totals.iter_mut().find(|(p, _)| p == provider) {

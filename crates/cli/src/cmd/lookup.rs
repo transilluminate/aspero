@@ -1,5 +1,6 @@
 //! `aspero lookup`: works by identifier, falling through providers.
 
+use std::fmt::Write as _;
 use std::io::IsTerminal;
 
 use aspero_engine::{Engine, Extras, InputLookup, Looked, LookupResult, describe_notice};
@@ -276,8 +277,13 @@ pub fn text(item: &Value, looked: Option<&Looked>) -> String {
                 conflicts.join("; ")
             )
         };
+        let mut warnings = String::new();
+        for e in &looked.result.errors {
+            let warning = term::paint("warning:", Paint::Warning);
+            let _ = write!(warnings, "\n  {warning} {e}");
+        }
         return format!(
-            "{label}  {status} via {}{served}\n{}{latest}{conflicts}\n",
+            "{label}  {status} via {}{served}\n{}{latest}{conflicts}{warnings}\n",
             record.source,
             output::work_text(record, "  ")
         );

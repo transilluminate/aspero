@@ -413,8 +413,10 @@ pub struct Verification {
     pub best_match: Option<Candidate>,
     /// With `full`: every candidate, most confident first.
     pub candidates: Vec<Candidate>,
-    /// Providers that failed, searching or looking up the claim's
-    /// identifiers; what they'd have found is unknown.
+    /// Every source that failed, once each: searching, looking up the
+    /// claim's identifiers (another's finding the work or not), or asked
+    /// for `bestMatch`'s notices. What they'd have found is unknown: no
+    /// notices with errors isn't "none".
     pub errors: Vec<Failure>,
     /// Whether the claim's `site` decided which work `bestMatch` is: of
     /// works matching about as well, the page's publisher's ("chosen as

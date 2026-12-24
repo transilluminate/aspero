@@ -546,7 +546,7 @@ pub(super) fn verdict_text(input: &str, v: &Verification) -> String {
         let note = format!("chosen as {site}'s publisher's, of works matching about as well");
         lines.push(format!("  {}", term::paint(&note, Paint::Dim)));
     }
-    for e in &v.report.errors {
+    for e in &v.report.failures() {
         let warning = term::paint("warning:", Paint::Warning);
         lines.push(format!("  {warning} {e}"));
     }

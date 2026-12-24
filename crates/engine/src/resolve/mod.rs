@@ -36,7 +36,7 @@ use aspero_core::{
 use futures::FutureExt as _;
 use futures::stream::{self, Stream, StreamExt};
 
-use crate::verdict::{Verification, judge};
+use crate::verdict::{Verification, best_of, judge};
 use crate::{Engine, EngineError, LookupResult, Progress, progress};
 use std::sync::Arc;
 
@@ -120,26 +120,40 @@ pub struct ResolveReport {
     pub lookups: Vec<LookupResult>,
     /// Providers that failed; their absence from candidates is not evidence.
     pub errors: Vec<EngineError>,
+    /// Providers that failed when asked for the candidates' notices: the
+    /// notices may be incomplete. Never evidence about the claim.
+    pub notice_errors: Vec<EngineError>,
     pub usage: Vec<(ProviderId, Usage)>,
 }
 
 impl ResolveReport {
-    /// Every failure: providers' searches, and lookups of the claimed
-    /// identifiers that failed rather than finding nothing.
+    /// Every failure, once each: providers' searches, lookups of the
+    /// claimed identifiers (another source's finding the record or not),
+    /// and asks for notices.
     pub fn failures(&self) -> Vec<EngineError> {
-        let lookups = self
-            .lookups
+        let lookups = self.lookups.iter().flat_map(|l| {
+            l.attempts
+                .iter()
+                .filter_map(|a| match &a.outcome {
+                    crate::Outcome::Failed(error) => Some(EngineError::Provider {
+                        provider: a.provider.clone(),
+                        error: error.clone(),
+                    }),
+                    _ => None,
+                })
+                .chain(l.errors.iter().cloned())
+        });
+        let mut all = Vec::new();
+        for e in self
+            .errors
             .iter()
-            .filter(|l| l.record.is_none())
-            .flat_map(|l| &l.attempts)
-            .filter_map(|a| match &a.outcome {
-                crate::Outcome::Failed(error) => Some(EngineError::Provider {
-                    provider: a.provider.clone(),
-                    error: error.clone(),
-                }),
-                _ => None,
-            });
-        self.errors.iter().cloned().chain(lookups).collect()
+            .cloned()
+            .chain(lookups)
+            .chain(self.notice_errors.iter().cloned())
+        {
+            crate::push_new(&mut all, e);
+        }
+        all
     }
 }
 
@@ -192,6 +206,7 @@ impl Engine {
         // Rescored against the reading settled on.
         progress::candidates(&report.candidates);
         self.detail_notices(&mut report).await;
+        self.best_notices(&settled, &mut report).await;
         let mut v = judge(&settled, report);
         self.check_edition(&settled, &mut v).await;
         // As written, not as settled: a DOI cut short at a line break shows
@@ -265,11 +280,54 @@ impl Engine {
             let answers = self
                 .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
-            for ((i, _), (_, record)) in wanted.into_iter().zip(answers) {
+            for ((i, _), (attempt, record)) in wanted.into_iter().zip(answers) {
+                if let crate::Outcome::Failed(error) = attempt.outcome {
+                    let provider = attempt.provider;
+                    crate::push_new(
+                        &mut report.notice_errors,
+                        EngineError::Provider { provider, error },
+                    );
+                }
                 if let Some(record) = record {
                     merge_notices(&mut report.candidates[i].notices, &record.work.notices);
                 }
             }
+        }
+    }
+
+    /// The notices of the work the verdict will be about, as a full lookup
+    /// gives them ([`add_notices`](Self::add_notices)): the DOI's
+    /// registry's and Europe PMC's, in both directions, dated. Cached, as
+    /// lookups are; failures go to `notice_errors`.
+    async fn best_notices(&self, claim: &Claim, report: &mut ResolveReport) {
+        let Some(c) = best_of(claim, report).and_then(|i| report.candidates.get_mut(i)) else {
+            return;
+        };
+        let record = c.merged_record();
+        let Some(id) = record.ids.first().cloned() else {
+            return;
+        };
+        let mut lookups = crate::LookupReport {
+            results: vec![LookupResult {
+                id,
+                record: Some(record),
+                attempts: Vec::new(),
+                errors: Vec::new(),
+            }],
+            usage: Vec::new(),
+        };
+        self.add_notices(&mut lookups).await;
+        for (p, u) in lookups.usage {
+            crate::add_usage(&mut report.usage, &p, u);
+        }
+        let Some(result) = lookups.results.pop() else {
+            return;
+        };
+        if let Some(found) = result.record {
+            c.notices = found.work.notices;
+        }
+        for e in result.errors {
+            crate::push_new(&mut report.notice_errors, e);
         }
     }
 

@@ -589,12 +589,25 @@ mod cancelled {
         );
         let v = engine.verify(&claim, 5).await;
         assert_eq!(v.verdict.as_str(), "verified", "{v:?}");
-        assert!(!whys(&events).is_empty());
+        // The matcher's request is done with; the ask for the verdict's
+        // work's notices, after it, waits out its deadline here.
+        let cancelled = events.named("aspero::net", "request");
+        let whys = |lookup: bool| -> Vec<&str> {
+            cancelled
+                .iter()
+                .filter(|e| e.field("error") == Some("cancelled"))
+                .filter(|e| (e.field("op") == Some("lookup")) == lookup)
+                .filter_map(|e| e.field("why"))
+                .collect()
+        };
+        assert!(!whys(false).is_empty());
         assert!(
-            whys(&events).iter().all(|w| w == "done"),
+            whys(false).iter().all(|w| *w == "done"),
             "{:?}",
-            whys(&events)
+            whys(false)
         );
+        assert_eq!(whys(true), ["deadline"]);
+        assert_eq!(v.report.failures().len(), 1, "named: {v:?}");
         // A request that completes says no why.
         assert!(
             events

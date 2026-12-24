@@ -9,7 +9,7 @@ use aspero_core::{
 use crate::inflight::Answer;
 use crate::observe::{self, FromCache, op};
 use crate::progress::{self, SourceState};
-use crate::{Engine, Entry, Served, add_usage, transport};
+use crate::{Engine, EngineError, Entry, Served, add_usage, transport};
 
 /// The outcome of one provider's attempt at one ID.
 #[derive(Debug, Clone)]
@@ -58,6 +58,10 @@ pub struct LookupResult {
     /// Every provider tried, in order. Empty: no enabled provider accepts
     /// this kind of identifier.
     pub attempts: Vec<Attempt>,
+    /// Providers that failed while the record found was filled in after
+    /// the lookup (its notices, open access, the DOI's registry's check):
+    /// what they'd have added is unknown, and its absence is no evidence.
+    pub errors: Vec<EngineError>,
 }
 
 impl LookupResult {
@@ -77,6 +81,20 @@ impl LookupResult {
             .iter()
             .rfind(|a| matches!(a.outcome, Outcome::Found))
             .map(|a| a.served)
+    }
+
+    /// Notes `attempt`, made while filling in the record found, if it
+    /// failed: once per provider and error.
+    pub(crate) fn note_failed(&mut self, attempt: &Attempt) {
+        if let Outcome::Failed(error) = &attempt.outcome {
+            crate::push_new(
+                &mut self.errors,
+                EngineError::Provider {
+                    provider: attempt.provider.clone(),
+                    error: error.clone(),
+                },
+            );
+        }
     }
 
     /// Why nothing was asked, when no enabled provider accepts this kind
@@ -183,6 +201,7 @@ impl Engine {
                 id: id.clone(),
                 record: None,
                 attempts: Vec::new(),
+                errors: Vec::new(),
             })
             .collect();
         let mut usage: Vec<(ProviderId, Usage)> = Vec::new();

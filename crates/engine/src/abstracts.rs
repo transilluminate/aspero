@@ -69,7 +69,7 @@ impl Engine {
                 .copied()
                 .enumerate()
                 .filter(|(i, _)| found[*i].is_none());
-            for (i, record) in self.ask_about(entry, missing, &mut usage).await {
+            for (i, record) in self.ask_about(entry, missing, &mut usage).await.found {
                 let id = entry.provider.id();
                 if self.overruled(&record, works[i])
                     || !self.abstract_stands(&id, works[i])

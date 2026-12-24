@@ -15,7 +15,7 @@ use aspero_core::id::{Mention, scan};
 use aspero_core::matching::{self, Agreement};
 use aspero_core::{Claim, FieldSet, ProviderId, SourceRecord, Usage, WorkId};
 
-use crate::{Engine, SEARCH_LIMIT, Verdict, Verification, add_usage};
+use crate::{Engine, EngineError, SEARCH_LIMIT, Verdict, Verification, add_usage};
 
 /// Identifiers looked up per page.
 pub const MAX_IDENTIFIERS: usize = 6;
@@ -76,6 +76,10 @@ pub struct IdentifyReport {
     pub identified: Option<Identified>,
     /// Every call's, identified or not: the lookups and the verification.
     pub usage: Vec<(ProviderId, Usage)>,
+    /// Every provider that failed, identified or not, once each: looking up
+    /// the page's identifiers, or in the verification. What they'd have
+    /// found is unknown: nothing identified may be for want of them.
+    pub errors: Vec<EngineError>,
 }
 
 impl Identified {
@@ -171,6 +175,7 @@ impl Engine {
             claim.ids = vec![id.clone()];
             let verification = self.verify(&claim, SEARCH_LIMIT).await;
             return IdentifyReport {
+                errors: failed(&found.results, &verification),
                 usage: spent(found.usage, &verification),
                 identified: Some(Identified {
                     decided_by,
@@ -196,6 +201,7 @@ impl Engine {
         claim.text = Some(top);
         let verification = self.verify(&claim, SEARCH_LIMIT).await;
         IdentifyReport {
+            errors: failed(&found.results, &verification),
             usage: spent(found.usage, &verification),
             identified: matches!(verification.verdict, Verdict::Verified | Verdict::Plausible)
                 .then_some(Identified {
@@ -205,6 +211,23 @@ impl Engine {
                 }),
         }
     }
+}
+
+/// The lookups' failures and the verification's, once each.
+fn failed(lookups: &[crate::LookupResult], verification: &Verification) -> Vec<EngineError> {
+    let mut errors = Vec::new();
+    let tried = lookups.iter().flat_map(|l| &l.attempts);
+    for attempt in tried {
+        if let crate::Outcome::Failed(error) = &attempt.outcome {
+            let provider = attempt.provider.clone();
+            let error = error.clone();
+            crate::push_new(&mut errors, EngineError::Provider { provider, error });
+        }
+    }
+    for e in verification.report.failures() {
+        crate::push_new(&mut errors, e);
+    }
+    errors
 }
 
 /// The lookups' usage and the verification's, together.

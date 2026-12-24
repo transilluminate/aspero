@@ -104,6 +104,26 @@ impl Crossref {
 
     /// Paced for the polite pool's list limit (3 req/s), the stricter of
     /// its two.
+    /// Whether `request` asks for one work (`/works/{doi}`): Crossref
+    /// allows those faster than lists (searches, batched lookups), so they
+    /// can be paced apart, [`single_work_interval`](Self::single_work_interval)
+    /// apart.
+    pub fn single_work(request: &HttpRequest) -> bool {
+        url::Url::parse(&request.url).is_ok_and(|url| {
+            let mut segments = url.path_segments().into_iter().flatten();
+            segments.next() == Some("works") && segments.next().is_some_and(|s| !s.is_empty())
+        })
+    }
+
+    /// How far apart to start single-work requests: 5 a second in the
+    /// polite pool (with a contact address), 2.5 without. Crossref allows
+    /// single works faster than lists (10 a second, observed 2026-11), but
+    /// with the lists' 3 beside them, 8 a second drew 429s for both
+    /// (2026-12-24): it counts them together.
+    pub fn single_work_interval(polite: bool) -> Duration {
+        Duration::from_millis(if polite { 200 } else { 400 })
+    }
+
     pub fn default_policy() -> ResiliencePolicy {
         let mut policy = ResiliencePolicy::default();
         policy.min_interval = Duration::from_millis(350);

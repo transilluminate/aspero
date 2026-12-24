@@ -409,7 +409,15 @@ impl Tools {
             .collect();
         let (positions, valid) = InputClaim::valid(&claims);
         let mut batch = self.engine.verify_batch(&valid, SEARCH_LIMIT);
-        while let Some((k, v)) = batch.next().await {
+        let mut verified: Vec<(usize, aspero_engine::Verification)> = Vec::new();
+        while let Some(kv) = batch.next().await {
+            verified.push(kv);
+        }
+        let late = batch.late_notices().await;
+        for (k, mut v) in verified {
+            if let Some(l) = late.iter().find(|l| l.index == k) {
+                v.take_late_notices(l);
+            }
             let i = positions[k];
             results[i] = Some(aspero_json::verification(claims[i].echo(), &v, a.full));
         }

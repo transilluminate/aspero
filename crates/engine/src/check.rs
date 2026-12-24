@@ -191,13 +191,26 @@ impl Engine {
     ) -> CheckReport {
         let mut slots: Vec<Option<Checked>> = (0..claims.len()).map(|_| None).collect();
         let mut verifications = self.verify_batch(claims, limit);
+        let mut arrived: Vec<Option<Verification>> = (0..claims.len()).map(|_| None).collect();
         while let Some((i, verification)) = verifications.next().await {
+            arrived[i] = Some(verification);
+            progress(i);
+        }
+        // Retractions among them: their notices first.
+        for late in verifications.late_notices().await {
+            if let Some(Some(v)) = arrived.get_mut(late.index) {
+                v.take_late_notices(&late);
+            }
+        }
+        for (i, verification) in arrived.into_iter().enumerate() {
+            let Some(verification) = verification else {
+                continue;
+            };
             let findings = findings(&claims[i], &verification);
             slots[i] = Some(Checked {
                 verification,
                 findings,
             });
-            progress(i);
         }
         let usage = verifications.into_usage();
         let mut checked: Vec<Checked> = slots

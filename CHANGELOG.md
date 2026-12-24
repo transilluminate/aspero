@@ -10,7 +10,15 @@ Changed:
 - `verify` asks for the verdict's work's notices as `lookup --full`
   does: the DOI's registry's and Europe PMC's, in both directions,
   dated. A retraction or expression of concern only Europe PMC lists is
-  now in `notices`. For the best match only, cached like lookups.
+  now in `notices`. For the best match only, cached like lookups; a
+  batch asks for all its claims' together once they're verified
+  (`Batch::late_notices`, a request or two per source), so results
+  still stream as each claim finishes. The verdict, reason and best
+  match never depend on them.
+- **Swift:** `VerifyListener` gains `onNotices(index, notices, errors)`:
+  after a claim's `onResult`, at most once, before `verifyEach` returns,
+  where its best match's notices or errors changed; both are complete
+  sets, to replace `onResult`'s. `verify` takes them into its answer.
 - **Swift:** `identify` answers `Identified` (`identification`, `nil`
   when nothing is sure enough, beside `errors` and `usage`) rather than
   `Identification?` (#311).

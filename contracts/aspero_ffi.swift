@@ -2690,7 +2690,8 @@ public func FfiConverterTypeMcpServer_lower(_ value: McpServer) -> UInt64 {
 
 
 /**
- * Receives each verification as it finishes.
+ * Receives each verification as it finishes, then its best match's
+ * notices, asked for together once every claim is verified.
  */
 public protocol VerifyListener: AnyObject, Sendable {
     
@@ -2699,9 +2700,22 @@ public protocol VerifyListener: AnyObject, Sendable {
      */
     func onResult(result: Verification) 
     
+    /**
+     * The best match's notices for the claim at `index`, at most once,
+     * after its `on_result` and before `verify_each` returns; only where
+     * they or the errors changed. `notices` is the work's complete set
+     * (retractions, corrections, concerns, newer versions), and `errors`
+     * every source that failed for the claim, once each, those that
+     * failed asking for notices too: both replace what `on_result` gave.
+     * The verdict, reason and best match never change. Cancelled before
+     * the notices are asked for, no call comes.
+     */
+    func onNotices(index: UInt32, notices: [Notice], errors: [Failure]) 
+    
 }
 /**
- * Receives each verification as it finishes.
+ * Receives each verification as it finishes, then its best match's
+ * notices, asked for together once every claim is verified.
  */
 open class VerifyListenerImpl: VerifyListener, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -2768,6 +2782,27 @@ open func onResult(result: Verification)  {try! rustCall() {
 }
 }
     
+    /**
+     * The best match's notices for the claim at `index`, at most once,
+     * after its `on_result` and before `verify_each` returns; only where
+     * they or the errors changed. `notices` is the work's complete set
+     * (retractions, corrections, concerns, newer versions), and `errors`
+     * every source that failed for the claim, once each, those that
+     * failed asking for notices too: both replace what `on_result` gave.
+     * The verdict, reason and best match never change. Cancelled before
+     * the notices are asked for, no call comes.
+     */
+open func onNotices(index: UInt32, notices: [Notice], errors: [Failure])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifylistener_on_notices(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterSequenceTypeNotice.lower(notices),
+        FfiConverterSequenceTypeFailure.lower(errors),uniffiCallStatus
+    )
+}
+}
+    
 
     
 }
@@ -2809,6 +2844,34 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
                 }
                 return uniffiObj.onResult(
                      result: try FfiConverterTypeVerification_lift(result)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onNotices: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            notices: RustBuffer,
+            errors: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onNotices(
+                     index: try FfiConverterUInt32.lift(index),
+                     notices: try FfiConverterSequenceTypeNotice.lift(notices),
+                     errors: try FfiConverterSequenceTypeFailure.lift(errors)
                 )
             }
 
@@ -17196,6 +17259,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 6182) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

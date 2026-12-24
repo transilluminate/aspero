@@ -118,3 +118,83 @@ async fn identify_names_the_sources_that_failed_when_nothing_is_identified() {
     assert!(report.identified.is_none());
     assert_eq!(providers(&report.errors), ["openalex"]);
 }
+
+/// Two claims by DOI: "Deep learning", which the registry says was
+/// retracted, and "Deep learning for AI".
+fn two_claims() -> Vec<aspero_core::Claim> {
+    vec![
+        aspero_core::Claim::from_text("doi:10.1038/nature14539"),
+        aspero_core::Claim::from_text("doi:10.1145/3448250"),
+    ]
+}
+
+fn retracted_in_registry() -> SourceRecord {
+    let mut registered = deep_learning();
+    let mut retraction = Notice::new(NoticeKind::Retraction);
+    retraction.date = Some(PartialDate::from_year(2020));
+    registered.work.notices = vec![retraction];
+    registered
+}
+
+#[tokio::test]
+async fn a_batch_asks_for_its_best_matches_notices_together_at_the_end() {
+    use futures::StreamExt as _;
+    let openalex =
+        Arc::new(Scripted::new("openalex").with(vec![deep_learning(), deep_learning_for_ai()]));
+    let crossref = registry(vec![retracted_in_registry(), deep_learning_for_ai()], false);
+    let engine = engine(vec![openalex, crossref]);
+    let claims = two_claims();
+
+    let mut batch = engine.verify_batch(&claims, 5);
+    let mut got = Vec::new();
+    while let Some(kv) = batch.next().await {
+        got.push(kv);
+    }
+    // As given, before the notices are asked for.
+    assert!(got.iter().all(|(_, v)| v.notices.is_empty()), "{got:?}");
+    let late = batch.late_notices().await;
+    // Only the claim whose notices changed.
+    let indexes: Vec<usize> = late.iter().map(|l| l.index).collect();
+    assert_eq!(indexes, [0]);
+    assert_eq!(late[0].notices.len(), 1);
+    assert!(late[0].errors.is_empty());
+    let (_, v) = got.iter_mut().find(|(k, _)| *k == 0).unwrap();
+    let (verdict, best) = (v.verdict, v.best_match);
+    v.take_late_notices(&late[0]);
+    assert_eq!((v.verdict, v.best_match), (verdict, best));
+    assert_eq!(v.notices[0].kind, NoticeKind::Retraction);
+    assert!(
+        v.reason_text.contains("; notice: RETRACTED"),
+        "{}",
+        v.reason_text
+    );
+    // Asked once.
+    assert!(batch.late_notices().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batchs_failed_ask_for_notices_is_named_for_each_claim() {
+    use futures::StreamExt as _;
+    let openalex =
+        Arc::new(Scripted::new("openalex").with(vec![deep_learning(), deep_learning_for_ai()]));
+    let engine = engine(vec![openalex, registry(Vec::new(), true)]);
+    let claims = two_claims();
+
+    let mut batch = engine.verify_batch(&claims, 5);
+    while batch.next().await.is_some() {}
+    let mut late = batch.late_notices().await;
+    late.sort_by_key(|l| l.index);
+    // No notices, but not for want of asking: each says who failed.
+    let named: Vec<(usize, Vec<String>)> = late
+        .iter()
+        .map(|l| (l.index, providers(&l.errors)))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (0, vec!["crossref".to_owned()]),
+            (1, vec!["crossref".to_owned()])
+        ]
+    );
+    assert!(late.iter().all(|l| l.notices.is_empty()));
+}

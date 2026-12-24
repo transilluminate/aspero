@@ -75,7 +75,19 @@ pub async fn run(
         }
     }
     let mut verified = engine.verify_batch(&valid, limit);
+    // Each kept as it finishes, until its best match's notices are in.
+    let mut arrived: Vec<(usize, Verification)> = Vec::new();
     while let Some((k, v)) = verified.next().await {
+        arrived.push((k, v));
+        results.arrived(arrived.len());
+    }
+    let late = verified.late_notices().await;
+    for l in &late {
+        if let Some((_, v)) = arrived.iter_mut().find(|(k, _)| *k == l.index) {
+            v.take_late_notices(l);
+        }
+    }
+    for (k, v) in arrived {
         let i = positions[k];
         let claim = &claims[i];
         let mut item = aspero_json::verification(echo(claim, page_source), &v, out.full);
@@ -308,6 +320,11 @@ impl Results {
             exit: Exit::Ok,
             report,
         }
+    }
+
+    /// `n` claims verified so far, their results to follow.
+    fn arrived(&mut self, n: usize) {
+        self.progress.show(n);
     }
 
     fn add(&mut self, i: usize, mut done: Done) {

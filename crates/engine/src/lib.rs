@@ -83,7 +83,7 @@ mod versions;
 
 pub use abstracts::{Abstract, AbstractsReport};
 pub use aspero_core::matching::WorkKind;
-pub use batch::Batch;
+pub use batch::{Batch, LateNotices};
 pub use budget::Budget;
 pub use check::{
     BibliographyReport, CheckReport, CheckSummary, Checked, CheckedEntry, Finding, Severity,

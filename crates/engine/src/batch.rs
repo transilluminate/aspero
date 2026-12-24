@@ -1,21 +1,27 @@
 //! Verifying a batch of claims: every claimed identifier looked up in one
-//! batched call first, then the claims verified several at a time.
+//! batched call first, then the claims verified several at a time, then
+//! their best matches' notices asked for together.
 
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use aspero_core::{Claim, ProviderId, Usage};
+use aspero_core::{Claim, Notice, ProviderId, SourceRecord, Usage};
 use futures::stream::{self, BoxStream, Stream, StreamExt};
 
 use crate::observe::{self, CallScope};
-use crate::{Engine, Progress, Verification, add_usage};
+use crate::{Engine, EngineError, Progress, Verification, add_usage, push_new};
 
 /// Verifications as they complete, each with its claim's index, in any
-/// order. [`usage`](Batch::usage) totals what the batch has cost so far,
-/// its prefetch included.
+/// order, without their best matches' notices: those come together once
+/// the stream ends, from [`late_notices`](Batch::late_notices).
+/// [`usage`](Batch::usage) totals what the batch has cost so far, its
+/// prefetch included.
 pub struct Batch<'a> {
+    engine: &'a Engine,
     steps: BoxStream<'a, Step>,
+    /// Per verification with a best match, what to ask its notices by.
+    asked: Vec<Asked>,
     usage: Vec<(ProviderId, Usage)>,
     /// More than one claim, the batch's id not yet taken: it is at the
     /// first poll.
@@ -23,6 +29,31 @@ pub struct Batch<'a> {
     /// With more than one claim, outside an engine call: the id its
     /// claims' calls and prefetch name as `parent`.
     scope: Option<Arc<CallScope>>,
+}
+
+/// A verified claim's best match, as it was when its verification was
+/// given.
+struct Asked {
+    index: usize,
+    work: SourceRecord,
+    errors: Vec<EngineError>,
+}
+
+/// A verified claim's best match's notices, asked for once its batch's
+/// claims were verified ([`Batch::late_notices`]). Only for claims whose
+/// notices or errors changed; never its verdict, reason or best match,
+/// which notices don't decide.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct LateNotices {
+    /// The claim's index in the batch's claims.
+    pub index: usize,
+    /// Every notice of the best match: to replace those its verification
+    /// gave.
+    pub notices: Vec<Notice>,
+    /// Every source that failed for the claim, once each: those its
+    /// verification gave and any that failed asking for notices.
+    pub errors: Vec<EngineError>,
 }
 
 // One step at a time, straight from the stream: not worth boxing.
@@ -68,6 +99,8 @@ impl Engine {
             .verify_many_with(claims, limit, progress)
             .map(|(i, v)| Step::Verified(i, v));
         Batch {
+            engine: self,
+            asked: Vec::new(),
             steps: stream::once(prefetch)
                 .map(Step::Prefetched)
                 .chain(verified)
@@ -91,6 +124,55 @@ impl Batch<'_> {
         for (p, u) in usage {
             add_usage(&mut self.usage, p, *u);
         }
+    }
+
+    /// Once the stream has ended, the best matches' notices of the claims
+    /// it gave, asked for together (a request or two per source, cached)
+    /// as a full lookup asks: the DOI's registry's and Europe PMC's, in
+    /// both directions, dated. One per claim whose notices or errors
+    /// changed; a source that failed is in `errors` of each claim it was
+    /// asked about. Asked once: called again, it answers nothing. A batch
+    /// dropped before the end asks nothing.
+    pub async fn late_notices(&mut self) -> Vec<LateNotices> {
+        let asked = std::mem::take(&mut self.asked);
+        if asked.is_empty() {
+            return Vec::new();
+        }
+        let engine = self.engine;
+        let works: Vec<SourceRecord> = asked.iter().map(|a| a.work.clone()).collect();
+        let n = works.len();
+        let input = || format!("{n} best matches' notices");
+        let work = Box::pin(engine.notices_of(works));
+        let mut call = std::pin::pin!(engine.observed(
+            crate::observe::op::LOOKUP,
+            n,
+            input,
+            work,
+            crate::observe::never_fails,
+        ));
+        let scope = self.scope.clone();
+        let (answers, usage) =
+            std::future::poll_fn(|cx| observe::within(scope.clone(), || call.as_mut().poll(cx)))
+                .await;
+        self.add_usage(&usage);
+        asked
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(a, answer)| {
+                let (notices, failed) = answer?;
+                let mut errors = a.errors;
+                let before = errors.len();
+                for e in failed {
+                    push_new(&mut errors, e);
+                }
+                let changed = notices != a.work.work.notices || errors.len() > before;
+                changed.then_some(LateNotices {
+                    index: a.index,
+                    notices,
+                    errors,
+                })
+            })
+            .collect()
     }
 
     /// The batch's total usage, once it's done.
@@ -118,6 +200,13 @@ impl Stream for Batch<'_> {
                 Step::Prefetched(usage) => self.add_usage(&usage),
                 Step::Verified(i, v) => {
                     self.add_usage(&v.report.usage);
+                    if let Some(best) = v.best_match.map(|b| &v.report.candidates[b]) {
+                        self.asked.push(Asked {
+                            index: i,
+                            work: best.merged_record(),
+                            errors: v.report.failures(),
+                        });
+                    }
                     return Poll::Ready(Some((i, v)));
                 }
             }

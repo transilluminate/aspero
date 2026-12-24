@@ -49,6 +49,20 @@ pub use merge::compare;
 pub(crate) use merge::{merge_notices, print_date};
 use rank::rank;
 
+/// When a verification asks for its best match's notices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Notices {
+    /// Before the verdict: a claim verified alone.
+    Now,
+    /// Once the batch's claims are verified, all together; and never for
+    /// a provisional verdict.
+    Later,
+}
+
+/// Per work, its notices and the sources that failed asking
+/// ([`Engine::notices_of`]).
+pub(crate) type WorksNotices = Vec<Option<(Vec<Notice>, Vec<EngineError>)>>;
+
 /// Claims verified at once in batches. Providers pace themselves, so this
 /// overlaps different providers' waits rather than adding load to any one;
 /// and it keeps a batch from queueing so many requests that a caller
@@ -173,9 +187,19 @@ impl Engine {
     /// A panic in aspero's own code (a bug) is caught here: the claim is
     /// [unverifiable](crate::Reason::InternalError), and the rest of a batch
     /// goes on.
+    ///
+    /// The best match's notices are asked for here, as a full lookup asks
+    /// ([`add_notices`](Self::add_notices)); a batch asks for them all
+    /// together once its claims are verified ([`Batch::late_notices`]).
+    ///
+    /// [`Batch::late_notices`]: crate::Batch::late_notices
     pub async fn verify(&self, claim: &Claim, limit: u32) -> Verification {
+        self.verify_now(claim, limit, Notices::Now).await
+    }
+
+    async fn verify_now(&self, claim: &Claim, limit: u32, notices: Notices) -> Verification {
         let work = Box::pin(async {
-            std::panic::AssertUnwindSafe(self.verify_claim(claim, limit))
+            std::panic::AssertUnwindSafe(self.verify_claim(claim, limit, notices))
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|panic| Verification::internal(claim, &*panic))
@@ -185,7 +209,7 @@ impl Engine {
             .await
     }
 
-    async fn verify_claim(&self, claim: &Claim, limit: u32) -> Verification {
+    async fn verify_claim(&self, claim: &Claim, limit: u32, notices: Notices) -> Verification {
         // Alternative readings of claimed identifiers are looked up with
         // them, alongside the citation matchers; which was meant is settled
         // after, so a broken DOI costs no extra round of lookups.
@@ -196,17 +220,25 @@ impl Engine {
             }
         }
         let report = self.gather(&wide, limit, Some(claim)).await;
-        self.judged(claim, report).await
+        self.judged(claim, report, notices).await
     }
 
     /// `report` judged for `claim`: its alternative readings settled,
-    /// retraction notices detailed, a book's edition checked.
-    pub(super) async fn judged(&self, claim: &Claim, mut report: ResolveReport) -> Verification {
+    /// retraction notices detailed (and, `Now`, the best match's asked
+    /// for), a book's edition checked.
+    pub(super) async fn judged(
+        &self,
+        claim: &Claim,
+        mut report: ResolveReport,
+        notices: Notices,
+    ) -> Verification {
         let settled = settle_alternatives(claim, &mut report);
         // Rescored against the reading settled on.
         progress::candidates(&report.candidates);
         self.detail_notices(&mut report).await;
-        self.best_notices(&settled, &mut report).await;
+        if notices == Notices::Now {
+            self.best_notices(&settled, &mut report).await;
+        }
         let mut v = judge(&settled, report);
         self.check_edition(&settled, &mut v).await;
         // As written, not as settled: a DOI cut short at a line break shows
@@ -238,7 +270,8 @@ impl Engine {
             .map(move |(i, claim)| {
                 let scope = progress.clone().map(|p| progress::Scope::new(p, i));
                 async move {
-                    let v = progress::within(scope.clone(), self.verify(claim, limit)).await;
+                    let verify = self.verify_now(claim, limit, Notices::Later);
+                    let v = progress::within(scope.clone(), verify).await;
                     if let Some(scope) = scope {
                         scope.close();
                     }
@@ -296,39 +329,63 @@ impl Engine {
     }
 
     /// The notices of the work the verdict will be about, as a full lookup
-    /// gives them ([`add_notices`](Self::add_notices)): the DOI's
-    /// registry's and Europe PMC's, in both directions, dated. Cached, as
-    /// lookups are; failures go to `notice_errors`.
+    /// gives them ([`notices_of`](Self::notices_of)); failures go to
+    /// `notice_errors`.
     async fn best_notices(&self, claim: &Claim, report: &mut ResolveReport) {
         let Some(c) = best_of(claim, report).and_then(|i| report.candidates.get_mut(i)) else {
             return;
         };
-        let record = c.merged_record();
-        let Some(id) = record.ids.first().cloned() else {
-            return;
-        };
-        let mut lookups = crate::LookupReport {
-            results: vec![LookupResult {
-                id,
-                record: Some(record),
-                attempts: Vec::new(),
-                errors: Vec::new(),
-            }],
-            usage: Vec::new(),
-        };
-        self.add_notices(&mut lookups).await;
-        for (p, u) in lookups.usage {
+        let (mut asked, usage) = self.notices_of(vec![c.merged_record()]).await;
+        for (p, u) in usage {
             crate::add_usage(&mut report.usage, &p, u);
         }
-        let Some(result) = lookups.results.pop() else {
-            return;
+        if let Some((notices, errors)) = asked.pop().flatten() {
+            c.notices = notices;
+            for e in errors {
+                crate::push_new(&mut report.notice_errors, e);
+            }
+        }
+    }
+
+    /// Each work's notices as a full lookup gives them ([`add_notices`]):
+    /// the DOI's registry's and Europe PMC's, in both directions, dated;
+    /// with the sources that failed. Asked together, cached as lookups
+    /// are. `None` for a work with no identifier to ask by.
+    ///
+    /// [`add_notices`]: Self::add_notices
+    pub(crate) async fn notices_of(
+        &self,
+        works: Vec<SourceRecord>,
+    ) -> (WorksNotices, Vec<(ProviderId, Usage)>) {
+        let asked: Vec<bool> = works.iter().map(|r| !r.ids.is_empty()).collect();
+        let mut lookups = crate::LookupReport {
+            results: works
+                .into_iter()
+                .filter(|r| !r.ids.is_empty())
+                .map(|record| LookupResult {
+                    id: record.ids[0].clone(),
+                    record: Some(record),
+                    attempts: Vec::new(),
+                    errors: Vec::new(),
+                })
+                .collect(),
+            usage: Vec::new(),
         };
-        if let Some(found) = result.record {
-            c.notices = found.work.notices;
+        if !lookups.results.is_empty() {
+            self.add_notices(&mut lookups).await;
         }
-        for e in result.errors {
-            crate::push_new(&mut report.notice_errors, e);
-        }
+        let mut answered = lookups.results.into_iter();
+        let out = asked
+            .into_iter()
+            .map(|asked| {
+                if !asked {
+                    return None;
+                }
+                let result = answered.next()?;
+                Some((result.record?.work.notices, result.errors))
+            })
+            .collect();
+        (out, lookups.usage)
     }
 
     /// Looks up every identifier the claims assert, in one batched call per

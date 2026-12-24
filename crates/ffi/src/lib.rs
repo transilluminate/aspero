@@ -48,11 +48,21 @@ pub enum AsperoError {
     Cache(String),
 }
 
-/// Receives each verification as it finishes.
+/// Receives each verification as it finishes, then its best match's
+/// notices, asked for together once every claim is verified.
 #[uniffi::export(with_foreign)]
 pub trait VerifyListener: Send + Sync {
     /// One result; its `index` says which claim.
     fn on_result(&self, result: Verification);
+    /// The best match's notices for the claim at `index`, at most once,
+    /// after its `on_result` and before `verify_each` returns; only where
+    /// they or the errors changed. `notices` is the work's complete set
+    /// (retractions, corrections, concerns, newer versions), and `errors`
+    /// every source that failed for the claim, once each, those that
+    /// failed asking for notices too: both replace what `on_result` gave.
+    /// The verdict, reason and best match never change. Cancelled before
+    /// the notices are asked for, no call comes.
+    fn on_notices(&self, index: u32, notices: Vec<records::Notice>, errors: Vec<records::Failure>);
 }
 
 /// Follows each claim while it's verified, for showing the work as it

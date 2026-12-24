@@ -698,6 +698,18 @@ impl aspero_ffi::VerifyListener for Heard {
     fn on_result(&self, result: aspero_ffi::records::Verification) {
         self.push(format!("{} result", result.index));
     }
+    fn on_notices(
+        &self,
+        index: u32,
+        notices: Vec<aspero_ffi::records::Notice>,
+        errors: Vec<aspero_ffi::records::Failure>,
+    ) {
+        self.push(format!(
+            "{index} notices {} errors {}",
+            notices.len(),
+            errors.len()
+        ));
+    }
 }
 
 #[test]

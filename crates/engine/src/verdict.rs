@@ -496,25 +496,8 @@ fn describe(c: &Candidate) -> String {
 /// Turns gathered candidates into a verdict.
 pub(crate) fn judge(claim: &Claim, report: ResolveReport) -> Verification {
     let (verdict, why, best) = decide(claim, &report);
-    // Existing is not the same as citable or current: say so whatever the
-    // verdict.
-    let notices: Vec<Notice> = best
-        .map(|i| &report.candidates[i])
-        .into_iter()
-        .flat_map(|c| {
-            [
-                c.retraction(),
-                c.notices.iter().find(|u| u.kind == NoticeKind::NewVersion),
-            ]
-        })
-        .flatten()
-        .cloned()
-        .collect();
-    let mut reason = explain(claim, &report, &why, best);
-    if !notices.is_empty() {
-        let described: Vec<String> = notices.iter().map(describe_notice).collect();
-        reason = format!("{reason}; notice: {}", described.join("; "));
-    }
+    let notices = headline_notices(best.map(|i| &report.candidates[i]));
+    let reason = with_notices(explain(claim, &report, &why, best), &notices);
     Verification {
         verdict,
         reason_text: reason,
@@ -524,6 +507,57 @@ pub(crate) fn judge(claim: &Claim, report: ResolveReport) -> Verification {
         best_match: best,
         chosen_by_site: report.chosen_by_site && best == Some(0),
         report,
+    }
+}
+
+/// Existing is not the same as citable or current: the best match's
+/// retraction or withdrawal and newer version, whatever the verdict.
+fn headline_notices(best: Option<&Candidate>) -> Vec<Notice> {
+    best.into_iter()
+        .flat_map(|c| {
+            [
+                c.retraction(),
+                c.notices.iter().find(|u| u.kind == NoticeKind::NewVersion),
+            ]
+        })
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+/// `reason` with `notices` described after it.
+fn with_notices(reason: String, notices: &[Notice]) -> String {
+    if notices.is_empty() {
+        return reason;
+    }
+    let described: Vec<String> = notices.iter().map(describe_notice).collect();
+    format!("{reason}{NOTICE_CLAUSE}{}", described.join("; "))
+}
+
+/// Where `reason_text`'s notices start.
+const NOTICE_CLAUSE: &str = "; notice: ";
+
+impl Verification {
+    /// Takes the best match's notices asked for after the verdict
+    /// ([`Batch::late_notices`]): they replace its candidate's, and
+    /// `notices` and `reason_text` follow; the sources that failed join
+    /// the report's. The verdict, reason and best match stay: notices
+    /// don't decide them.
+    ///
+    /// [`Batch::late_notices`]: crate::Batch::late_notices
+    pub fn take_late_notices(&mut self, late: &crate::LateNotices) {
+        let Some(best) = self.best_match else { return };
+        let c = &mut self.report.candidates[best];
+        c.notices.clone_from(&late.notices);
+        for e in &late.errors {
+            crate::push_new(&mut self.report.notice_errors, e.clone());
+        }
+        self.notices = headline_notices(Some(&self.report.candidates[best]));
+        let reason = match self.reason_text.find(NOTICE_CLAUSE) {
+            Some(at) => self.reason_text[..at].to_owned(),
+            None => self.reason_text.clone(),
+        };
+        self.reason_text = with_notices(reason, &self.notices);
     }
 }
 
@@ -539,12 +573,8 @@ pub(crate) fn demote(claim: &Claim, v: &mut Verification, differs: Vec<Differenc
     c.assessment.confidence = c.assessment.confidence.min(EDITION_CHECKED_CAP);
     v.verdict = Verdict::Plausible;
     v.reason = Reason::PartlyMatches { differs };
-    let mut reason = explain(claim, &v.report, &v.reason, v.best_match);
-    if !v.notices.is_empty() {
-        let described: Vec<String> = v.notices.iter().map(describe_notice).collect();
-        reason = format!("{reason}; notice: {}", described.join("; "));
-    }
-    v.reason_text = reason;
+    let reason = explain(claim, &v.report, &v.reason, v.best_match);
+    v.reason_text = with_notices(reason, &v.notices);
 }
 
 /// Confidence ceiling for a book its other records or editions contradict

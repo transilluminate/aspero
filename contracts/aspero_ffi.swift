@@ -2707,8 +2707,10 @@ public protocol VerifyListener: AnyObject, Sendable {
      * (retractions, corrections, concerns, newer versions), and `errors`
      * every source that failed for the claim, once each, those that
      * failed asking for notices too: both replace what `on_result` gave.
-     * The verdict, reason and best match never change. Cancelled before
-     * the notices are asked for, no call comes.
+     * The verdict, reason and best match never change. Asked for in
+     * chunks while the other claims are verified, and waited for at most
+     * 10 s once all are: a claim still waiting then names the sources
+     * asked as timed out. Cancelled first, no call comes.
      */
     func onNotices(index: UInt32, notices: [Notice], errors: [Failure]) 
     
@@ -2789,8 +2791,10 @@ open func onResult(result: Verification)  {try! rustCall() {
      * (retractions, corrections, concerns, newer versions), and `errors`
      * every source that failed for the claim, once each, those that
      * failed asking for notices too: both replace what `on_result` gave.
-     * The verdict, reason and best match never change. Cancelled before
-     * the notices are asked for, no call comes.
+     * The verdict, reason and best match never change. Asked for in
+     * chunks while the other claims are verified, and waited for at most
+     * 10 s once all are: a claim still waiting then names the sources
+     * asked as timed out. Cancelled first, no call comes.
      */
 open func onNotices(index: UInt32, notices: [Notice], errors: [Failure])  {try! rustCall() {
         uniffiCallStatus in
@@ -17261,7 +17265,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 6182) {
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 16083) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

@@ -60,8 +60,10 @@ pub trait VerifyListener: Send + Sync {
     /// (retractions, corrections, concerns, newer versions), and `errors`
     /// every source that failed for the claim, once each, those that
     /// failed asking for notices too: both replace what `on_result` gave.
-    /// The verdict, reason and best match never change. Cancelled before
-    /// the notices are asked for, no call comes.
+    /// The verdict, reason and best match never change. Asked for in
+    /// chunks while the other claims are verified, and waited for at most
+    /// 10 s once all are: a claim still waiting then names the sources
+    /// asked as timed out. Cancelled first, no call comes.
     fn on_notices(&self, index: u32, notices: Vec<records::Notice>, errors: Vec<records::Failure>);
 }
 

@@ -335,7 +335,8 @@ impl Engine {
         let Some(c) = best_of(claim, report).and_then(|i| report.candidates.get_mut(i)) else {
             return;
         };
-        let (mut asked, usage) = self.notices_of(vec![c.merged_record()]).await;
+        let said = self.registry_said(c);
+        let (mut asked, usage) = self.notices_of(vec![(c.merged_record(), said)]).await;
         for (p, u) in usage {
             crate::add_usage(&mut report.usage, &p, u);
         }
@@ -347,21 +348,31 @@ impl Engine {
         }
     }
 
+    /// Whether the DOI's registry found `c` too: its notices are merged in
+    /// already, so it needn't be asked again.
+    pub(crate) fn registry_said(&self, c: &Candidate) -> bool {
+        self.registry()
+            .is_some_and(|r| c.sightings.iter().any(|s| s.provider == r.provider.id()))
+    }
+
     /// Each work's notices as a full lookup gives them ([`add_notices`]):
     /// the DOI's registry's and Europe PMC's, in both directions, dated;
-    /// with the sources that failed. Asked together, cached as lookups
-    /// are. `None` for a work with no identifier to ask by.
+    /// with the sources that failed; the registry not asked about a work
+    /// marked as one it found ([`registry_said`](Self::registry_said)).
+    /// Asked together, cached as lookups are. `None` for a work with no
+    /// identifier to ask by.
     ///
     /// [`add_notices`]: Self::add_notices
     pub(crate) async fn notices_of(
         &self,
-        works: Vec<SourceRecord>,
+        works: Vec<(SourceRecord, bool)>,
     ) -> (WorksNotices, Vec<(ProviderId, Usage)>) {
-        let asked: Vec<bool> = works.iter().map(|r| !r.ids.is_empty()).collect();
+        let asked: Vec<bool> = works.iter().map(|(r, _)| !r.ids.is_empty()).collect();
+        let (works, said): (Vec<SourceRecord>, Vec<bool>) =
+            works.into_iter().filter(|(r, _)| !r.ids.is_empty()).unzip();
         let mut lookups = crate::LookupReport {
             results: works
                 .into_iter()
-                .filter(|r| !r.ids.is_empty())
                 .map(|record| LookupResult {
                     id: record.ids[0].clone(),
                     record: Some(record),
@@ -372,7 +383,7 @@ impl Engine {
             usage: Vec::new(),
         };
         if !lookups.results.is_empty() {
-            self.add_notices(&mut lookups).await;
+            self.add_notices_besides(&mut lookups, &said).await;
         }
         let mut answered = lookups.results.into_iter();
         let out = asked

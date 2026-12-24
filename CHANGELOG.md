@@ -11,14 +11,16 @@ Changed:
   does: the DOI's registry's and Europe PMC's, in both directions,
   dated. A retraction or expression of concern only Europe PMC lists is
   now in `notices`. For the best match only, cached like lookups; a
-  batch asks for all its claims' together once they're verified
-  (`Batch::late_notices`, a request or two per source), so results
-  still stream as each claim finishes. The verdict, reason and best
-  match never depend on them.
+  batch asks in chunks of 10 claims as they're verified, beside the
+  rest, and waits at most 10 s for the last once all are
+  (`Batch::late_notices`, `NOTICES_WAIT`): results still stream as each
+  claim finishes. The verdict, reason and best match never depend on
+  them.
 - **Swift:** `VerifyListener` gains `onNotices(index, notices, errors)`:
   after a claim's `onResult`, at most once, before `verifyEach` returns,
   where its best match's notices or errors changed; both are complete
-  sets, to replace `onResult`'s. `verify` takes them into its answer.
+  sets, to replace `onResult`'s, and a source still out at the limit is
+  named as timed out. `verify` takes them into its answer.
 - **Swift:** `identify` answers `Identified` (`identification`, `nil`
   when nothing is sure enough, beside `errors` and `usage`) rather than
   `Identification?` (#311).

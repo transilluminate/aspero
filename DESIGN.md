@@ -932,9 +932,9 @@ count its provider as asked.
   (verify's lookups, check's verifies) are its parts, not counted again;
   each claim of a `verify_batch` is a call, and a batch of more than one
   is first a `lookup` of their identifiers, together, its claims' own
-  lookups then `providers=none`; once its claims are verified, a batch
-  whose caller asks for their best matches' notices (`late_notices`)
-  makes one more `lookup` of them, together (so N + 2 calls).
+  lookups then `providers=none`; its claims' best matches' notices are
+  a `lookup` per chunk of 10 claims, asked as they're verified (so
+  N + 1 + ⌈N/10⌉ calls).
 - `items`: the inputs (identifiers, claims, seeds; 1 for a query, claim,
   page or work).
 - `patience`: `batch`, `interactive` (a deadline or retries capped) or

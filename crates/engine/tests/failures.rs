@@ -198,3 +198,39 @@ async fn a_batchs_failed_ask_for_notices_is_named_for_each_claim() {
     );
     assert!(late.iter().all(|l| l.notices.is_empty()));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_registry_holds_a_batch_no_longer_than_the_limit() {
+    use futures::StreamExt as _;
+    let openalex =
+        Arc::new(Scripted::new("openalex").with(vec![deep_learning(), deep_learning_for_ai()]));
+    let mut crossref = Scripted::new("crossref")
+        .with(vec![retracted_in_registry()])
+        .slow_lookups(std::time::Duration::from_secs(600));
+    crossref.caps.notices = true;
+    let engine = engine(vec![openalex, Arc::new(crossref)]);
+    let claims = two_claims();
+
+    let mut batch = engine.verify_batch(&claims, 5);
+    while batch.next().await.is_some() {}
+    let start = tokio::time::Instant::now();
+    let mut late = batch.late_notices().await;
+    assert_eq!(start.elapsed(), aspero_engine::NOTICES_WAIT);
+    late.sort_by_key(|l| l.index);
+    // Neither was answered: each names the registry, timed out.
+    let named: Vec<(usize, Vec<String>)> = late
+        .iter()
+        .map(|l| (l.index, providers(&l.errors)))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (0, vec!["crossref".to_owned()]),
+            (1, vec!["crossref".to_owned()])
+        ]
+    );
+    assert!(
+        late[0].errors[0].to_string().contains("timed out"),
+        "{late:?}"
+    );
+}

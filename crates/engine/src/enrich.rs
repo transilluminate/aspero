@@ -19,8 +19,20 @@ impl Engine {
     /// one work's, and the print date is the registry's, else Europe
     /// PMC's. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
+        self.add_notices_besides(report, &[]).await;
+    }
+
+    /// As [`add_notices`](Self::add_notices), not asking the registry
+    /// about the results `registry_said` marks: its notices are in them
+    /// already (it found the work too).
+    pub(crate) async fn add_notices_besides(
+        &self,
+        report: &mut LookupReport,
+        registry_said: &[bool],
+    ) {
         if let Some(entry) = self.registry() {
-            let works = found_records(&report.results, |_| true);
+            let works = found_records(&report.results, |_| true)
+                .filter(|(i, _)| !registry_said.get(*i).copied().unwrap_or(false));
             let asked = self.ask_about(entry, works, &mut report.usage).await;
             asked.note_on(&mut report.results);
             for (i, found) in asked.found {
@@ -85,6 +97,19 @@ impl Engine {
         }
         self.date_notices(report).await;
         self.resolve_cited(report, cited).await;
+    }
+
+    /// The sources [`add_notices`](Self::add_notices) asks: the DOI's
+    /// registry, and the indexes that list corrections.
+    pub(crate) fn notice_sources(&self) -> Vec<ProviderId> {
+        let registry = self.registry().map(|e| e.provider.id());
+        let lists = self.entries.iter().filter(|e| {
+            e.provider.capabilities().corrections && !e.provider.capabilities().notices
+        });
+        registry
+            .into_iter()
+            .chain(lists.map(|e| e.provider.id()))
+            .collect()
     }
 
     /// Merges into `record` the notices `found` (another provider's record

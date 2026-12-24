@@ -3,6 +3,32 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.53.4
+
+Fixed:
+
+- A correction titled just as the article it corrects was taken for the
+  article where an index has it as one, though the registry says what it
+  corrects.
+- RIS files with lines before the first record ("Provider: …"), and any
+  bibliography starting with a byte-order mark, as some Windows programs
+  write, weren't recognised.
+- Of ISBNs a field holds apart by spaces, as Zotero writes them, or with a
+  remark after ("(hardcover)"), none was read.
+- An identifier with its own label in a field for its kind (`doi:10.…` in
+  a claim's `doi`, `arXiv:…` in a citation template's `arxiv`) was refused
+  or passed over. A bad one is quoted as written.
+- A title such as "Whole-body CT - when and why" was cut short at its
+  capitals in a RIS record pasted on one line.
+- In Word documents, letters written by number (`&#233;`) were dropped.
+- Finding identifiers in one long line, as in a minified file, took time
+  in the square of their number: 40,000 took minutes.
+- MCP over HTTP: an analysis ran within what its session had left, not its
+  key. It could pass the key's daily budget by a cent or two.
+- `aspero resolve --format jsonl` didn't say which claim a candidate was
+  for, and left out claims it couldn't read and sources that failed.
+  Each line has `input`, `claim` and `claim_key` now, as `verify`'s do.
+
 ## 0.53.3
 
 Fixed:

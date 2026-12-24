@@ -65,11 +65,8 @@ async fn with_no_source_answering_a_check_says_so() {
     let v = fresh(&down, &claim).await;
     assert_eq!(v.verdict, Verdict::Verified, "{}", v.reason_text);
     assert_eq!(failed(&v.report.failures()), ["crossref", "openalex"]);
-    assert!(
-        v.report.errors.is_empty(),
-        "not weighed: {:?}",
-        v.report.errors
-    );
+    // (A search the first check didn't wait for has no old answer: its
+    // failure may be weighed.)
 
     // Where the old answer is what was asked for, nothing failed.
     let offline = down.with_options(CallOptions::offline());

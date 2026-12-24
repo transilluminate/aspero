@@ -24,15 +24,19 @@ done
 
 rm -rf "$out"
 mkdir -p "$out/lib" "$out/headers" "$out/bindings"
-libs=()
-for t in "${targets[@]}"; do libs+=("target/$t/release/libaspero_ffi.a"); done
-lipo -create "${libs[@]}" -output "$out/lib/libaspero_ffi.a"
-
 cargo run -q -p aspero-ffi --features bindgen --bin uniffi-bindgen -- generate \
     --library "target/${targets[0]}/release/libaspero_ffi.dylib" \
     --language swift --out-dir "$out/bindings"
 cp "$out/bindings/aspero_ffiFFI.h" "$out/headers/"
 cp "$out/bindings/aspero_ffiFFI.modulemap" "$out/headers/module.modulemap"
+
+libs=()
+for t in "${targets[@]}"; do
+    scripts/hide-symbols.sh "target/$t/release/libaspero_ffi.a" \
+        "$out/headers/aspero_ffiFFI.h" "$out/lib/$t.a"
+    libs+=("$out/lib/$t.a")
+done
+lipo -create "${libs[@]}" -output "$out/lib/libaspero_ffi.a"
 
 xcodebuild -create-xcframework \
     -library "$out/lib/libaspero_ffi.a" -headers "$out/headers" \

@@ -1,0 +1,4 @@
+[env]
+# SQLite counts its memory in use unless told not to, taking one lock for
+# every allocation in the process; nothing here reads the count.
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

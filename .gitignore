@@ -12,3 +12,4 @@ perf.data*
 flamegraph.svg
 profile.json
 /web/try/pkg/
+/.build/

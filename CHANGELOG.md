@@ -3,6 +3,60 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.53.2
+
+Fixed:
+
+- A DOI, PMID or arXiv identifier that doesn't exist, beside another
+  that is the work's, was passed over: the citation was verified, and both
+  said to exist. It's plausible now, for `id_partly_matches`, with the
+  identifier among what differs and the work's own of that kind, if it
+  has one; `reason_text` says the paper is found and which identifier
+  doesn't exist.
+- An identifier was said not to exist when one source hadn't it and the
+  one that might have failed (doi.org timing out): `not_found`. It's
+  `unverifiable`, and a lookup's status `failed`, unless a source whose
+  "no" is final said so: doi.org of a DOI or arXiv identifier, Europe PMC
+  of a PMID. `LookupResult::errors` names the failures that leave it open.
+- A bioRxiv or medRxiv page's address, as a browser shows it
+  (`…/10.1101/2020.01.01.123456v1`), was read as a DOI ending `v1`, which
+  doesn't exist: a right citation was a mismatch, its address alone not
+  found. The version, and what follows it, is left off on those hosts.
+- A DOI in an address's query (`?id=10.1371/…&type=printable`) ran on
+  into the next value, and one encoded there (`10.1371%2F…`) wasn't read.
+- Titles from a `.bib`, RIS or CSL-JSON file, or a pasted BibTeX entry,
+  kept LaTeX's or HTML's formatting (`\textit{Escherichia coli}`,
+  `H$_2$O`), whose names counted as words of the title: a right one was
+  plausible at most. Core: `publication::unformatted`.
+- A title with one word begun the other way ("hypokalaemia" for
+  "hyperkalaemia", "ineffective" for "effective") counted as misspelt,
+  and was verified. It's plausible, the title to check.
+- A right DOI ending its line, with another paper's PMID after it, was
+  verified; on one line it was plausible, as it is now either way.
+- A reference list under a numbered heading ("5. References") was read as
+  one reference, and a plain heading right over an unnumbered list joined
+  its first. One whose numbers skip or begin again (a second chapter's)
+  had the rest joined to the last.
+- A journal's abbreviation that could be spelt from another's letters
+  ("Nat Med" for Nature Methods, "J Appl Phys" for the Journal of Applied
+  Physiology), and one-word names a plural apart ("Cancer", "Cancers"),
+  counted as the same journal. A paper cited in the other is plausible.
+- PubMed's supplements ("2017;31 Suppl 1:S71-S77") were read as volume 1,
+  so a right reference was plausible at most; and a title's "Genesis
+  1:26-28" as the volume and page, where the reference gives them after.
+- A pasted BibLaTeX entry's `journaltitle` wasn't read, so a wrong one
+  went unsaid.
+- `aspero resolve` could panic, and a verification end `internal_error`,
+  when a third source answered after a record had joined two candidates.
+- `Verification::read` gave the title and authors less well than its
+  documentation says: without the best match to tell them by.
+- A verification's usage left out the OpenAlex searches it stopped
+  waiting for once the claim was verified: charged all the same, and
+  29% of the OpenAlex requests of one long run. An MCP key's daily
+  budget, a session's, and totals an app keeps from `verify` ran behind
+  what was spent. They're counted now, at OpenAlex's list price; the
+  spending caps always had them. Core: `Provider::search_cost`.
+
 ## 0.53.1
 
 Fixed:

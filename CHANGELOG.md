@@ -3,7 +3,7 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
-## Unreleased
+## 0.52.0
 
 Changed:
 
@@ -35,7 +35,11 @@ Added:
   (notices, Europe PMC, open access, the DOI's registry's check); and
   `identify`'s its lookups and verification, identified or not (#311).
   So no notices with errors isn't "none". The text output warns of
-  them.
+  them. **For hosts:** `errors` can now name a source that was out (or,
+  offline, `notCached`) where another found the work; one that re-asks
+  the network on any `notCached` in an offline `verify` would ask on
+  every view while a source is down. Ask again only where the verdict
+  differs from the one kept.
 
 Fixed:
 

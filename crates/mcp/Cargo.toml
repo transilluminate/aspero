@@ -78,3 +78,7 @@ required-features = ["http"]
 [[test]]
 name = "http"
 required-features = ["http"]
+
+[[test]]
+name = "prompts"
+required-features = ["http"]

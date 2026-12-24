@@ -1,14 +1,16 @@
 //! Gathering candidates: identifier lookups, citation matchers, title and
 //! keyword searches, publisher-prefix and volume-and-page searches.
 
+use std::collections::VecDeque;
+
 use aspero_core::matching;
 use aspero_core::{Claim, FieldSet, Filter, ProviderId, SearchQuery, YearRange, site};
 use futures::future::{Either, join_all, select};
 use futures::stream::{FuturesUnordered, StreamExt};
 
-use super::merge::Accumulator;
+use super::merge::{Accumulator, Searched};
 use super::{ClaimExt, ResolveReport, Sighting, Via};
-use crate::{Engine, EngineError, SearchReport};
+use crate::Engine;
 
 /// Title searches per claim: the claim's own title or the matchers' top
 /// distinct titles.
@@ -67,7 +69,7 @@ impl Engine {
         };
         let matched = join_all(matchers.iter().map(|p| {
             let q = query(reference.as_deref().unwrap_or_default(), true);
-            async move { self.search(Some(p.as_str()), &q).await }
+            async move { self.search_renewed(Some(p.as_str()), &q).await }
         }));
         // The matchers boxed, so an early stop drops them where it stops.
         let (lookup, matched) = (std::pin::pin!(lookup), Box::pin(matched));
@@ -182,13 +184,22 @@ impl Engine {
         let mut pending: FuturesUnordered<_> = jobs
             .iter()
             .enumerate()
-            .map(|(i, (p, q, _))| async move { (i, self.search(Some(p.as_str()), q).await) })
+            .map(
+                |(i, (p, q, _))| async move { (i, self.search_renewed(Some(p.as_str()), q).await) },
+            )
             .collect();
         let before = (acc.report.clone(), acc.counted.clone());
-        let mut answers: Vec<Option<Result<SearchReport, EngineError>>> = vec![None; jobs.len()];
+        let mut answers: Vec<Option<Searched>> = vec![None; jobs.len()];
+        // Answered while the verdict so far was made out.
+        let mut meanwhile = VecDeque::new();
         let asked = distinct_providers(jobs.iter().map(|(p, _, _)| p));
         let mut provisional = verifying.filter(|_| asked.len() > 1);
-        while let Some((i, result)) = pending.next().await {
+        loop {
+            let next = match meanwhile.pop_front() {
+                Some(answer) => Some(answer),
+                None => pending.next().await,
+            };
+            let Some((i, result)) = next else { break };
             answers[i] = Some(result);
             (acc.report, acc.counted) = before.clone();
             for ((provider, _, via), answer) in jobs.iter().zip(&answers) {
@@ -214,9 +225,19 @@ impl Engine {
                 );
                 if let [last] = out[..] {
                     provisional = None;
-                    let v = self
-                        .judged(given, acc.so_far(), super::Notices::Later)
-                        .await;
+                    // The last goes on meanwhile: judging may ask the same
+                    // source, and wait for the search to be done with it.
+                    let judged = self.judged(given, acc.so_far(), super::Notices::Later);
+                    let mut judged = std::pin::pin!(judged);
+                    let v = loop {
+                        if pending.is_empty() {
+                            break judged.await;
+                        }
+                        match select(judged.as_mut(), pending.next()).await {
+                            Either::Left((v, _)) => break v,
+                            Either::Right((answer, _)) => meanwhile.extend(answer),
+                        }
+                    };
                     crate::progress::provisional(&v, std::slice::from_ref(last));
                 }
             }

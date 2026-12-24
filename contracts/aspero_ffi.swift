@@ -6901,6 +6901,7 @@ public struct Lookup: Equatable, Hashable {
      * Sources that failed while the work found was filled in (with
      * `full`: its notices, open access, the DOI's registry's check): what
      * they'd have added is unknown, so no notices here isn't "none".
+     * Asked `fresh`, also those whose old answer stands in for a new one.
      */
     public var errors: [Failure]
 
@@ -6933,6 +6934,7 @@ public struct Lookup: Equatable, Hashable {
          * Sources that failed while the work found was filled in (with
          * `full`: its notices, open access, the DOI's registry's check): what
          * they'd have added is unknown, so no notices here isn't "none".
+         * Asked `fresh`, also those whose old answer stands in for a new one.
          */errors: [Failure] = []) {
         self.input = input
         self.id = id
@@ -10017,7 +10019,8 @@ public struct Verification: Equatable, Hashable {
      * Every source that failed, once each: searching, looking up the
      * claim's identifiers (another's finding the work or not), or asked
      * for `bestMatch`'s notices. What they'd have found is unknown: no
-     * notices with errors isn't "none".
+     * notices with errors isn't "none". Asked `fresh`, also those whose
+     * old answer stands in for a new one: what they gave isn't from now.
      */
     public var errors: [Failure]
     /**
@@ -10074,7 +10077,8 @@ public struct Verification: Equatable, Hashable {
          * Every source that failed, once each: searching, looking up the
          * claim's identifiers (another's finding the work or not), or asked
          * for `bestMatch`'s notices. What they'd have found is unknown: no
-         * notices with errors isn't "none".
+         * notices with errors isn't "none". Asked `fresh`, also those whose
+         * old answer stands in for a new one: what they gave isn't from now.
          */errors: [Failure], 
         /**
          * Whether the claim's `site` decided which work `bestMatch` is: of
@@ -13474,7 +13478,8 @@ public enum Patience: Equatable, Hashable {
     /**
      * Asks the sources again, past the cache, and caches their answers:
      * for checking again before submitting. Falls back to the cached
-     * answer, marked stale, where a source fails.
+     * answer where a source fails, marked stale (`served`) or, of a
+     * verification or a lookup, with the source in `errors`.
      */
     case fresh
 

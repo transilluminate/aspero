@@ -539,15 +539,18 @@ impl Engine {
         let provider = entry.provider.id();
         let pass = self.health.admit(&provider, (self.clock)())?;
         let policy = self.options.apply(&entry.policy);
-        let result = observe::requesting(&provider, what, |scope| {
-            with_retries(&policy, self.jitter, move || {
+        let (result, fair) = observe::requesting(&provider, what, |scope| async move {
+            let result = with_retries(&policy, self.jitter, || {
                 scope.next();
                 op()
             })
+            .await;
+            let late = matches!(result, Err(Error::Timeout));
+            (result, !late || scope.kept_waiting())
         })
         .await;
         let now = (self.clock)();
-        pass.record(&entry.policy, result.as_ref().err(), now);
+        pass.record(&entry.policy, result.as_ref().err(), fair, now);
         let usage = result.as_ref().ok().and_then(|r| r.usage.as_ref());
         self.budgets
             .note(&provider, usage, result.as_ref().err(), now);

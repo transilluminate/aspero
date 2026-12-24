@@ -416,7 +416,8 @@ pub struct Verification {
     /// Every source that failed, once each: searching, looking up the
     /// claim's identifiers (another's finding the work or not), or asked
     /// for `bestMatch`'s notices. What they'd have found is unknown: no
-    /// notices with errors isn't "none".
+    /// notices with errors isn't "none". Asked `fresh`, also those whose
+    /// old answer stands in for a new one: what they gave isn't from now.
     pub errors: Vec<Failure>,
     /// Whether the claim's `site` decided which work `bestMatch` is: of
     /// works matching about as well, the page's publisher's ("chosen as

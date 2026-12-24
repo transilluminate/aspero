@@ -214,3 +214,126 @@ async fn views_share_what_the_engine_remembers() {
     outcome(&interactive).await;
     assert_eq!(failing.calls(), 1);
 }
+
+thread_local! {
+    /// The wall clock's seconds since the epoch, moved by hand.
+    static WALL: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+fn wall() -> Timestamp {
+    Timestamp::from_second(WALL.with(std::cell::Cell::get)).unwrap()
+}
+
+/// The monotonic clock stands still while a Mac sleeps: a budget that
+/// resets at midnight is there in the morning, however long the lid was
+/// closed.
+#[tokio::test(start_paused = true)]
+async fn a_reset_that_came_while_asleep_has_come() {
+    for resets_at in [Some(Timestamp::from_second(600).unwrap()), None] {
+        WALL.with(|w| w.set(0));
+        let failing = Failing::new(vec![Error::QuotaExhausted { resets_at }]);
+        let mut policy = ResiliencePolicy::default();
+        policy.max_retries = 0;
+        let engine = Engine::builder()
+            .provider(failing.clone(), policy, 0)
+            .clock(wall)
+            .build();
+        outcome(&engine).await;
+        outcome(&engine).await;
+        assert_eq!(failing.calls(), 1);
+        // Asleep: hours pass by the wall clock alone.
+        WALL.with(|w| w.set(8 * 3600));
+        assert!(engine.unavailable().is_empty());
+        assert!(matches!(outcome(&engine).await, Outcome::NotFound));
+    }
+}
+
+/// A reset passed by the time its answer was read isn't an unknown one,
+/// waited out an hour.
+#[tokio::test(start_paused = true)]
+async fn a_reset_just_passed_is_waited_out_a_moment() {
+    let resets_at = Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_millis(20);
+    let failing = Failing::new(vec![Error::QuotaExhausted {
+        resets_at: Some(resets_at),
+    }]);
+    let engine = engine(failing.clone());
+    outcome(&engine).await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert!(matches!(outcome(&engine).await, Outcome::NotFound));
+}
+
+/// Answers each request `after` it's sent.
+struct Late(Duration);
+
+#[async_trait]
+impl aspero_core::HttpClient for Late {
+    async fn send(&self, _: aspero_core::HttpRequest) -> Result<aspero_core::HttpResponse> {
+        tokio::time::sleep(self.0).await;
+        let now = Timestamp::UNIX_EPOCH;
+        Ok(aspero_core::HttpResponse::new(200, vec![], vec![], now))
+    }
+}
+
+/// Asks its paced client once a lookup.
+struct Queueing(Capabilities, aspero_engine::transport::Paced);
+
+#[async_trait]
+impl Provider for Queueing {
+    fn id(&self) -> ProviderId {
+        ProviderId::from_static("queueing")
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.0
+    }
+
+    async fn lookup(&self, ids: &[WorkId], _: FieldSet) -> Result<Response<Vec<Lookup>>> {
+        use aspero_core::HttpClient;
+        self.1
+            .send(aspero_core::HttpRequest::get("http://x"))
+            .await?;
+        let missing = |id: &WorkId| Lookup {
+            id: id.clone(),
+            record: None,
+        };
+        Ok(Response::new(ids.iter().map(missing).collect()))
+    }
+}
+
+/// Six impatient callers at once, one request at a time, each answered
+/// `after`: whether the breaker opened.
+async fn opened_by_six_at_once(after: Duration) -> bool {
+    let mut caps = Capabilities::default();
+    caps.lookup_kinds = vec![IdKind::Doi];
+    caps.max_batch = 1;
+    let http =
+        aspero_engine::transport::Paced::new("queueing", Arc::new(Late(after)), Duration::ZERO)
+            .max_in_flight(1);
+    let engine = Engine::builder()
+        .provider(
+            Arc::new(Queueing(caps, http)),
+            ResiliencePolicy::default(),
+            0,
+        )
+        .build()
+        .with_options(aspero_engine::CallOptions::interactive());
+    let ids: Vec<WorkId> = (0..6)
+        .map(|i| format!("10.1234/{i}").parse().unwrap())
+        .collect();
+    let lookups = ids
+        .iter()
+        .map(|id| engine.lookup(std::slice::from_ref(id), FieldSet::DEFAULT));
+    futures::future::join_all(lookups).await;
+    engine
+        .unavailable()
+        .iter()
+        .any(|(_, e)| matches!(e, Error::CircuitOpen { .. }))
+}
+
+/// Time run out waiting behind others here says nothing of the source.
+#[tokio::test(start_paused = true)]
+async fn waiting_in_a_queue_does_not_open_the_breaker() {
+    // One is answered at 7 s; the next is cut a second after it's sent, and
+    // the rest unsent.
+    assert!(!opened_by_six_at_once(Duration::from_secs(7)).await);
+}

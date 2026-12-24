@@ -131,21 +131,35 @@ impl Engine {
         source: Option<&str>,
         query: &SearchQuery,
     ) -> Result<SearchReport, EngineError> {
+        Ok(self.search_renewed(source, query).await?.0)
+    }
+
+    /// As [`search`](Self::search), saying also why the answer is an old
+    /// one, where the call asked past the cache.
+    pub(crate) async fn search_renewed(
+        &self,
+        source: Option<&str>,
+        query: &SearchQuery,
+    ) -> Result<(SearchReport, Option<EngineError>), EngineError> {
         let work = Box::pin(async {
-            let mut report = self.search_now(source, query).await?;
+            let (mut report, failed) = self.search_now(source, query).await?;
             self.drop_notice_abstracts(report.page.hits.iter_mut().map(|h| &mut h.record));
-            Ok(report)
+            let provider = report.provider.clone();
+            let failed = failed.filter(|_| self.options.fresh);
+            let failed = failed.map(|error| EngineError::Provider { provider, error });
+            Ok((report, failed))
         });
         let input = || format!("{query:?}");
         self.observed(op::SEARCH, 1, input, work, observe::kind_of)
             .await
     }
 
+    /// The answer, and the source's error where an old one stands in.
     async fn search_now(
         &self,
         source: Option<&str>,
         query: &SearchQuery,
-    ) -> Result<SearchReport, EngineError> {
+    ) -> Result<(SearchReport, Option<Error>), EngineError> {
         let citation = query.mode == SearchMode::Citation;
         let fields = [Filter::Author, Filter::Title, Filter::Container];
         let has_field = fields.iter().any(|f| query.field(*f).is_some());
@@ -232,12 +246,12 @@ impl Engine {
             observe::served(&provider, op::SEARCH, cached, 1);
             answered(&page, true);
             let served = if fresh { Served::Cache } else { Served::Stale };
-            return Ok(report(page, None, served));
+            return Ok((report(page, None, served), None));
         }
         if let Some((page, true)) = cached {
             observe::served(&provider, op::SEARCH, FromCache::Hit, 1);
             answered(&page, true);
-            return Ok(report(page, None, Served::Cache));
+            return Ok((report(page, None, Served::Cache), None));
         }
         // Finished and cached, once sent, even if the caller stops waiting.
         let live = {
@@ -265,7 +279,7 @@ impl Engine {
         })
         .await;
         match answer {
-            Ok(resp) => Ok(report(resp.value, resp.usage, Served::Live)),
+            Ok(resp) => Ok((report(resp.value, resp.usage, Served::Live), None)),
             Err(error) => match cached {
                 Some((page, _)) => {
                     observe::served(
@@ -275,7 +289,7 @@ impl Engine {
                         1,
                     );
                     answered(&page, true);
-                    Ok(report(page, None, Served::Stale))
+                    Ok((report(page, None, Served::Stale), Some(error)))
                 }
                 None => Err(EngineError::Provider {
                     provider: provider.clone(),

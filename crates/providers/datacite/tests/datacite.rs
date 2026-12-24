@@ -481,3 +481,17 @@ fn an_expert_query_bounds_all_of_a_tree() {
         )
     );
 }
+
+/// DataCite takes no key: a refusal is the service failing, not
+/// credentials, which would shut it out for good.
+#[test]
+fn a_refusal_is_not_a_rejected_key() {
+    let forbidden = aspero_core::testing::response(403, &[], "<html>Forbidden</html>");
+    let (dc, _) = provider([forbidden]);
+    let ids = ["10.5281/zenodo.1".parse().unwrap()];
+    let err = block_on(dc.lookup(&ids, FieldSet::DEFAULT)).unwrap_err();
+    assert!(
+        matches!(err, aspero_core::Error::Server { status: 403, .. }),
+        "{err:?}"
+    );
+}

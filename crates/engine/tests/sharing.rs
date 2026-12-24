@@ -180,3 +180,41 @@ async fn offline_callers_answer_from_the_cache_only() {
     ));
     assert_eq!(slow.calls(), 1, "nothing asked while offline");
 }
+
+/// Each caller's patience is its own: one that waits for another's lookup
+/// gives up when it would have on its own, and has an old answer if there
+/// is one.
+#[tokio::test(start_paused = true)]
+async fn a_caller_joining_a_patient_one_keeps_its_own_patience() {
+    let slow = Slow::new(Duration::from_secs(60));
+    let engine = engine(slow.clone());
+    let id = ids(&["10.1234/a"]);
+    let hurried = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let start = Instant::now();
+        let report = engine
+            .with_options(CallOptions::interactive())
+            .lookup(&id, FieldSet::DEFAULT)
+            .await;
+        (report, start.elapsed())
+    };
+    let (patient, (report, waited)) = tokio::join!(engine.lookup(&id, FieldSet::DEFAULT), hurried);
+    assert!(matches!(
+        report.results[0].attempts[0].outcome,
+        Outcome::Failed(Error::Timeout)
+    ));
+    assert!(waited <= Duration::from_secs(8), "{waited:?}");
+    assert!(patient.results[0].record.is_some());
+    assert_eq!(slow.calls(), 1, "still one request between them");
+
+    let mut fresh = CallOptions::interactive();
+    fresh.fresh = true;
+    let hurried = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let engine = engine.with_options(fresh);
+        engine.lookup(&id, FieldSet::DEFAULT).await
+    };
+    let patient = engine.with_options(CallOptions::fresh());
+    let (_, report) = tokio::join!(patient.lookup(&id, FieldSet::DEFAULT), hurried);
+    assert_eq!(report.results[0].served(), Some(Served::Stale));
+}

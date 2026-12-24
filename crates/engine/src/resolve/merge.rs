@@ -15,6 +15,10 @@ use crate::registry::{
 };
 use crate::{EngineError, LookupResult, SearchReport, add_usage};
 
+/// What a search gave: its answer and, where that's an old one asked for
+/// past the cache, why there's no new one; or why there's none.
+pub(super) type Searched = Result<(SearchReport, Option<EngineError>), EngineError>;
+
 /// Confidence at which `verify` stops gathering candidates early.
 const DECISIVE: f64 = 0.95;
 
@@ -495,10 +499,13 @@ impl Accumulator<'_> {
         &mut self,
         provider: &ProviderId,
         via: Via,
-        result: Result<SearchReport, EngineError>,
+        result: Searched,
     ) -> Vec<String> {
         match result {
-            Ok(report) => {
+            Ok((report, unrenewed)) => {
+                if let Some(e) = unrenewed {
+                    crate::push_new(&mut self.report.notice_errors, e);
+                }
                 if let Some(u) = report.usage {
                     add_usage(&mut self.report.usage, provider, u);
                 }

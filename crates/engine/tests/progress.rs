@@ -420,3 +420,68 @@ async fn nothing_provisional_once_verified_or_where_one_source_alone_is_searched
         "{lines:#?}"
     );
 }
+
+/// Asks one thing at a time, as Crossref without a contact address does.
+struct OneAtATime(Scripted, tokio::sync::Semaphore);
+
+#[async_trait::async_trait]
+impl aspero_core::Provider for OneAtATime {
+    fn id(&self) -> ProviderId {
+        self.0.id()
+    }
+
+    fn capabilities(&self) -> &aspero_core::Capabilities {
+        self.0.capabilities()
+    }
+
+    async fn lookup(
+        &self,
+        ids: &[aspero_core::WorkId],
+        fields: aspero_core::FieldSet,
+    ) -> aspero_core::Result<aspero_core::Response<Vec<aspero_core::Lookup>>> {
+        let _permit = self.1.acquire().await.unwrap();
+        self.0.lookup(ids, fields).await
+    }
+
+    async fn search(
+        &self,
+        query: &aspero_core::SearchQuery,
+    ) -> aspero_core::Result<aspero_core::Response<aspero_core::Page>> {
+        let _permit = self.1.acquire().await.unwrap();
+        self.0.search(query).await
+    }
+}
+
+/// The last source's search goes on while the verdict so far is made out,
+/// which may ask that source something else: each would wait for the other.
+#[tokio::test(start_paused = true)]
+async fn the_verdict_so_far_does_not_wait_on_the_search_it_is_made_during() {
+    // Flagged as retracted without a notice, which Crossref is asked for.
+    let mut flagged = deep_learning();
+    let bare = aspero_core::Notice::new(aspero_core::NoticeKind::Retraction);
+    flagged.work.notices = vec![bare];
+    // Answers once Crossref's search is under way.
+    let openalex = Scripted::new("openalex")
+        .keyword()
+        .slow(Duration::from_millis(100))
+        .with(vec![flagged]);
+    let crossref = Scripted::new("crossref")
+        .keyword()
+        .slow(Duration::from_secs(6))
+        .with(vec![deep_learning()]);
+    let engine = Engine::builder()
+        .provider(Arc::new(openalex), ResiliencePolicy::default(), 0)
+        .provider(
+            Arc::new(OneAtATime(crossref, tokio::sync::Semaphore::new(1))),
+            ResiliencePolicy::default(),
+            1,
+        )
+        .build();
+    let start = tokio::time::Instant::now();
+    let lines = verify(&engine, &[nature_by_text()]).await.of(0);
+    assert!(start.elapsed() < Duration::from_secs(10), "{lines:#?}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("provisional")),
+        "{lines:#?}"
+    );
+}

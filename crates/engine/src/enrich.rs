@@ -2,7 +2,9 @@
 //! that know: notices (both directions), authors, the print date and open
 //! access.
 
-use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
+use aspero_core::{
+    Error, Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId,
+};
 
 use crate::{Attempt, Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
 
@@ -46,6 +48,7 @@ impl Engine {
                     let one = self.ask_about(entry, [work], &mut report.usage).await;
                     asked.found.extend(one.found);
                     asked.failed.extend(one.failed);
+                    asked.unrenewed.extend(one.unrenewed);
                 }
                 asked
             } else {
@@ -92,10 +95,14 @@ impl Engine {
             }
             let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
             let answers = self
-                .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
+                .answers_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
-            for ((i, asked), (attempt, found)) in wanted.into_iter().zip(answers) {
-                report.results[i].note_failed(&attempt);
+            for ((i, asked), answer) in wanted.into_iter().zip(answers) {
+                report.results[i].note_failed(&answer.attempt);
+                if let Some(error) = self.unrenewed(&answer) {
+                    report.results[i].note(&provider, &error);
+                }
+                let found = answer.record;
                 let Some(record) = report.results[i].record.as_mut() else {
                     continue;
                 };
@@ -222,11 +229,14 @@ impl Engine {
             return asked;
         }
         let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
-        let answers = self.lookup_at(entry, &ids, FieldSet::ALL, usage).await;
-        for ((i, _), (attempt, record)) in wanted.into_iter().zip(answers) {
-            match record {
+        let answers = self.answers_at(entry, &ids, FieldSet::ALL, usage).await;
+        for ((i, _), answer) in wanted.into_iter().zip(answers) {
+            if let Some(error) = self.unrenewed(&answer) {
+                asked.unrenewed.push((i, provider.clone(), error));
+            }
+            match answer.record {
                 Some(record) => asked.found.push((i, record)),
-                None => asked.failed.push((i, attempt)),
+                None => asked.failed.push((i, answer.attempt)),
             }
         }
         asked
@@ -240,14 +250,23 @@ pub(crate) struct Asked {
     pub found: Vec<(usize, SourceRecord)>,
     /// `(work index, attempt)` per work it didn't, failed or not.
     pub failed: Vec<(usize, Attempt)>,
+    /// Per work whose answer is an old one, asked past the cache: the
+    /// provider, and why it gave no new one.
+    pub unrenewed: Vec<(usize, ProviderId, Error)>,
 }
 
 impl Asked {
-    /// Notes the failed asks on the results asked about.
+    /// Notes the failed asks on the results asked about, those an old
+    /// answer stands in for among them.
     pub(crate) fn note_on(&self, results: &mut [LookupResult]) {
         for (i, attempt) in &self.failed {
             if let Some(result) = results.get_mut(*i) {
                 result.note_failed(attempt);
+            }
+        }
+        for (i, provider, error) in &self.unrenewed {
+            if let Some(result) = results.get_mut(*i) {
+                result.note(provider, error);
             }
         }
     }

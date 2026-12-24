@@ -9,6 +9,7 @@ use aspero_core::{
 use crate::inflight::Answer;
 use crate::observe::{self, FromCache, op};
 use crate::progress::{self, SourceState};
+use crate::rt::{self, Instant};
 use crate::{Engine, EngineError, Entry, Served, add_usage, transport};
 
 /// The outcome of one provider's attempt at one ID.
@@ -63,7 +64,10 @@ pub struct LookupResult {
     /// what they'd have added is unknown, and its absence is no evidence.
     /// Of a record not found, those that failed when no source whose "not
     /// found" is final ([`Capabilities::final_misses`]) said so: one of
-    /// them might have it.
+    /// them might have it. Of a call past the cache
+    /// ([`CallOptions::fresh`](crate::CallOptions::fresh)), also those
+    /// that failed where their old answer stands in for the new one: what
+    /// they say now is unknown.
     ///
     /// [`Capabilities::final_misses`]: aspero_core::Capabilities::final_misses
     pub errors: Vec<EngineError>,
@@ -102,14 +106,14 @@ impl LookupResult {
     /// once per provider and error.
     pub(crate) fn note_failed(&mut self, attempt: &Attempt) {
         if let Outcome::Failed(error) = &attempt.outcome {
-            crate::push_new(
-                &mut self.errors,
-                EngineError::Provider {
-                    provider: attempt.provider.clone(),
-                    error: error.clone(),
-                },
-            );
+            self.note(&attempt.provider, error);
         }
+    }
+
+    /// Notes that `provider` failed: once per provider and error.
+    pub(crate) fn note(&mut self, provider: &ProviderId, error: &Error) {
+        let (provider, error) = (provider.clone(), error.clone());
+        crate::push_new(&mut self.errors, EngineError::Provider { provider, error });
     }
 
     /// Why nothing was asked, when no enabled provider accepts this kind
@@ -195,6 +199,9 @@ impl Engine {
             let result = &mut report.results[i];
             result.attempts.extend(found.attempts);
             if let Some(mut record) = found.record {
+                for error in found.errors {
+                    crate::push_new(&mut result.errors, error);
+                }
                 if !record.ids.contains(&result.id) {
                     record.ids.push(result.id.clone());
                 }
@@ -223,6 +230,7 @@ impl Engine {
 
         // Not found where that is final (doi.org for DOIs): ask no further.
         let mut settled = vec![false; results.len()];
+        let mut unrenewed: Vec<(usize, ProviderId, Error)> = Vec::new();
         for entry in &self.entries {
             if skip.is_some_and(|p| *p == entry.provider.id()) {
                 continue;
@@ -233,8 +241,12 @@ impl Engine {
                 .filter(|&i| caps.lookup_kinds.contains(&results[i].id.kind()))
                 .collect();
             let ids: Vec<WorkId> = eligible.iter().map(|&i| results[i].id.clone()).collect();
-            let answers = self.lookup_at(entry, &ids, fields, &mut usage).await;
-            for (&i, (attempt, mut record)) in eligible.iter().zip(answers) {
+            let answers = self.answers_at(entry, &ids, fields, &mut usage).await;
+            for (&i, answer) in eligible.iter().zip(answers) {
+                if let Some(error) = self.unrenewed(&answer) {
+                    unrenewed.push((i, entry.provider.id(), error));
+                }
+                let (attempt, mut record) = (answer.attempt, answer.record);
                 settled[i] = matches!(attempt.outcome, Outcome::NotFound)
                     && caps.final_misses.contains(&results[i].id.kind());
                 // A record found for an identifier it doesn't list (OpenAlex
@@ -260,13 +272,24 @@ impl Engine {
                 }
             }
         }
+        // Of an identifier nobody has, an old "not found" (a day old at
+        // most) is answer enough.
+        for (i, provider, error) in unrenewed {
+            if results[i].record.is_some() {
+                results[i].note(&provider, &error);
+            }
+        }
         LookupReport { results, usage }
     }
 
-    /// Asks one provider about `ids` (all of kinds it accepts): fresh cached
-    /// answers first (none, past the cache), the rest in batches with
-    /// retries, and stale cached answers for any that fail. One answer per
-    /// ID, in order.
+    /// Why `answer` is an old one, where the call asked past the cache.
+    pub(crate) fn unrenewed(&self, answer: &Answer) -> Option<Error> {
+        let asked_past = self.options.fresh && !self.options.offline;
+        answer.stands_in_for.clone().filter(|_| asked_past)
+    }
+
+    /// As [`answers_at`](Self::answers_at), without saying which answers
+    /// stand in for one that failed but by [`Attempt::served`].
     pub(crate) async fn lookup_at(
         &self,
         entry: &Entry,
@@ -274,6 +297,21 @@ impl Engine {
         fields: FieldSet,
         usage: &mut Vec<(ProviderId, Usage)>,
     ) -> Vec<(Attempt, Option<SourceRecord>)> {
+        let answers = self.answers_at(entry, ids, fields, usage).await;
+        answers.into_iter().map(|a| (a.attempt, a.record)).collect()
+    }
+
+    /// Asks one provider about `ids` (all of kinds it accepts): fresh cached
+    /// answers first (none, past the cache), the rest in batches with
+    /// retries, and stale cached answers for any that fail. One answer per
+    /// ID, in order.
+    pub(crate) async fn answers_at(
+        &self,
+        entry: &Entry,
+        ids: &[WorkId],
+        fields: FieldSet,
+        usage: &mut Vec<(ProviderId, Usage)>,
+    ) -> Vec<Answer> {
         let provider = entry.provider.id();
         let caps = entry.provider.capabilities();
         let attempt = |outcome, served| Attempt {
@@ -283,11 +321,11 @@ impl Engine {
         };
         if self.options.offline {
             let answers = self.offline_lookups(&provider, ids, fields);
-            if answers.iter().any(|(a, _)| a.served == Served::Live) {
+            if answers.iter().any(|a| a.attempt.served == Served::Live) {
                 progress::source(&provider, op::LOOKUP, SourceState::Failed(Error::Offline));
             }
-            let cached = answers.iter().filter(|(a, _)| a.served != Served::Live);
-            if answers.iter().any(|(a, _)| a.served != Served::Live) {
+            let cached = answers.iter().filter(|a| a.attempt.served != Served::Live);
+            if answers.iter().any(|a| a.attempt.served != Served::Live) {
                 answered(&provider, cached, true);
             }
             return answers;
@@ -304,7 +342,7 @@ impl Engine {
         {
             answers[i] = if let Some((outcome, record)) = cached.answer() {
                 from_cache += 1;
-                Some((attempt(outcome, Served::Cache), record))
+                Some(Answer::new(attempt(outcome, Served::Cache), record))
             } else {
                 pending.push(i);
                 None
@@ -373,47 +411,40 @@ impl Engine {
             } else {
                 chunk.to_vec()
             };
-            // Stale-on-error: an old answer beats none.
-            let affected_ids: Vec<WorkId> = affected.iter().map(|&i| ids[i].clone()).collect();
-            let mut stale_served = 0;
-            for (&i, stale) in affected
-                .iter()
-                .zip(self.fallback_lookups(&provider, &affected_ids))
-            {
-                answers[i] = Some(match stale.answer() {
-                    Some((outcome, record)) => {
-                        stale_served += 1;
-                        (attempt(outcome, Served::Stale), record)
-                    }
-                    None => (attempt(Outcome::Failed(error.clone()), Served::Live), None),
-                });
-            }
-            let cached = FromCache::Stale(error.kind().as_str());
-            observe::served(&provider, op::LOOKUP, cached, stale_served);
-            if stale_served > 0 {
-                let stale = affected.iter().filter_map(|&i| answers[i].as_ref());
-                let stale = stale.filter(|(a, _)| a.served == Served::Stale);
-                answered(&provider, stale, true);
-            }
+            self.fall_back(&provider, ids, &affected, &error, &mut answers);
         }
         leads.publish(&answers);
         drop(leads);
 
         // Answers others fetched; ask again for any they gave up on.
+        // Waited for as long as this caller would wait for its own, which
+        // may be less than theirs.
         let mut abandoned = Vec::new();
+        let patience = self.options.apply(&entry.policy).deadline;
+        let deadline = Instant::now().checked_add(patience);
         progress::numbered(async {
             if !joined.is_empty() {
                 progress::source(&provider, op::LOOKUP, SourceState::Asked);
             }
-            let mut fetched = Vec::new();
+            let (mut fetched, mut late) = (Vec::new(), Vec::new());
             for (i, call) in joined {
-                match call.answer().await {
-                    Some(answer) => {
+                let answer = match deadline {
+                    Some(deadline) => rt::timeout_at(deadline, call.answer()).await,
+                    None => Ok(call.answer().await),
+                };
+                match answer {
+                    Ok(Some(answer)) => {
                         fetched.push(i);
                         answers[i] = Some(answer);
                     }
-                    None => abandoned.push(i),
+                    Ok(None) => abandoned.push(i),
+                    Err(_elapsed) => late.push(i),
                 }
+            }
+            if !late.is_empty() {
+                let failed = SourceState::Failed(Error::Timeout);
+                progress::source(&provider, op::LOOKUP, failed);
+                self.fall_back(&provider, ids, &late, &Error::Timeout, &mut answers);
             }
             if !fetched.is_empty() {
                 let others = fetched.iter().filter_map(|&i| answers[i].as_ref());
@@ -433,6 +464,46 @@ impl Engine {
             .collect()
     }
 
+    /// Answers the `affected` (their indices in `ids`) where `provider`
+    /// failed with `error`: an old answer, which beats none, or the error.
+    fn fall_back(
+        &self,
+        provider: &ProviderId,
+        ids: &[WorkId],
+        affected: &[usize],
+        error: &Error,
+        answers: &mut [Option<Answer>],
+    ) {
+        let attempt = |outcome, served| Attempt {
+            provider: provider.clone(),
+            outcome,
+            served,
+        };
+        let affected_ids: Vec<WorkId> = affected.iter().map(|&i| ids[i].clone()).collect();
+        let mut stale = Vec::new();
+        for (&i, old) in affected
+            .iter()
+            .zip(self.fallback_lookups(provider, &affected_ids))
+        {
+            answers[i] = Some(match old.answer() {
+                Some((outcome, record)) => {
+                    stale.push(i);
+                    Answer {
+                        stands_in_for: Some(error.clone()),
+                        ..Answer::new(attempt(outcome, Served::Stale), record)
+                    }
+                }
+                None => Answer::new(attempt(Outcome::Failed(error.clone()), Served::Live), None),
+            });
+        }
+        let cached = FromCache::Stale(error.kind().as_str());
+        observe::served(provider, op::LOOKUP, cached, stale.len());
+        if !stale.is_empty() {
+            let stale = stale.iter().filter_map(|&i| answers[i].as_ref());
+            answered(provider, stale, true);
+        }
+    }
+
     /// Asks `entry` again about the `abandoned` (their indices in `ids`):
     /// the IDs another caller was asking, then gave up on.
     async fn ask_again(
@@ -448,7 +519,7 @@ impl Engine {
             return;
         }
         let retry: Vec<WorkId> = abandoned.iter().map(|&i| ids[i].clone()).collect();
-        let again = Box::pin(self.lookup_at(entry, &retry, fields, usage)).await;
+        let again = Box::pin(self.answers_at(entry, &retry, fields, usage)).await;
         for (i, answer) in abandoned.drain(..).zip(again) {
             answers[i] = Some(answer);
         }
@@ -543,7 +614,7 @@ impl Engine {
                     outcome,
                     served: Served::Live,
                 };
-                (attempt, lookup.record)
+                Answer::new(attempt, lookup.record)
             })
             .collect();
         Some(answers)
@@ -665,8 +736,12 @@ impl Engine {
                 (None, Some(record)) => (attempt(Outcome::Found, Served::Stale), Some(record)),
                 (None, None) => (attempt(Outcome::Failed(Error::Offline), Served::Live), None),
             })
+            .map(|(attempt, record)| Answer::new(attempt, record))
             .collect();
-        let count = |served| answers.iter().filter(|(a, _)| a.served == served).count();
+        let count = |served| {
+            let from = answers.iter().filter(|a| a.attempt.served == served);
+            from.count()
+        };
         observe::served(provider, op::LOOKUP, FromCache::Hit, count(Served::Cache));
         let stale = count(Served::Stale);
         observe::served(provider, op::LOOKUP, FromCache::Stale("offline"), stale);
@@ -713,13 +788,9 @@ struct ContractViolation;
 
 /// Says `answers` (a provider's to a lookup) as answered: the works they
 /// found.
-fn answered<'a>(
-    provider: &ProviderId,
-    answers: impl Iterator<Item = &'a (Attempt, Option<SourceRecord>)>,
-    cached: bool,
-) {
+fn answered<'a>(provider: &ProviderId, answers: impl Iterator<Item = &'a Answer>, cached: bool) {
     if progress::listening() {
-        let works = answers.filter(|(_, record)| record.is_some()).count();
+        let works = answers.filter(|a| a.record.is_some()).count();
         progress::source(
             provider,
             op::LOOKUP,

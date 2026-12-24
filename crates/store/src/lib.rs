@@ -48,7 +48,7 @@ mod prepaid;
 pub use cache::{Cache, CachedLookup, Entry};
 pub use edges::{Direction, Edges};
 pub use memory::MemoryCache;
-pub use pacing::Pacing;
+pub use pacing::{Pacing, Slot};
 pub use prepaid::{PrepaidDay, PrepaidDays};
 
 // SQLite, natively only.

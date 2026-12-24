@@ -3,6 +3,39 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.53.3
+
+Fixed:
+
+- Checked again past the cache (`Patience.fresh`, `--fresh`) with a source
+  down, a claim was given that source's old answer, notices too, with
+  nothing to say so. The source is in `errors` now, beside the answer; the
+  verdict doesn't weigh it. A cache-only call still names none.
+- OpenAlex's spent budget was waited out by a clock that stops while a Mac
+  sleeps: closed overnight, it went unasked for hours after the budget was
+  back. And a reset just passed was waited out an hour.
+- A request given up on while it waited its turn kept its place, so the
+  next waited behind it: after a run of quickly verified claims, Open
+  Library was hardly asked. A turn is taken only when it comes. Store:
+  `Pacing::claim_due`.
+- Time run out waiting behind other requests counted against the source,
+  and five in a row shut it out for five minutes. It counts only once the
+  source has had five seconds to answer.
+- A 403 from Crossref or DataCite, which take no key, was taken for a
+  rejected one, and shut them out until aspero was restarted; so was one
+  from a network that blocks OpenAlex. They're failures of the source,
+  not insisted on. A 401 or 403 from any source is no longer retried.
+- Looked up with others, a DOI OpenAlex hasn't was given the record of
+  another DOI's twin, if there was just one over. It's asked alone.
+- A DOI whose page is gone (doi.org redirects, and there's a 404 there)
+  was said not to exist. Core: `HttpResponse::redirected_to`.
+- A caller waiting for a lookup another had begun waited as long as that
+  one would, not as long as its own patience.
+- Where a claim's progress is followed, its verdict so far could wait up
+  to its deadline on the search it was made during.
+- Making room in a cache with a size limit read every identifier it had,
+  for each record dropped: seconds, or minutes for a large one.
+
 ## 0.53.2
 
 Fixed:

@@ -34,6 +34,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::rt::Instant;
 use aspero_core::ProviderId;
@@ -182,11 +183,40 @@ pub(crate) fn within<R>(scope: Option<Arc<CallScope>>, f: impl FnOnce() -> R) ->
     }
 }
 
-/// A provider call ([`Engine::call`]) in progress: its op and attempt.
+/// A provider call ([`Engine::call`]) in progress: its op and attempt,
+/// and how its latest request stands.
 pub(crate) struct RequestScope {
     provider: ProviderId,
     op: &'static str,
     attempt: AtomicU32,
+    wire: std::sync::Mutex<Option<Wire>>,
+    /// Whether one of its requests failed.
+    failed: AtomicBool,
+}
+
+/// How a request stands with its provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wire {
+    /// Waiting its turn: not sent.
+    Queued,
+    /// Sent then, and not answered.
+    Sent(Instant),
+    Answered,
+    Failed,
+}
+
+/// How long a provider has to answer before being cut off says something
+/// about it: less than someone waiting gives it in all.
+const FAIR_WAIT: Duration = Duration::from_secs(5);
+
+/// Notes how the latest request of the provider call in progress stands.
+pub(crate) fn on_wire(wire: Wire) {
+    let _ = REQUEST.try_with(|r| {
+        *lock(&r.wire) = Some(wire);
+        if wire == Wire::Failed {
+            r.failed.store(true, Ordering::Relaxed);
+        }
+    });
 }
 
 /// What a request is for: its provider call's op and attempt (from 1), or
@@ -224,6 +254,8 @@ where
         provider: provider.clone(),
         op,
         attempt: AtomicU32::new(0),
+        wire: std::sync::Mutex::new(None),
+        failed: AtomicBool::new(false),
     });
     REQUEST.scope(scope.clone(), call(scope)).await
 }
@@ -232,6 +264,19 @@ impl RequestScope {
     /// Counts an attempt starting.
     pub(crate) fn next(&self) {
         self.attempt.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Whether running out of time was the provider's doing: a request of
+    /// the call failed, or was out a [fair while](FAIR_WAIT). Not when the
+    /// time went on waiting to send it, behind others. Unknown (a client
+    /// that doesn't pace) counts as its doing.
+    pub(crate) fn kept_waiting(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+            || match *lock(&self.wire) {
+                Some(Wire::Sent(at)) => at.elapsed() >= FAIR_WAIT,
+                Some(Wire::Queued | Wire::Answered) => false,
+                Some(Wire::Failed) | None => true,
+            }
     }
 }
 

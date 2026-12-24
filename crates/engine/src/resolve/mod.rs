@@ -134,8 +134,10 @@ pub struct ResolveReport {
     pub lookups: Vec<LookupResult>,
     /// Providers that failed; their absence from candidates is not evidence.
     pub errors: Vec<EngineError>,
-    /// Providers that failed when asked for the candidates' notices: the
-    /// notices may be incomplete. Never evidence about the claim.
+    /// Providers that failed when asked for the candidates' notices (they
+    /// may be incomplete), or to search past the cache
+    /// ([`CallOptions::fresh`](crate::CallOptions::fresh)), an old answer
+    /// standing in. Never evidence about the claim.
     pub notice_errors: Vec<EngineError>,
     pub usage: Vec<(ProviderId, Usage)>,
 }
@@ -312,17 +314,21 @@ impl Engine {
             }
             let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
             let answers = self
-                .lookup_at(entry, &ids, FieldSet::ALL, &mut report.usage)
+                .answers_at(entry, &ids, FieldSet::ALL, &mut report.usage)
                 .await;
-            for ((i, _), (attempt, record)) in wanted.into_iter().zip(answers) {
-                if let crate::Outcome::Failed(error) = attempt.outcome {
-                    let provider = attempt.provider;
+            for ((i, _), answer) in wanted.into_iter().zip(answers) {
+                let failed = match &answer.attempt.outcome {
+                    crate::Outcome::Failed(error) => Some(error.clone()),
+                    _ => self.unrenewed(&answer),
+                };
+                if let Some(error) = failed {
+                    let provider = provider.clone();
                     crate::push_new(
                         &mut report.notice_errors,
                         EngineError::Provider { provider, error },
                     );
                 }
-                if let Some(record) = record {
+                if let Some(record) = answer.record {
                     merge_notices(&mut report.candidates[i].notices, &record.work.notices);
                 }
             }

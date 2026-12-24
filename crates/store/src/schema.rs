@@ -9,7 +9,7 @@ use std::time::Duration;
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::edges::EDGES;
-use crate::evict::ACCESS;
+use crate::evict::{ACCESS, IDS_BY_RECORD};
 use crate::pacing::PACING;
 use crate::prepaid::{CREDIT_HERE, PREPAID};
 use crate::spend::SPEND;
@@ -131,6 +131,7 @@ impl SqliteCache {
             // The answers' own tables and columns, beside the schema.
             conn.execute_batch(EDGES)?;
             add_access(&mut conn)?;
+            conn.execute_batch(IDS_BY_RECORD)?;
         }
         // The ledgers, shared by every version.
         conn.execute_batch(PACING)?;

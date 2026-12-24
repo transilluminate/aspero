@@ -53,7 +53,8 @@ best_match        absent when nothing matched
   .work           canonical_id, ids[], title, authors[{name, orcid?, openalex_id?}],
                   issued (YYYY[-MM[-DD]]), issued_print?, container, type (CSL),
                   url, cited_by_count, open_access, notices[], notice_for?
-errors[], error_kinds[]   sources that failed (searching, looking up, asked for notices)
+errors[], error_kinds[]   sources that failed (searching, looking up, asked for notices;
+                          asked again past the cache, an old answer standing in)
                           but didn't stop the verdict: notices may be incomplete
 ```
 

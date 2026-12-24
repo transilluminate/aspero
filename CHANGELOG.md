@@ -9,7 +9,7 @@ Fixed:
 
 - A correction titled just as the article it corrects was taken for the
   article where an index has it as one, though the registry says what it
-  corrects.
+  corrects. Cited by its own volume and page, it's still what is meant.
 - RIS files with lines before the first record ("Provider: …"), and any
   bibliography starting with a byte-order mark, as some Windows programs
   write, weren't recognised.

@@ -99,14 +99,15 @@ fn share_earlier_versions(a: &mut SourceRecord, b: &mut SourceRecord) {
 /// record of the same DOI, and types it as one: an index may take a
 /// correction titled as the article it corrects for an article. Not of a
 /// work among `ids`, the candidate's: some records of a notice carry the
-/// article's DOI, and some notices are stamped on it.
-fn share_notice_for(ids: &[WorkId], from: &SourceRecord, to: &mut SourceRecord) {
+/// article's DOI, and some notices are stamped on it. Returns whether there
+/// was something to tell.
+fn share_notice_for(ids: &[WorkId], from: &SourceRecord, to: &mut SourceRecord) -> bool {
     let of_one_doi = || {
         let mut dois = from.ids.iter().filter(|id| id.kind() == IdKind::Doi);
         dois.any(|x| to.ids.iter().any(|y| same_work_id(x, y)))
     };
     if !registrys(from) || !of_one_doi() {
-        return;
+        return false;
     }
     let mut told = false;
     for n in &from.work.notice_for {
@@ -121,6 +122,7 @@ fn share_notice_for(ids: &[WorkId], from: &SourceRecord, to: &mut SourceRecord) 
     if told {
         to.work.type_as_notice();
     }
+    told
 }
 
 /// Merges another record of the same work (found in `sightings`) into a
@@ -156,10 +158,20 @@ fn absorb(
     add_place(&mut c.record, &record);
     add_place(&mut record, &c.record);
     share_earlier_versions(&mut c.record, &mut record);
-    share_notice_for(&c.ids, &record, &mut c.record);
-    share_notice_for(&c.ids, &c.record, &mut record);
     c.assessment = assess(claim, &c.record, &c.ids, &c.notices);
-    let assessment = assess(claim, &record, &c.ids, &c.notices);
+    let mut assessment = assess(claim, &record, &c.ids, &c.notices);
+    // Cited by its own volume and page, a notice is what's meant.
+    let placed = |a: &matching::Assessment| {
+        a.first_page() == Agreement::Match && a.volume.agreement == Agreement::Match
+    };
+    if !placed(&c.assessment) && !placed(&assessment) {
+        if share_notice_for(&c.ids, &record, &mut c.record) {
+            c.assessment = assess(claim, &c.record, &c.ids, &c.notices);
+        }
+        if share_notice_for(&c.ids, &c.record, &mut record) {
+            assessment = assess(claim, &record, &c.ids, &c.notices);
+        }
+    }
     if assessment.confidence > c.assessment.confidence {
         c.record = record;
         c.assessment = assessment;
@@ -838,13 +850,14 @@ mod tests {
                 .into_iter()
                 .collect();
             r.work.type_as_notice();
+            (r.work.volume, r.work.page) = (Some("14".into()), Some("70".into()));
             r
         };
         let claim = Claim::from_text(format!("He K. {title}. 2016"));
-        let corrected = |a: &SourceRecord, b: &SourceRecord| {
+        let corrected_for = |claim: &Claim, a: &SourceRecord, b: &SourceRecord| {
             let each = [[a, b], [b, a]].map(|pair| {
                 let mut acc = Accumulator {
-                    claim: &claim,
+                    claim,
                     report: ResolveReport::default(),
                     counted: Vec::new(),
                     registry: None,
@@ -867,9 +880,15 @@ mod tests {
             assert_eq!(each[0], each[1], "either way round");
             each[0]
         };
+        let corrected = |a: &SourceRecord, b: &SourceRecord| corrected_for(&claim, a, b);
         let (own, article) = ("doi:10.1000/erratum", "doi:10.1000/article");
         let index = of("openalex", &[own], None);
         assert!(corrected(&of("crossref", &[own], Some(article)), &index));
+        // Cited by its own place, the correction is what's meant (holdout-6
+        // #977, holdout-5 #646).
+        let placed = Claim::from_text(format!("He K. {title}. Nature. 2016;14(1):70."));
+        let registrys = of("crossref", &[own], Some(article));
+        assert!(!corrected_for(&placed, &registrys, &index));
         // Not by an index's word, nor where the candidate is the article.
         assert!(!corrected(&of("europepmc", &[own], Some(article)), &index));
         let mixed = of("openalex", &[own, article], None);

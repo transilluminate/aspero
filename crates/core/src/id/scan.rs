@@ -131,7 +131,7 @@ impl Mention {
     /// has. At most three words.
     fn spaced(&self, text: &str, written: &str) -> Option<WorkId> {
         let rest = text.get(self.span.end..)?.strip_prefix('.')?;
-        let line = rest.split('\n').next().unwrap_or(rest);
+        let line = line_head(rest);
         if !line.starts_with([' ', '\t']) {
             return None;
         }
@@ -171,7 +171,7 @@ impl Mention {
     /// does, a digit among it.
     fn hyphened(&self, text: &str, written: &str) -> Option<WorkId> {
         let next = text.get(self.span.end..)?;
-        let line = next.split('\n').next().unwrap_or(next);
+        let line = line_head(next);
         if !written.ends_with('-') || !line.starts_with([' ', '\t']) {
             return None;
         }
@@ -187,6 +187,38 @@ impl Mention {
         }
         let id = WorkId::parse_as(IdKind::Doi, &format!("{written}{token}")).ok()?;
         (id != self.id).then_some(id)
+    }
+}
+
+/// The start of `rest`'s first line: more than the few words an
+/// identifier may go on in, and no more, as a line may be a whole file.
+fn line_head(rest: &str) -> &str {
+    const HEAD: usize = 1000;
+    let mut end = rest.len().min(HEAD);
+    while !rest.is_char_boundary(end) {
+        end -= 1;
+    }
+    rest[..end].split('\n').next().unwrap_or_default()
+}
+
+/// Columns, 1-based and in characters, of mentions in order: counted on
+/// from the last on the same line, as a line may be a whole file.
+#[derive(Default)]
+struct Columns {
+    line_start: usize,
+    /// How far is counted, and the characters before it on the line.
+    at: usize,
+    chars: usize,
+}
+
+impl Columns {
+    fn of(&mut self, text: &str, line_start: usize, start: usize) -> usize {
+        if line_start != self.line_start || start < self.at {
+            (self.line_start, self.at, self.chars) = (line_start, line_start, 0);
+        }
+        self.chars += text[self.at..start].chars().count();
+        self.at = start;
+        self.chars + 1
     }
 }
 
@@ -214,6 +246,7 @@ pub fn unreadable_arxiv(text: &str) -> Option<&str> {
 /// dashes and quotes); spans point into `text` as given.
 pub fn scan(text: &str) -> Vec<Mention> {
     let folded = crate::fold::Folded::new(text);
+    let mut columns = Columns::default();
     located(&folded.text)
         .into_iter()
         .map(|(mut m, line_start)| {
@@ -239,7 +272,7 @@ pub fn scan(text: &str) -> Vec<Mention> {
             };
             Mention {
                 line: m.line,
-                column: text[line_start..span.start].chars().count() + 1,
+                column: columns.of(text, line_start, span.start),
                 span,
                 ..m
             }
@@ -249,10 +282,11 @@ pub fn scan(text: &str) -> Vec<Mention> {
 
 /// [`scan`] of text already cleaned.
 fn scan_clean(text: &str) -> Vec<Mention> {
+    let mut columns = Columns::default();
     located(text)
         .into_iter()
         .map(|(m, line_start)| Mention {
-            column: text[line_start..m.span.start].chars().count() + 1,
+            column: columns.of(text, line_start, m.span.start),
             ..m
         })
         .collect()
@@ -276,6 +310,8 @@ fn located(text: &str) -> Vec<(Mention, usize)> {
     let mut resume = 0;
     // The line at `counted` and where it starts.
     let (mut line, mut line_start, mut counted) = (1, 0, 0);
+    // Where the last line looked at ends.
+    let mut line_end = 0;
     for (k, (mut id, mut span)) in raw.into_iter().enumerate() {
         if span.start < resume {
             continue;
@@ -286,7 +322,9 @@ fn located(text: &str) -> Vec<(Mention, usize)> {
             line_start = counted + i + 1;
         }
         counted = span.start;
-        let line_end = memchr(b'\n', &bytes[span.end..]).map_or(text.len(), |i| span.end + i);
+        if line_end < span.end {
+            line_end = memchr(b'\n', &bytes[span.end..]).map_or(text.len(), |i| span.end + i);
+        }
         let last = starts.get(k + 1).is_none_or(|&next| next > line_end);
         if last && line_end < text.len() {
             let next_start = line_end + 1;
@@ -1154,6 +1192,24 @@ mod tests {
             m.alternative(text).map(|id| id.to_string()).as_deref(),
             Some("doi:10.1097/hjh.0b013e3282f35c67")
         );
+    }
+
+    /// Each mention once walked its whole line, several times over: a
+    /// minified file of 40,000 took minutes.
+    #[test]
+    fn a_long_line_of_mentions_is_read_promptly() {
+        let one = "é doi:10.1038/nature14539, ";
+        let text = one.repeat(40_000);
+        let started = std::time::Instant::now();
+        let mentions = scan(&text);
+        for m in &mentions {
+            m.alternative(&text);
+        }
+        let took = started.elapsed();
+        assert!(took.as_secs() < 10, "took {took:?}");
+        assert_eq!(mentions.len(), 40_000);
+        let width = one.chars().count();
+        assert!((mentions.iter().enumerate()).all(|(i, m)| m.column == i * width + 3));
     }
 
     #[test]

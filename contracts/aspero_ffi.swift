@@ -2862,7 +2862,8 @@ public protocol VerifyListener: AnyObject, Sendable {
      * The verdict, reason and best match never change. Asked for in
      * chunks while the other claims are verified, and waited for at most
      * 10 s once all are: a claim still waiting then names the sources
-     * asked as timed out. Cancelled first, no call comes.
+     * asked as timed out. Cancelled, no more are begun, though one being
+     * made as the call throws may still arrive, as may an `on_result`.
      */
     func onNotices(index: UInt32, notices: [Notice], errors: [Failure]) 
     
@@ -2946,7 +2947,8 @@ open func onResult(result: Verification)  {try! rustCall() {
      * The verdict, reason and best match never change. Asked for in
      * chunks while the other claims are verified, and waited for at most
      * 10 s once all are: a claim still waiting then names the sources
-     * asked as timed out. Cancelled first, no call comes.
+     * asked as timed out. Cancelled, no more are begun, though one being
+     * made as the call throws may still arrive, as may an `on_result`.
      */
 open func onNotices(index: UInt32, notices: [Notice], errors: [Failure])  {try! rustCall() {
         uniffiCallStatus in
@@ -17795,7 +17797,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 16083) {
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 35368) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

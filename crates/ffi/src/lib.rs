@@ -63,7 +63,8 @@ pub trait VerifyListener: Send + Sync {
     /// The verdict, reason and best match never change. Asked for in
     /// chunks while the other claims are verified, and waited for at most
     /// 10 s once all are: a claim still waiting then names the sources
-    /// asked as timed out. Cancelled first, no call comes.
+    /// asked as timed out. Cancelled, no more are begun, though one being
+    /// made as the call throws may still arrive, as may an `on_result`.
     fn on_notices(&self, index: u32, notices: Vec<records::Notice>, errors: Vec<records::Failure>);
 }
 

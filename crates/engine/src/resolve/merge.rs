@@ -95,6 +95,34 @@ fn share_earlier_versions(a: &mut SourceRecord, b: &mut SourceRecord) {
     give(b, a);
 }
 
+/// Tells `to` what it is a notice for, where `from` is the registry's
+/// record of the same DOI, and types it as one: an index may take a
+/// correction titled as the article it corrects for an article. Not of a
+/// work among `ids`, the candidate's: some records of a notice carry the
+/// article's DOI, and some notices are stamped on it.
+fn share_notice_for(ids: &[WorkId], from: &SourceRecord, to: &mut SourceRecord) {
+    let of_one_doi = || {
+        let mut dois = from.ids.iter().filter(|id| id.kind() == IdKind::Doi);
+        dois.any(|x| to.ids.iter().any(|y| same_work_id(x, y)))
+    };
+    if !registrys(from) || !of_one_doi() {
+        return;
+    }
+    let mut told = false;
+    for n in &from.work.notice_for {
+        if n.kind != NoticeKind::NewVersion
+            && !to.work.notice_for.contains(n)
+            && !ids.iter().any(|id| same_work_id(id, &n.work))
+        {
+            to.work.notice_for.push(n.clone());
+            told = true;
+        }
+    }
+    if told {
+        to.work.type_as_notice();
+    }
+}
+
 /// Merges another record of the same work (found in `sightings`) into a
 /// candidate: its identifiers, notices and sightings, every year reported,
 /// and the record itself if it matches the claim better. Whichever record
@@ -128,6 +156,8 @@ fn absorb(
     add_place(&mut c.record, &record);
     add_place(&mut record, &c.record);
     share_earlier_versions(&mut c.record, &mut record);
+    share_notice_for(&c.ids, &record, &mut c.record);
+    share_notice_for(&c.ids, &c.record, &mut record);
     c.assessment = assess(claim, &c.record, &c.ids, &c.notices);
     let assessment = assess(claim, &record, &c.ids, &c.notices);
     if assessment.confidence > c.assessment.confidence {
@@ -220,14 +250,19 @@ fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool
     (counted, counted)
 }
 
+/// Whether a record is what a DOI's registry holds: Crossref's, or
+/// doi.org's, which serves it.
+fn registrys(record: &SourceRecord) -> bool {
+    matches!(record.source.as_str(), "crossref" | "doi")
+}
+
 /// Of two records of one version, the print date: Crossref's (also
 /// doi.org's, which serves the registry's), the publisher's own deposit,
 /// when it gives one; else either's (Europe PMC's issue date).
 pub(crate) fn print_date(a: &SourceRecord, b: &SourceRecord) -> Option<PartialDate> {
-    let registry = |r: &SourceRecord| matches!(r.source.as_str(), "crossref" | "doi");
     let (a_print, b_print) = (a.work.issued_print, b.work.issued_print);
     match (a_print, b_print) {
-        (Some(_), Some(y)) if registry(b) && !registry(a) => Some(y),
+        (Some(_), Some(y)) if registrys(b) && !registrys(a) => Some(y),
         (x, y) => x.or(y),
     }
 }
@@ -786,6 +821,61 @@ mod tests {
         assert_eq!(both[1].assessment.ids, Agreement::Partial);
         assert!(both[1].assessment.confidence <= matching::ID_CONFLICT_CAP);
         assert!(both.iter().all(|c| c.sightings.is_empty()));
+    }
+
+    /// A correction titled just as the article it corrects, which the
+    /// registry knows for one and an index has as an article.
+    #[test]
+    fn a_correction_is_one_whichever_record_is_kept() {
+        let title = "Deep residual learning for image recognition";
+        let of = |source, ids: &[&str], corrects: Option<&str>| {
+            let mut r = titled(ids[0], title, &["Kaiming He"], 2016);
+            r.source = ProviderId::from_static(source);
+            r.ids = ids.iter().map(|i| i.parse().unwrap()).collect();
+            r.work.work_type = Some(WorkType::JournalArticle);
+            r.work.notice_for = corrects
+                .map(|w| aspero_core::NoticeFor::new(NoticeKind::Correction, w.parse().unwrap()))
+                .into_iter()
+                .collect();
+            r.work.type_as_notice();
+            r
+        };
+        let claim = Claim::from_text(format!("He K. {title}. 2016"));
+        let corrected = |a: &SourceRecord, b: &SourceRecord| {
+            let each = [[a, b], [b, a]].map(|pair| {
+                let mut acc = Accumulator {
+                    claim: &claim,
+                    report: ResolveReport::default(),
+                    counted: Vec::new(),
+                    registry: None,
+                    registered: Vec::new(),
+                };
+                for record in pair {
+                    let sighting = Sighting {
+                        provider: record.source.clone(),
+                        via: Via::TitleSearch,
+                        rank: 1,
+                        score: None,
+                    };
+                    acc.add(record.clone(), sighting);
+                }
+                let [c] = &acc.report.candidates[..] else {
+                    panic!("one work: {:?}", acc.report.candidates);
+                };
+                !c.record.work.notice_for.is_empty() && c.assessment.confidence < matching::VERIFIED
+            });
+            assert_eq!(each[0], each[1], "either way round");
+            each[0]
+        };
+        let (own, article) = ("doi:10.1000/erratum", "doi:10.1000/article");
+        let index = of("openalex", &[own], None);
+        assert!(corrected(&of("crossref", &[own], Some(article)), &index));
+        // Not by an index's word, nor where the candidate is the article.
+        assert!(!corrected(&of("europepmc", &[own], Some(article)), &index));
+        let mixed = of("openalex", &[own, article], None);
+        assert!(!corrected(&of("crossref", &[own], Some(article)), &mixed));
+        let stamped = of("crossref", &[article], Some(article));
+        assert!(!corrected(&stamped, &of("openalex", &[article], None)));
     }
 
     /// Plasticenta as a source has it (#81).

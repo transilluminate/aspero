@@ -22,7 +22,7 @@ mod write;
 use std::fmt;
 
 use aspero_core::matching::find_ids;
-use aspero_core::{ArxivId, Claim, Doi, WorkId};
+use aspero_core::{ArxivId, Claim, Doi, IdKind, WorkId};
 use biblatex::{ChunksExt, Person};
 
 pub use csl::parse_csl_json;
@@ -99,10 +99,10 @@ pub fn detect(src: &str) -> Option<Format> {
     if src.starts_with(['[', '{']) {
         return Some(Format::CslJson);
     }
+    // Some exporters write lines of their own before the first record.
     if src
         .lines()
-        .next()
-        .is_some_and(|l| ris::tag(l).is_some_and(|(t, _)| t == "TY"))
+        .any(|l| ris::tag(l).is_some_and(|(t, _)| t == "TY"))
     {
         return Some(Format::Ris);
     }
@@ -120,6 +120,8 @@ pub fn detect(src: &str) -> Option<Format> {
 
 /// Reads a bibliography file in whichever format it is.
 pub fn read(src: &str) -> Result<(Format, Vec<BibEntry>), ReadError> {
+    // The mark some Windows programs put before a text's first character.
+    let src = src.strip_prefix('\u{FEFF}').unwrap_or(src);
     let format = detect(src).ok_or(ReadError::Unrecognised)?;
     let entries = match format {
         Format::Bibtex => parse(src),
@@ -303,24 +305,39 @@ impl Ids {
     }
 
     fn pmid(&mut self, field: &str, raw: &str) {
-        match format!("pmid:{}", raw.trim()).parse::<WorkId>() {
+        match WorkId::parse_as(IdKind::Pmid, raw.trim()) {
             Ok(id) => self.push(id),
             Err(_) => self.note(field, raw, Problem::NotAPmid),
         }
     }
 
-    /// ISBNs, separated by commas or semicolons. `noted`: whether a bad
-    /// one is worth a note (RIS uses the same field for ISSNs).
+    /// ISBNs, separated by commas, semicolons or, as Zotero does, spaces
+    /// (which one may be written with, too). `noted`: whether a bad one is
+    /// worth a note (RIS uses the same field for ISSNs).
     fn isbns(&mut self, field: &str, raw: &str, noted: bool) {
         for raw in raw
             .split([',', ';'])
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            match raw.parse::<aspero_core::Isbn>() {
-                Ok(isbn) => self.push(WorkId::Isbn(isbn)),
-                Err(_) if noted => self.note(field, raw, Problem::NotAnIsbn),
-                Err(_) => {}
+            if let Ok(isbn) = raw.parse::<aspero_core::Isbn>() {
+                self.push(WorkId::Isbn(isbn));
+            } else {
+                let words = raw.split_whitespace();
+                let words = words.map(|w| (w, w.parse::<aspero_core::Isbn>()));
+                let (good, bad): (Vec<_>, Vec<_>) = words.partition(|(_, isbn)| isbn.is_ok());
+                let digits = |w: &str| w.bytes().filter(u8::is_ascii_digit).count();
+                if noted && good.is_empty() {
+                    self.note(field, raw, Problem::NotAnIsbn);
+                } else if noted {
+                    // Beside one that is, "(hardcover)" is a remark.
+                    for (word, _) in bad.iter().filter(|(w, _)| digits(w) > 8) {
+                        self.note(field, word, Problem::NotAnIsbn);
+                    }
+                }
+                for isbn in good.into_iter().filter_map(|(_, isbn)| isbn.ok()) {
+                    self.push(WorkId::Isbn(isbn));
+                }
             }
         }
     }
@@ -380,6 +397,39 @@ mod tests {
   howpublished = {\url{https://example.org}},
 }
 "#;
+
+    #[test]
+    fn a_file_is_told_past_its_mark_and_headers() {
+        let ris = "TY  - JOUR\nTI  - Deep learning\nER  - \n";
+        for src in [
+            ris.to_owned(),
+            format!("\u{FEFF}{ris}"),
+            format!("Provider: a publisher\nDatabase: its own\n\n{ris}"),
+        ] {
+            let (format, entries) = read(&src).unwrap();
+            assert_eq!((format, entries.len()), (Format::Ris, 1), "{src:?}");
+        }
+        assert_eq!(read("\u{FEFF}[]").unwrap().0, Format::CslJson);
+    }
+
+    #[test]
+    fn isbns_apart_by_spaces_are_each_read() {
+        let ids = |isbns: &str| {
+            let bib = format!("@book{{x, title = {{T}}, isbn = {{{isbns}}}}}");
+            let entry = read(&bib).unwrap().1.remove(0);
+            let ids: Vec<String> = entry.claim.ids.iter().map(ToString::to_string).collect();
+            (ids.join(" "), entry.problems.len())
+        };
+        let both = "isbn:9780262035613 isbn:9780262337373";
+        assert_eq!(ids("978-0-262-03561-3 978-0-262-33737-3"), (both.into(), 0));
+        assert_eq!(ids("9780262035613, 9780262337373"), (both.into(), 0));
+        // One may be written with spaces, and have a remark after it.
+        let one = "isbn:9780262035613";
+        assert_eq!(ids("978 0 262 03561 3"), (one.into(), 0));
+        assert_eq!(ids("978-0-262-03561-3 (hardcover)"), (one.into(), 0));
+        assert_eq!(ids("978-0-262-03561-3 978-0-262-33737-9"), (one.into(), 1));
+        assert_eq!(ids("978-0-262-33737-9"), (String::new(), 1));
+    }
 
     #[test]
     fn titles_are_read_without_their_formatting() {

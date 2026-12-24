@@ -78,6 +78,10 @@ pub fn read_stdin() -> Result<String, Failure> {
     std::io::stdin()
         .read_to_string(&mut buf)
         .map_err(|e| Failure::usage(format!("could not read stdin: {e}")))?;
+    // The mark some Windows programs put before a text's first character.
+    if buf.starts_with('\u{FEFF}') {
+        buf.remove(0);
+    }
     Ok(buf)
 }
 

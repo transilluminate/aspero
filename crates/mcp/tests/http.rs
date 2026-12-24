@@ -9,12 +9,15 @@ mod common;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use aspero_core::testing::Events;
+use aspero_core::ResiliencePolicy;
+use aspero_core::testing::{Events, ReplayClient};
+use aspero_engine::Engine;
 use aspero_mcp::http::{
     ACTIVITY_QUEUE, Activity, Host, HostError, HostImage, HostOutput, HostTool, HttpConfig,
     HttpServer, ImageType, Key, Ledger, MemoryLedger, StartError, sha256_hex,
 };
 use aspero_mcp::{Caller, ToolErrorKind, Tools};
+use aspero_openalex::{OpenAlex, OpenAlexConfig};
 use async_trait::async_trait;
 use common::{SEARCH_COST, source, tools};
 use serde_json::{Value, json};
@@ -1246,6 +1249,37 @@ async fn a_failed_call_spends_from_the_keys_budget_too() {
         .date()
         .to_string();
     assert_eq!(ledger.spent("full", &today).unwrap(), SEARCH_COST);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_analysis_runs_within_what_the_key_has_left() {
+    // Half a list call left to the key, plenty to its session: nothing is
+    // asked. (Nothing is queued: a request would panic.)
+    let http = Arc::new(ReplayClient::new([]));
+    let openalex = OpenAlex::new(OpenAlexConfig::default(), http.clone());
+    let engine = Engine::builder()
+        .provider(Arc::new(openalex), ResiliencePolicy::default(), 0)
+        .build();
+    let mut config = config(free_port());
+    config.keys = vec![key("full", FULL, &[SOURCES], 0.00005)];
+    let ledger = Arc::new(MemoryLedger::default());
+    let server = HttpServer::start(Arc::new(Tools::new(engine)), config, None, ledger)
+        .await
+        .unwrap();
+    let mut agent = Agent::new(server.port(), FULL);
+    agent.initialize().await;
+    for budget in [json!(null), json!(1.0)] {
+        let mut args = json!({"ids": ["W2919115771", "W2626778328"], "kinds": ["odd_one_out"]});
+        if !budget.is_null() {
+            args["budget"] = budget;
+        }
+        let result = agent.call("analyse", args).await;
+        let v = &result["structuredContent"];
+        assert_eq!(v["seeds"][0]["reason"], "over_budget", "{result}");
+        assert_eq!(v["incomplete"][0]["kind"], "budget");
+    }
+    assert!(http.requests().is_empty());
     server.stop().await;
 }
 

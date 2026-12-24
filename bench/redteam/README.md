@@ -42,6 +42,7 @@ plausible ≥ 0.6).
 | Real title or real place, the rest from another work (chimera) | mismatch or not_found |
 | Claimed DOI/PMID/arXiv ID is another work's | mismatch |
 | The work's DOI (or PMID) beside another work's PMID (or DOI) | plausible, the identifier named (round 7, #148) |
+| The work's PMID (or DOI) beside a DOI (or PMID) that doesn't exist | plausible, the identifier named (wild-3 #4, #278: mismatch until 2026-12-24) |
 | Well-formed ID that doesn't exist, details real | mismatch (the right work suggested) |
 | ID that doesn't exist, details invented; wholly invented work | not_found |
 | Retracted, cited plainly | verified or plausible, **with a retraction note** (`check`: error) |

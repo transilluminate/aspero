@@ -61,18 +61,33 @@ pub struct LookupResult {
     /// Providers that failed while the record found was filled in after
     /// the lookup (its notices, open access, the DOI's registry's check):
     /// what they'd have added is unknown, and its absence is no evidence.
+    /// Of a record not found, those that failed when no source whose "not
+    /// found" is final ([`Capabilities::final_misses`]) said so: one of
+    /// them might have it.
+    ///
+    /// [`Capabilities::final_misses`]: aspero_core::Capabilities::final_misses
     pub errors: Vec<EngineError>,
 }
 
 impl LookupResult {
-    /// No provider found it, and at least one could answer authoritatively
-    /// (rather than every attempt failing).
+    /// No provider found it, and none that might have failed: every one
+    /// that takes it answered, or one whose "not found" is final did.
     pub fn is_not_found(&self) -> bool {
         self.record.is_none()
+            && self.errors.is_empty()
             && self
                 .attempts
                 .iter()
                 .any(|a| matches!(a.outcome, Outcome::NotFound))
+    }
+
+    /// Whether the identifier doesn't exist: not found ([`is_not_found`]),
+    /// of a kind the sources know all of. A PMCID, ISBN or PII none has may
+    /// still be a real one.
+    ///
+    /// [`is_not_found`]: Self::is_not_found
+    pub(crate) fn is_dead(&self) -> bool {
+        matches!(self.id.kind(), IdKind::Doi | IdKind::Pmid | IdKind::Arxiv) && self.is_not_found()
     }
 
     /// Where the record came from: the last attempt that found it.
@@ -83,8 +98,8 @@ impl LookupResult {
             .map(|a| a.served)
     }
 
-    /// Notes `attempt`, made while filling in the record found, if it
-    /// failed: once per provider and error.
+    /// Notes `attempt`, if it failed and what it would have said matters:
+    /// once per provider and error.
     pub(crate) fn note_failed(&mut self, attempt: &Attempt) {
         if let Outcome::Failed(error) = &attempt.outcome {
             crate::push_new(
@@ -235,6 +250,14 @@ impl Engine {
                 }
                 results[i].record = record;
                 results[i].attempts.push(attempt);
+            }
+        }
+        for (result, settled) in results.iter_mut().zip(settled) {
+            if result.record.is_none() && !settled {
+                for attempt in std::mem::take(&mut result.attempts) {
+                    result.note_failed(&attempt);
+                    result.attempts.push(attempt);
+                }
             }
         }
         LookupReport { results, usage }
@@ -488,7 +511,7 @@ impl Engine {
                 (resp.usage, answered)
             })
         };
-        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0)
+        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.0, None)
             .await
     }
 

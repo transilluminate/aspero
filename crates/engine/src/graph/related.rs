@@ -663,7 +663,7 @@ impl Engine {
             }
             answer
         };
-        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.usage)
+        self.finish_paid(entry, ask, |answer| answer.as_ref().ok()?.usage, None)
             .await
     }
 

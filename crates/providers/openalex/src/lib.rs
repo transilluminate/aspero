@@ -535,6 +535,17 @@ impl Provider for OpenAlex {
         tree::translate(tree, &self.capabilities).map(|_| ())
     }
 
+    /// A search with words to look for costs $0.001, one by filters alone
+    /// (a volume and page) a list call's $0.0001.
+    fn search_cost(&self, query: &SearchQuery) -> Option<f64> {
+        let words = !query.text.trim().is_empty()
+            || query.tree.is_some()
+            || [Filter::Author, Filter::Title, Filter::Container]
+                .iter()
+                .any(|f| query.field(*f).is_some());
+        Some(if words { 0.001 } else { 0.0001 })
+    }
+
     /// `/rate-limit`: free, and only with a key (none is asked without).
     async fn budget(&self) -> Result<Usage> {
         if self.config.api_key.is_none() {

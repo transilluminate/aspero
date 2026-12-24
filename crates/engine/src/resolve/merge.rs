@@ -13,7 +13,7 @@ use crate::registry::{
     authored_as, authored_by_another, carries_doi, dates_another_work, drop_foreign, lends_authors,
     overrules,
 };
-use crate::{EngineError, SearchReport, add_usage};
+use crate::{EngineError, LookupResult, SearchReport, add_usage};
 
 /// Confidence at which `verify` stops gathering candidates early.
 const DECISIVE: f64 = 0.95;
@@ -559,7 +559,7 @@ impl Accumulator<'_> {
     pub(super) fn show(&self) {
         if crate::progress::listening() {
             let mut candidates = self.report.candidates.clone();
-            contest(&mut candidates, self.claim);
+            contest(&mut candidates, self.claim, &self.report.lookups);
             rank(&mut candidates, self.claim);
             crate::progress::candidates(&candidates);
         }
@@ -569,13 +569,17 @@ impl Accumulator<'_> {
     /// leaves it.
     pub(super) fn so_far(&self) -> ResolveReport {
         let mut report = self.report.clone();
-        contest(&mut report.candidates, self.claim);
+        contest(&mut report.candidates, self.claim, &self.report.lookups);
         report.chosen_by_site = rank(&mut report.candidates, self.claim);
         report
     }
 
     pub(super) fn finish(mut self) -> ResolveReport {
-        contest(&mut self.report.candidates, self.claim);
+        contest(
+            &mut self.report.candidates,
+            self.claim,
+            &self.report.lookups,
+        );
         self.report.chosen_by_site = rank(&mut self.report.candidates, self.claim);
         self.report
     }
@@ -604,7 +608,7 @@ pub fn compare(claim: &Claim, records: Vec<SourceRecord>) -> Vec<Candidate> {
             }
         })
         .collect();
-    contest(&mut candidates, claim);
+    contest(&mut candidates, claim, &[]);
     candidates
 }
 
@@ -614,7 +618,10 @@ pub fn compare(claim: &Claim, records: Vec<SourceRecord>) -> Vec<Candidate> {
 /// don't confirm this one. Its identifiers partly agree, and it is
 /// plausible at most, the identifier to check (#148). Two records of one
 /// work that weren't merged ([`matching::same_work`]) aren't two works.
-fn contest(candidates: &mut [Candidate], claim: &Claim) {
+/// So is one beside an identifier that doesn't exist, as `lookups` say (a
+/// model's near miss of the paper's DOI beside its PMID, wild-3 #4).
+pub(super) fn contest(candidates: &mut [Candidate], claim: &Claim, lookups: &[LookupResult]) {
+    let dead = |id: &WorkId| lookups.iter().any(|l| l.id == *id && l.is_dead());
     let carries = |c: &Candidate, id: &WorkId| c.ids.iter().any(|k| same_work_id(k, id));
     let contested: Vec<bool> = candidates
         .iter()
@@ -623,11 +630,12 @@ fn contest(candidates: &mut [Candidate], claim: &Claim) {
             c.assessment.ids == Agreement::Match
                 && claim.ids.iter().any(|id| {
                     !carries(c, id)
-                        && candidates.iter().enumerate().any(|(j, other)| {
-                            j != i
-                                && carries(other, id)
-                                && !matching::same_work(&other.record, &c.record)
-                        })
+                        && (dead(id)
+                            || candidates.iter().enumerate().any(|(j, other)| {
+                                j != i
+                                    && carries(other, id)
+                                    && !matching::same_work(&other.record, &c.record)
+                            }))
                 })
         })
         .collect();

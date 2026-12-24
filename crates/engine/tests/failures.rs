@@ -234,3 +234,35 @@ async fn a_slow_registry_holds_a_batch_no_longer_than_the_limit() {
         "{late:?}"
     );
 }
+
+/// Nothing is said not to exist while a source that might have it failed;
+/// but doi.org's "no" for a DOI is final, whoever else failed.
+#[tokio::test(start_paused = true)]
+async fn an_identifier_is_missing_only_when_no_source_that_might_have_it_failed() {
+    use aspero_core::{Claim, IdKind};
+    use aspero_engine::{Reason, Verdict};
+    let claim = Claim::from_text("doi:10.5555/12345678");
+    let quiet = |id| Scripted::new(id);
+    let registry = || {
+        let mut doi = quiet("doi");
+        doi.caps.final_misses = vec![IdKind::Doi];
+        doi
+    };
+
+    let unsettled = engine(vec![
+        Arc::new(quiet("openalex")),
+        Arc::new(registry().down()),
+    ]);
+    let v = unsettled.verify(&claim, 5).await;
+    assert_eq!(v.verdict, Verdict::Unverifiable, "{}", v.reason_text);
+    assert_eq!(v.reason, Reason::ProvidersFailed);
+    assert_eq!(providers(&v.report.failures()), ["doi"]);
+
+    let settled = engine(vec![
+        Arc::new(quiet("openalex").down()),
+        Arc::new(registry()),
+    ]);
+    let v = settled.verify(&claim, 5).await;
+    assert_eq!(v.verdict, Verdict::NotFound, "{}", v.reason_text);
+    assert_eq!(v.reason, Reason::IdMissing);
+}

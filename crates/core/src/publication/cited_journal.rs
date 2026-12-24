@@ -4,7 +4,7 @@
 use crate::id::{is_digits, starts_with_ci};
 use crate::matching::normalise;
 
-use super::bibtex::bibtex_field;
+use super::bibtex::bibtex_journal;
 use super::conference::proceedings;
 use super::journal::JOURNAL_STOPWORDS;
 use super::locator::{
@@ -74,7 +74,7 @@ enum Reading {
 fn read_cited_journal(text: &str) -> Option<Reading> {
     if text.trim_start().starts_with('@') {
         // BibTeX: its journal field.
-        return bibtex_field(text, "journal").map(Reading::Sure);
+        return bibtex_journal(text).map(Reading::Sure);
     }
     let compact = compact(without_note(text));
     let tokens: Vec<&str> = compact.split_whitespace().collect();

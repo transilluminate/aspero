@@ -135,7 +135,8 @@ pub struct Capabilities {
     /// Relations a query tree can search by.
     pub relations: Vec<Relation>,
     /// Identifier kinds whose "not found" here is final: no other provider
-    /// can know them (doi.org for DOIs), so lookups stop asking.
+    /// can know them (doi.org for DOIs, Europe PMC for PMIDs), so lookups
+    /// stop asking, and one that failed leaves no doubt.
     pub final_misses: Vec<IdKind>,
     /// [`Provider::budget`] can say what's left without spending any
     /// (OpenAlex, with a key).
@@ -666,6 +667,15 @@ pub trait Provider: Send + Sync {
     /// with one fails with [`Error::UnsupportedQuery`] and this reason.
     fn since_unsupported(&self) -> String {
         format!("{} can't search by date added", self.id())
+    }
+
+    /// What a page of `query`'s results costs, at the provider's list
+    /// price, in [`Usage::cost`]'s units; `None` when it's free or unknown.
+    /// What a search is counted as when nobody waits for its answer, which
+    /// would say.
+    fn search_cost(&self, query: &SearchQuery) -> Option<f64> {
+        let _ = query;
+        None
     }
 
     /// What is left of the provider's budget, asked without spending any

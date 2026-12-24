@@ -5,7 +5,7 @@
 use aspero_core::csl::{CslItem, OneOrMany, Scalar};
 use aspero_core::{Claim, Person};
 
-use crate::{BibEntry, Format, Ids, ReadError};
+use crate::{BibEntry, Format, Ids, ReadError, plain};
 
 /// Parses a CSL-JSON file's contents into entries, in file order.
 pub fn parse_csl_json(src: &str) -> Result<Vec<BibEntry>, ReadError> {
@@ -30,7 +30,7 @@ pub fn parse_csl_json(src: &str) -> Result<Vec<BibEntry>, ReadError> {
 pub(crate) fn entry(item: &CslItem, position: usize) -> BibEntry {
     let work = item.to_work();
     let mut claim = Claim::default();
-    claim.title = work.title;
+    claim.title = work.title.as_deref().map(plain);
     claim.authors = work
         .authors
         .iter()
@@ -38,7 +38,7 @@ pub(crate) fn entry(item: &CslItem, position: usize) -> BibEntry {
         .filter(|a| !a.is_empty())
         .collect();
     claim.year = work.issued.map(|d| d.year());
-    claim.container = work.container_title;
+    claim.container = work.container_title.as_deref().map(plain);
     claim.volume = work.volume;
     claim.page = work.page;
 

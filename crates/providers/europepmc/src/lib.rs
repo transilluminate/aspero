@@ -72,6 +72,9 @@ impl EuropePmc {
         let mut capabilities = Capabilities::default();
         capabilities.lookup_kinds = vec![IdKind::Pmid, IdKind::Pmcid, IdKind::Doi, IdKind::Nbk];
         capabilities.max_batch = MAX_BATCH;
+        // All of PubMed is here, a day behind at most; other sources have
+        // their PMIDs from it later.
+        capabilities.final_misses = vec![IdKind::Pmid];
         capabilities.fields = FieldSet::ALL;
         capabilities.search = true;
         capabilities.corrections = true;

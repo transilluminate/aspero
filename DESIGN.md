@@ -479,8 +479,12 @@ sending); otherwise it's cancelled, so the early stop still saves what
 it stops, and one left running sends no retry. The task is whole above
 the provider, not in the transport, because that's where costs are
 counted (`Engine::call`), answers cached, and, below, taped: it needs no
-second path for any of them. Its usage, which no report carries, waits
-for `Engine::settle`, which the CLI calls (up to 10 s) before exiting.
+second path for any of them. Its usage comes too late for the report. So
+a search dropped because its claim is verified is counted in that claim's
+report as it's dropped, at the provider's list price (`search_cost`):
+budgets and totals kept from reports (an MCP key's, an embedder's) have
+it. The usage of any other waits for `Engine::settle`, which the CLI
+calls (up to 10 s) before exiting.
 
 **Credit spent here** is each paid response's cost (`x-ratelimit-cost-usd`)
 once the allowance is gone, added up per budget day in the cache file's

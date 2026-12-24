@@ -556,9 +556,10 @@ pub fn assess(claim: &Claim, record: &SourceRecord) -> Assessment {
             || chapter_as_article);
     let located = &cited_place;
     let same = |claimed: Option<&str>, actual: Option<&str>| match (claimed, actual) {
-        (Some(c), Some(a)) if !c.is_empty() && !a.is_empty() => {
-            FieldCheck::exact(c.trim().eq_ignore_ascii_case(a.trim()))
-        }
+        (Some(c), Some(a)) if !c.is_empty() && !a.is_empty() => FieldCheck::exact(
+            c.trim()
+                .eq_ignore_ascii_case(publication::without_supplement(a)),
+        ),
         _ => FieldCheck::UNKNOWN,
     };
     let volume = same(located.volume.as_deref(), work.volume.as_deref());

@@ -78,7 +78,7 @@ errors[], error_kinds[]   sources that failed (searching, looking up, asked for 
 | `id_exists` | verified | The identifiers exist; nothing else was given to compare |
 | `id_agrees` | verified | The identifiers exist and the citation agrees |
 | `partly_matches` | plausible | Partly matches; `differs` lists what |
-| `id_partly_matches` | plausible | The identifiers exist; the citation partly matches |
+| `id_partly_matches` | plausible | The identifiers exist and the citation partly matches; or one of several is wrong or doesn't exist, and `differs` has it |
 | `unconfirmed` | plausible | Nothing differs, but too little to confirm (no authors, id or journal and place) |
 | `closest` | mismatch | The closest work shares the title, but other details differ |
 | `id_elsewhere` | mismatch | The identifiers are another work's; the citation matches `best_match` |

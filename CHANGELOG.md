@@ -3,6 +3,17 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Changed:
+
+- Crossref's single-work lookups (`/works/{doi}`) are paced on slots of
+  their own, 5 a second, beside its lists' (searches, batched lookups)
+  3: Crossref allows single works faster. The notices a verify or a
+  full lookup asks of it for 10 works or fewer go one by one, so they
+  no longer wait behind, or slow, the searches; a batch's notices are
+  asked in chunks of at most 10.
+
 ## 0.52.0
 
 Changed:

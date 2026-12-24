@@ -761,3 +761,21 @@ fn since_is_the_first_deposit_with_text_or_a_tree() {
         "from-created-date:2026-11-01,from-pub-date:2026,until-pub-date:2026"
     )));
 }
+
+/// One work's URL is a single-work request, paced apart from lists; a
+/// search or batched lookup isn't.
+#[test]
+fn single_works_are_told_from_lists() {
+    let single = |url: &str| Crossref::single_work(&aspero_core::HttpRequest::get(url));
+    assert!(single(
+        "https://api.crossref.org/works/10.1038%2Fnature14539?mailto=x%40y.org"
+    ));
+    assert!(!single(
+        "https://api.crossref.org/works?filter=doi:10.1038/a,doi:10.1038/b"
+    ));
+    assert!(!single(
+        "https://api.crossref.org/works?query.bibliographic=deep+learning"
+    ));
+    assert!(!single("https://api.crossref.org/works/"));
+    assert!(Crossref::single_work_interval(true) < Crossref::single_work_interval(false));
+}

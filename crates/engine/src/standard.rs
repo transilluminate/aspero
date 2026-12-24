@@ -250,6 +250,15 @@ impl StandardConfig {
 /// authoritative), then Europe PMC (PMIDs, PMCIDs, biomedical abstracts).
 /// Open Library answers ISBNs (books) and adds book search. PMC's open
 /// data is asked only for free copies ([`Engine::free_copy`]).
+/// Requests a provider paces apart ([`Paced::lane`]): name, interval and
+/// which.
+#[allow(dead_code)] // unused only when every provider feature is off
+type Lane = (
+    &'static str,
+    std::time::Duration,
+    fn(&aspero_core::HttpRequest) -> bool,
+);
+
 pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
     let anonymous = format!("aspero/{}", env!("CARGO_PKG_VERSION"));
     let user_agent = match &config.mailto {
@@ -260,11 +269,15 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
     #[allow(unused_variables)]
     let client_as = |user_agent: &str,
                      label: &str,
-                     policy: &ResiliencePolicy|
+                     policy: &ResiliencePolicy,
+                     lane: Option<Lane>|
      -> Result<Arc<dyn HttpClient>, Error> {
         let inner = Arc::new(ReqwestClient::new(user_agent, policy.attempt_timeout)?);
-        let paced =
+        let mut paced =
             Paced::new(label, inner, policy.min_interval).max_in_flight(policy.max_in_flight);
+        if let Some((name, interval, matches)) = lane {
+            paced = paced.lane(name, interval, matches);
+        }
         let paced: Arc<dyn HttpClient> = Arc::new(match &config.pacing {
             Some(pacing) => paced.shared(pacing.clone()),
             None => paced,
@@ -279,7 +292,8 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
         Ok(paced)
     };
     #[allow(unused_variables)]
-    let client = |label: &str, policy: &ResiliencePolicy| client_as(&user_agent, label, policy);
+    let client =
+        |label: &str, policy: &ResiliencePolicy| client_as(&user_agent, label, policy, None);
 
     let taped = taped(&config);
     let mut builder: EngineBuilder = Engine::builder();
@@ -321,8 +335,16 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
         // Crossref answers a second concurrent request from its public
         // pool with 429; its polite pool (with a contact address) allows
         // a few.
-        policy.max_in_flight = if cr.mailto.is_some() { 3 } else { 1 };
-        let provider = Crossref::new(cr, client("crossref", &policy)?);
+        let polite = cr.mailto.is_some();
+        policy.max_in_flight = if polite { 3 } else { 1 };
+        // Single works go faster than lists: on slots of their own.
+        let works: Lane = (
+            "works",
+            Crossref::single_work_interval(polite),
+            Crossref::single_work,
+        );
+        let http = client_as(&user_agent, "crossref", &policy, Some(works))?;
+        let provider = Crossref::new(cr, http);
         builder = builder.provider(Arc::new(provider), policy, 20);
     }
 
@@ -364,7 +386,7 @@ pub fn standard(config: StandardConfig) -> Result<Engine, Error> {
         let policy = Pmc::default_policy();
         // No contact address: S3 has no polite pool, and the request is
         // to carry only the PMCID.
-        let provider = Pmc::new(pmc, client_as(&anonymous, "pmc", &policy)?);
+        let provider = Pmc::new(pmc, client_as(&anonymous, "pmc", &policy, None)?);
         builder = builder.free_copies(Arc::new(provider), policy);
     }
 

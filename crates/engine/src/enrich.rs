@@ -6,6 +6,10 @@ use aspero_core::{Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usa
 
 use crate::{Attempt, Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
 
+/// At most this many works are asked of the registry one by one, for
+/// their notices, rather than in one list.
+const SINGLY: usize = 10;
+
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
     /// provider supplied, from the providers that report them in detail
@@ -31,9 +35,22 @@ impl Engine {
         registry_said: &[bool],
     ) {
         if let Some(entry) = self.registry() {
-            let works = found_records(&report.results, |_| true)
-                .filter(|(i, _)| !registry_said.get(*i).copied().unwrap_or(false));
-            let asked = self.ask_about(entry, works, &mut report.usage).await;
+            let works: Vec<(usize, &SourceRecord)> = found_records(&report.results, |_| true)
+                .filter(|(i, _)| !registry_said.get(*i).copied().unwrap_or(false))
+                .collect();
+            // A few works one by one: the registry's single works are
+            // quicker than a list, and don't take the searches' (Crossref).
+            let asked = if works.len() <= SINGLY {
+                let mut asked = Asked::default();
+                for work in works {
+                    let one = self.ask_about(entry, [work], &mut report.usage).await;
+                    asked.found.extend(one.found);
+                    asked.failed.extend(one.failed);
+                }
+                asked
+            } else {
+                self.ask_about(entry, works, &mut report.usage).await
+            };
             asked.note_on(&mut report.results);
             for (i, found) in asked.found {
                 if let Some(record) = report.results[i].record.as_mut() {

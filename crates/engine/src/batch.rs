@@ -220,12 +220,26 @@ impl Batch<'_> {
         std::mem::take(&mut self.late)
     }
 
-    /// Asks about the pending claims' best matches, in the background.
+    /// Asks about the pending claims' best matches, in the background, a
+    /// chunk at a time.
     fn ask(&mut self) {
-        if self.pending.is_empty() {
-            return;
+        let mut pending = std::mem::take(&mut self.pending);
+        while !pending.is_empty() {
+            let rest = pending.split_off(pending.len().min(CHUNK));
+            self.ask_chunk(pending);
+            pending = rest;
         }
-        let asked = std::mem::take(&mut self.pending);
+    }
+
+    /// Asks about the next chunk of pending claims, the first finished.
+    fn ask_next(&mut self) {
+        let rest = self.pending.split_off(self.pending.len().min(CHUNK));
+        let chunk = std::mem::replace(&mut self.pending, rest);
+        self.ask_chunk(chunk);
+    }
+
+    /// Asks about one chunk's best matches, in the background.
+    fn ask_chunk(&mut self, asked: Vec<Asked>) {
         let works: Vec<(SourceRecord, bool)> = asked
             .iter()
             .map(|a| (a.work.clone(), a.registry_said))
@@ -282,7 +296,7 @@ impl Batch<'_> {
             if self.pending.len() < CHUNK || !self.inflight.is_empty() {
                 return;
             }
-            self.ask();
+            self.ask_next();
         }
     }
 
@@ -324,7 +338,7 @@ impl Stream for Batch<'_> {
                         // One chunk out at a time: the claims' searches
                         // come first at sources that pace both.
                         if self.pending.len() >= CHUNK && self.inflight.is_empty() {
-                            self.ask();
+                            self.ask_next();
                         }
                     }
                     return Poll::Ready(Some((i, v)));

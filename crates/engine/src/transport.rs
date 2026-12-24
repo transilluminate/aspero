@@ -140,6 +140,19 @@ pub struct Paced {
     next_slot: Mutex<Option<Instant>>,
     shared: Option<Shared>,
     in_flight: Option<Arc<tokio::sync::Semaphore>>,
+    /// Requests paced apart from the rest ([`lane`](Paced::lane)).
+    lane: Option<Lane>,
+}
+
+/// Requests a provider allows at another rate (Crossref's single works,
+/// beside its lists), with their own slots; requests in flight are
+/// still counted together.
+struct Lane {
+    /// The pacing store's key: the label with a suffix.
+    key: String,
+    min_interval: Duration,
+    next_slot: Mutex<Option<Instant>>,
+    matches: fn(&HttpRequest) -> bool,
 }
 
 struct Shared {
@@ -161,7 +174,26 @@ impl Paced {
             next_slot: Mutex::new(None),
             shared: None,
             in_flight: None,
+            lane: None,
         }
+    }
+
+    /// Paces the requests `matches` picks `min_interval` apart, on slots
+    /// of their own (`<label>:<name>` in a shared store), apart from the
+    /// rest: for a provider that allows them at another rate.
+    pub fn lane(
+        mut self,
+        name: &str,
+        min_interval: Duration,
+        matches: fn(&HttpRequest) -> bool,
+    ) -> Self {
+        self.lane = Some(Lane {
+            key: format!("{}:{name}", self.label),
+            min_interval,
+            next_slot: Mutex::new(None),
+            matches,
+        });
+        self
     }
 
     /// Keeps at most `n` requests in flight at once (0: no limit), for
@@ -181,17 +213,21 @@ impl Paced {
         self
     }
 
-    /// Claims the next slot and returns when it starts.
-    async fn claim(&self) -> Instant {
-        let mut next = self.next_slot.lock().await;
+    /// Claims the next slot for `request` (its lane's, if it has one) and
+    /// returns when it starts.
+    async fn claim(&self, request: &HttpRequest) -> Instant {
+        let (key, min_interval, next_slot) = match &self.lane {
+            Some(lane) if (lane.matches)(request) => {
+                (lane.key.as_str(), lane.min_interval, &lane.next_slot)
+            }
+            _ => (self.label.as_str(), self.min_interval, &self.next_slot),
+        };
+        let mut next = next_slot.lock().await;
         let now = Instant::now();
         let mut slot = next.map_or(now, |n| n.max(now));
         if let Some(shared) = &self.shared {
             let wall = (shared.clock)();
-            match shared
-                .pacing
-                .claim_slot(&self.label, self.min_interval, wall)
-            {
+            match shared.pacing.claim_slot(key, min_interval, wall) {
                 Ok(at) => {
                     let wait = Duration::try_from(at.duration_since(wall)).unwrap_or_default();
                     slot = slot.max(now + wait);
@@ -205,7 +241,7 @@ impl Paced {
                 }
             }
         }
-        *next = Some(slot + self.min_interval);
+        *next = Some(slot + min_interval);
         slot
     }
 }
@@ -224,7 +260,7 @@ impl HttpClient for Paced {
             }),
             None => None,
         };
-        let slot = self.claim().await;
+        let slot = self.claim(&request).await;
         crate::progress::waiting(Some(slot.saturating_duration_since(Instant::now())));
         rt::sleep_until(slot).await;
         if !crate::detach::may_send() {
@@ -448,6 +484,47 @@ mod tests {
         }
         starts.sort_unstable();
         assert_eq!(starts, [0, 250, 500, 750]);
+    }
+
+    /// Requests a lane picks keep to its rate, on slots of their own: the
+    /// rest keep theirs.
+    #[tokio::test(start_paused = true)]
+    async fn a_lanes_requests_are_paced_apart_from_the_rest() {
+        let single = |r: &HttpRequest| r.url.contains("/works/");
+        let paced = Arc::new(
+            Paced::new("test", Arc::new(Echo), Duration::from_millis(300)).lane(
+                "works",
+                Duration::from_millis(100),
+                single,
+            ),
+        );
+        let start = Instant::now();
+        let mut tasks = Vec::new();
+        for url in [
+            "http://x/works?q",
+            "http://x/works/a",
+            "http://x/works/b",
+            "http://x/works?r",
+        ] {
+            let paced = paced.clone();
+            tasks.push(tokio::spawn(async move {
+                paced.send(HttpRequest::get(url)).await.unwrap();
+                (url, start.elapsed().as_millis())
+            }));
+        }
+        let mut starts = Vec::new();
+        for t in tasks {
+            starts.push(t.await.unwrap());
+        }
+        assert_eq!(
+            starts,
+            [
+                ("http://x/works?q", 0),
+                ("http://x/works/a", 0),
+                ("http://x/works/b", 100),
+                ("http://x/works?r", 300),
+            ]
+        );
     }
 
     #[test]

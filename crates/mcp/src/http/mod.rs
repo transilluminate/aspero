@@ -18,11 +18,17 @@
 //!   the time; a call without the scope is a tool error naming it, and the
 //!   host isn't asked. A host tool's annotations are the hints its host
 //!   declared ([`HostTool::read_only`] and the others).
+//! - **Prompts** ([`HostPrompt`], #317): the host's workflows, listed to
+//!   a key by their scopes as its tools are; `prompts/get` checks the name,
+//!   the scope and the required arguments before the host is asked. The
+//!   server declares `prompts` only to a session opened while the host has
+//!   some.
 //! - **Changes:** when [`HttpServer::set_keys`] changes a key's scopes
 //!   (same id, same hash), that key's open sessions are sent
-//!   `notifications/tools/list_changed`; after
-//!   [`HttpServer::host_tools_changed`], every open session is. They go on
-//!   the session's GET stream, or wait for the client to open one.
+//!   `notifications/tools/list_changed` (and `prompts/list_changed` when
+//!   the host has prompts); after [`HttpServer::host_tools_changed`] (or
+//!   [`HttpServer::host_prompts_changed`]), every open session is. They go
+//!   on the session's GET stream, or wait for the client to open one.
 //! - **Budgets:** per session ([`HttpConfig::session_budget_usd`]), and per
 //!   key per UTC day ([`Key::daily_budget_usd`]), engine spend only, kept
 //!   in a [`Ledger`] (the cache file) so restarts don't reset it. Each
@@ -33,6 +39,8 @@
 mod auth;
 pub(crate) mod handler;
 mod host;
+mod notify;
+mod prompts;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -52,9 +60,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use jiff::Timestamp;
-use rmcp::RoleServer;
 use rmcp::model::Tool;
-use rmcp::service::Peer;
 use rmcp::transport::streamable_http_server::SessionManager;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
@@ -67,10 +73,15 @@ pub use host::{
     Activity, Host, HostError, HostImage, HostOutput, HostTool, ImageType, MAX_IMAGE_BYTES,
     MAX_IMAGES, MAX_INSTRUCTIONS_CHARS, MAX_RESULT_IMAGE_BYTES,
 };
+pub use prompts::{
+    HostPrompt, HostPromptArgument, HostPromptMessage, MAX_PROMPT_BYTES, PromptRole,
+};
 
 use auth::Credential;
 use handler::{Authed, Handler};
 use host::Listed;
+use notify::{Changed, Listener};
+use prompts::ListedPrompt;
 
 use crate::server::engine_tools;
 use crate::session::Reservations;
@@ -162,6 +173,10 @@ pub enum StartError {
     ToolNameClash {
         name: String,
     },
+    /// Two host prompts are named alike.
+    PromptNameClash {
+        name: String,
+    },
     Setup(String),
 }
 
@@ -171,6 +186,9 @@ impl std::fmt::Display for StartError {
             StartError::PortInUse { port } => write!(f, "port {port} is in use"),
             StartError::ToolNameClash { name } => {
                 write!(f, "two tools are named {name:?}")
+            }
+            StartError::PromptNameClash { name } => {
+                write!(f, "two prompts are named {name:?}")
             }
             StartError::Setup(e) => write!(f, "could not start the MCP server: {e}"),
         }
@@ -273,6 +291,7 @@ pub(crate) struct Shared {
     engine_names: Vec<&'static str>,
     host: Option<Arc<dyn Host>>,
     catalog: RwLock<Arc<Vec<Listed>>>,
+    prompts: RwLock<Arc<Vec<ListedPrompt>>>,
     ledger: Arc<dyn Ledger>,
     /// Each key's paid calls in flight, by key id.
     paid: Mutex<HashMap<String, Arc<Reservations>>>,
@@ -287,16 +306,16 @@ pub(crate) struct Shared {
     listeners: Mutex<Vec<Listener>>,
 }
 
-/// An open session's client, and the key that opened it.
-struct Listener {
-    key_id: String,
-    digest: [u8; 32],
-    peer: Peer<RoleServer>,
-}
-
 impl Shared {
     fn catalog(&self) -> Arc<Vec<Listed>> {
         self.catalog
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn prompts(&self) -> Arc<Vec<ListedPrompt>> {
+        self.prompts
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -375,54 +394,6 @@ impl Shared {
                 }
             }
         });
-    }
-
-    /// Keeps a session's client, to tell it when its tools change.
-    fn listen(&self, key: &Credential, peer: Peer<RoleServer>) {
-        let mut listeners = self
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        listeners.retain(|l| !l.peer.is_transport_closed());
-        listeners.push(Listener {
-            key_id: key.key.id.clone(),
-            digest: key.digest,
-            peer,
-        });
-    }
-
-    /// Initialized sessions whose clients are still connected.
-    fn listening(&self) -> usize {
-        let mut listeners = self
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        listeners.retain(|l| !l.peer.is_transport_closed());
-        listeners.len()
-    }
-
-    /// Sends `notifications/tools/list_changed`, on `runtime`, to the open
-    /// sessions `which` picks (by key id and hash), without waiting: a slow
-    /// or gone client holds up no one, and its errors are ignored.
-    fn tools_changed(
-        &self,
-        runtime: &tokio::runtime::Handle,
-        which: impl Fn(&str, &[u8; 32]) -> bool,
-    ) {
-        let mut listeners = self
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        listeners.retain(|l| !l.peer.is_transport_closed());
-        for listener in listeners.iter().filter(|l| which(&l.key_id, &l.digest)) {
-            let peer = listener.peer.clone();
-            runtime.spawn(async move {
-                let sent = tokio::time::timeout(NOTIFY_TIMEOUT, peer.notify_tool_list_changed());
-                if let Ok(Err(e)) = sent.await {
-                    tracing::debug!(target: "aspero::mcp", error = %e, "could not tell a session its tools changed");
-                }
-            });
-        }
     }
 
     /// Hands `activity` to the host's thread, or drops it if the host is
@@ -683,6 +654,10 @@ impl HttpServer {
             Some(h) => host::catalog(h.as_ref(), &engine_names)?,
             None => Vec::new(),
         };
+        let prompts = match &host {
+            Some(h) => prompts::prompt_catalog(h.as_ref())?,
+            None => Vec::new(),
+        };
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, config.port)))
             .await
             .map_err(|e| match e.kind() {
@@ -715,6 +690,7 @@ impl HttpServer {
             engine_tools: config.engine_tools,
             host,
             catalog: RwLock::new(Arc::new(catalog)),
+            prompts: RwLock::new(Arc::new(prompts)),
             ledger,
             paid: Mutex::default(),
             unrecorded: Mutex::default(),
@@ -821,11 +797,16 @@ impl HttpServer {
             .map(|(id, _)| id.clone())
             .collect();
         if !rescoped.is_empty() {
-            self.state
-                .shared
-                .tools_changed(&self.runtime, |id, digest| {
-                    rescoped.iter().any(|(i, d)| i == id && d == digest)
-                });
+            // A key's scopes say which prompts it sees, too.
+            let shared = &self.state.shared;
+            let what = if shared.prompts().is_empty() {
+                Changed::Tools
+            } else {
+                Changed::Both
+            };
+            shared.lists_changed(&self.runtime, what, |id, digest| {
+                rescoped.iter().any(|(i, d)| i == id && d == digest)
+            });
         }
         if !ended.is_empty() {
             let manager = self.state.manager.clone();
@@ -851,7 +832,27 @@ impl HttpServer {
             .catalog
             .write()
             .unwrap_or_else(PoisonError::into_inner) = Arc::new(catalog);
-        shared.tools_changed(&self.runtime, |_, _| true);
+        shared.lists_changed(&self.runtime, Changed::Tools, |_, _| true);
+        Ok(())
+    }
+
+    /// Asks the host for its prompts again, lists them from now on, and
+    /// sends every open session `notifications/prompts/list_changed`
+    /// (without waiting on any client). On a clash, a bad scope or a bad
+    /// argument, keeps the prompts it had, and tells no one. A session
+    /// opened while the host had no prompts wasn't told the server has
+    /// them: its client sees them once it opens another.
+    pub fn host_prompts_changed(&self) -> Result<(), StartError> {
+        let shared = &self.state.shared;
+        let Some(host) = &shared.host else {
+            return Ok(());
+        };
+        let prompts = prompts::prompt_catalog(host.as_ref())?;
+        *shared
+            .prompts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(prompts);
+        shared.lists_changed(&self.runtime, Changed::Prompts, |_, _| true);
         Ok(())
     }
 

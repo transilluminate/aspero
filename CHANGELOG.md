@@ -3,6 +3,28 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Added:
+
+- MCP over HTTP: an app's own prompts (#317), workflows a client shows
+  as commands. `Host::prompts()` (default none) lists them, each with a
+  title, description, string arguments and a scope like a tool's; a key
+  lists and gets only those whose scope it holds. `Host::prompt(name,
+  arguments, caller)` answers a `prompts/get`, after the server has
+  checked the name, the scope and the arguments (required ones given,
+  no unknown ones, all strings), within the host timeout and 64 KiB of
+  text (`MAX_PROMPT_BYTES`): past it an error, never a cut. `prompts` is
+  declared only while the host has some; `HttpServer::host_prompts_changed()`
+  and a key's scope change send `notifications/prompts/list_changed`. A
+  prompt's name is unique among the host's (`StartError::PromptNameClash`);
+  prompts and tools may share a name. FFI: `HostPrompt`,
+  `HostPromptArgument`, `HostPromptMessage`, `HostPromptRole`;
+  `McpHost.prompts()` and `McpHost.prompt(name:arguments:caller:)`, new
+  requirements of the protocol (return `[]` and throw `notFound` to
+  serve none); `McpServer.hostPromptsChanged()`;
+  `McpError.promptNameClash`.
+
 ## 0.52.1
 
 Changed:

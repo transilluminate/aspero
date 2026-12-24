@@ -2,12 +2,14 @@
 //! as the foreign trait, and an agent over loopback HTTP. No network
 //! beyond loopback: the engine tool called is the offline one.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aspero_ffi::mcp::{
-    HostImageType, HostTool, HostToolError, HostToolImage, HostToolResult, McpActivity, McpCaller,
-    McpError, McpErrorKind, McpHoldings, McpHost, McpKey, McpServer, McpServerConfig,
+    HostImageType, HostPrompt, HostPromptArgument, HostPromptMessage, HostPromptRole, HostTool,
+    HostToolError, HostToolImage, HostToolResult, McpActivity, McpCaller, McpError, McpErrorKind,
+    McpHoldings, McpHost, McpKey, McpServer, McpServerConfig,
 };
 use aspero_ffi::{Aspero, Config};
 use serde_json::{Value, json};
@@ -22,6 +24,8 @@ struct App {
     activity: Mutex<Vec<McpActivity>>,
     /// Tools beyond `history_recent`, for `hostToolsChanged()`.
     more: Mutex<Vec<HostTool>>,
+    /// Its prompts, for `hostPromptsChanged()`.
+    prompts: Mutex<Vec<HostPrompt>>,
 }
 
 /// A tool as an app declares it, its hints left to their defaults.
@@ -86,6 +90,27 @@ impl McpHost for App {
 
     fn activity(&self, activity: McpActivity) {
         self.activity.lock().unwrap().push(activity);
+    }
+
+    fn prompts(&self) -> Vec<HostPrompt> {
+        self.prompts.lock().unwrap().clone()
+    }
+
+    async fn prompt(
+        &self,
+        name: String,
+        arguments: HashMap<String, String>,
+        caller: McpCaller,
+    ) -> Result<Vec<HostPromptMessage>, HostToolError> {
+        match arguments.get("question").map(String::as_str) {
+            Some("closed") => Err(HostToolError::Refused {
+                message: "the library is closed".into(),
+            }),
+            question => Ok(vec![HostPromptMessage {
+                role: HostPromptRole::User,
+                text: format!("{name} {question:?} for {}", caller.key_name),
+            }]),
+        }
     }
 }
 
@@ -470,6 +495,19 @@ impl McpHost for Drawer {
         None
     }
 
+    fn prompts(&self) -> Vec<HostPrompt> {
+        Vec::new()
+    }
+
+    async fn prompt(
+        &self,
+        name: String,
+        _: HashMap<String, String>,
+        _: McpCaller,
+    ) -> Result<Vec<HostPromptMessage>, HostToolError> {
+        Err(HostToolError::NotFound { message: name })
+    }
+
     async fn call(
         &self,
         _: String,
@@ -553,5 +591,102 @@ fn an_apps_images_reach_the_agent_after_its_text() {
              bytes don't start with PNG's signature"
         );
     });
+    rt.block_on(server.stop());
+}
+
+/// A review workflow, as an app declares it: its argument's description
+/// and requirement left to their defaults but one.
+fn review() -> HostPrompt {
+    HostPrompt {
+        name: "review".into(),
+        title: "Review a question".into(),
+        description: "Search, screen, then stop for the person.".into(),
+        arguments: vec![HostPromptArgument {
+            name: "question".into(),
+            description: String::new(),
+            required: true,
+        }],
+        scope: "history.read".into(),
+    }
+}
+
+#[test]
+fn an_apps_prompts_reach_the_agent_checked_first() {
+    let dir = std::env::temp_dir().join(format!("aspero-ffi-prompts-{}", std::process::id()));
+    let aspero = Aspero::new(Config {
+        cache_dir: Some(dir.to_string_lossy().into()),
+        ..Config::default()
+    })
+    .unwrap();
+    let app = Arc::new(App::default());
+    app.prompts.lock().unwrap().push(review());
+    let port = free_port();
+    let rt = runtime();
+    let server = rt
+        .block_on(McpServer::start(
+            aspero,
+            config(port, &["history.read"]),
+            Some(app.clone() as Arc<dyn McpHost>),
+            None,
+        ))
+        .unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut session = None;
+    rt.block_on(async {
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}});
+        let (_, answer) = rpc(&http, port, TOKEN, &mut session, init).await;
+        let answer = answer.unwrap();
+        assert_eq!(
+            answer["result"]["capabilities"]["prompts"]["listChanged"],
+            true
+        );
+        let list = json!({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"});
+        let (_, answer) = rpc(&http, port, TOKEN, &mut session, list).await;
+        assert_eq!(
+            answer.unwrap()["result"]["prompts"][0]["arguments"],
+            json!([{"name": "question", "required": true}])
+        );
+        let get = |id: u64, arguments: Value| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "prompts/get",
+                "params": {"name": "review", "arguments": arguments}})
+        };
+        let (_, answer) = rpc(
+            &http,
+            port,
+            TOKEN,
+            &mut session,
+            get(3, json!({"question": "q"})),
+        )
+        .await;
+        assert_eq!(
+            answer.unwrap()["result"]["messages"],
+            json!([{"role": "user", "content": {"type": "text",
+                "text": "review Some(\"q\") for Test agent"}}])
+        );
+        // Checked before the app is asked; the app's refusal is its own.
+        let (_, answer) = rpc(&http, port, TOKEN, &mut session, get(4, json!({}))).await;
+        assert_eq!(
+            answer.unwrap()["error"]["message"],
+            "the prompt review needs `question`"
+        );
+        let closed = get(5, json!({"question": "closed"}));
+        let (_, answer) = rpc(&http, port, TOKEN, &mut session, closed).await;
+        let answer = answer.unwrap();
+        assert_eq!(answer["error"]["message"], "the library is closed");
+        assert_eq!(answer["error"]["code"], -32603);
+    });
+
+    // A clash keeps the prompts there were.
+    app.prompts.lock().unwrap().push(review());
+    assert_eq!(
+        server.host_prompts_changed(),
+        Err(McpError::PromptNameClash {
+            name: "review".into()
+        })
+    );
+    app.prompts.lock().unwrap().pop();
+    assert_eq!(server.host_prompts_changed(), Ok(()));
     rt.block_on(server.stop());
 }

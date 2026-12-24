@@ -711,6 +711,22 @@ any is one every host must make. The values are in
   keeps the tools it had. `tools.json`, a release asset (DESIGN "Seams and
   contracts"), is the list of aspero's names a host can check against
   before it pins a release.
+- **Prompts** (since 0.53.0, #317). A host may serve prompts: workflows
+  a client shows as commands (which tools, in what order, where to stop
+  for the person), each with string arguments and a scope like a tool's.
+  `prompts` is declared only to a session opened while the host has some,
+  with `listChanged`; `hostPromptsChanged()` and a key's scope change
+  send `prompts/list_changed`. `prompts/get` checks the name, the scope,
+  every required argument and no unknown one before the host is asked,
+  and answers protocol errors (`-32602` for those and the host's
+  `invalidArguments`/`notFound`, `-32603` for `refused`, `failed`, a 30 s
+  timeout, no messages, or text past 64 KiB, `MAX_PROMPT_BYTES`): never a
+  cut prompt. No session is needed (a prompt spends nothing) and no
+  activity is reported. Prompt names are a namespace of their own, unique
+  among the host's (`PromptNameClash`); aspero has no prompts, and if it
+  adds some, a clash fails as tools' do. A prompt with no arguments and
+  one user message is what a skill (SEP-2640, protocol 2026-07-28) needs:
+  the same text can be served as one later.
 - **Attachment ids.** An attachment in a host's library is named
   `sha256:<hex>`: the SHA-256 of the file's bytes, in lower-case hex. The
   host forms it; aspero neither forms nor reads it, and passes it through

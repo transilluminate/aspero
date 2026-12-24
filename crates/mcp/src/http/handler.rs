@@ -6,8 +6,10 @@ use std::sync::{Arc, OnceLock};
 
 use futures::future::BoxFuture;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, InitializeRequestParams,
-    InitializeResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, InitializeRequestParams, InitializeResult, ListPromptsResult,
+    ListToolsResult, PaginatedRequestParams, PromptsCapability, ProtocolVersion, ServerConfig,
+    Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -18,7 +20,7 @@ use super::host::{
     Activity, Host, HostError, HostOutput, MAX_INSTRUCTIONS_CHARS, content, image_bytes,
     image_problem,
 };
-use super::{HELD_TIMEOUT, Shared};
+use super::{HELD_TIMEOUT, Shared, prompts};
 use crate::scope::SOURCES;
 use crate::server::{
     INSTRUCTIONS, engine_result, error_text, server_info, tool_event, tool_input, with_call_id,
@@ -265,11 +267,18 @@ impl Handler {
 
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
-        match (self.shared.engine_tools, self.shared.host.is_some()) {
+        let mut info = match (self.shared.engine_tools, self.shared.host.is_some()) {
             (true, true) => server_info(&format!("{INSTRUCTIONS} {HELD_INSTRUCTIONS}")),
             (true, false) => server_info(INSTRUCTIONS),
             (false, _) => server_info(HOST_INSTRUCTIONS),
+        };
+        // Only while the host has some (#317).
+        if !self.shared.prompts().is_empty() {
+            let mut prompts = PromptsCapability::default();
+            prompts.list_changed = Some(true);
+            info.capabilities.prompts = Some(prompts);
         }
+        info
     }
 
     /// The revisions with sessions (`initialize`): budgets attach to them.
@@ -317,6 +326,42 @@ impl ServerHandler for Handler {
     ) -> Result<ListToolsResult, ErrorData> {
         let key = authed(&context)?;
         Ok(ListToolsResult::with_all_items(self.listed(&key)))
+    }
+
+    /// The host's prompts the request's key may get, by its scopes.
+    // rmcp's ServerHandler method, async by the trait.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn list_prompts(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        let key = authed(&context)?;
+        let listed = prompts::listed_for(&self.shared.prompts(), &key.key.scopes);
+        Ok(ListPromptsResult::with_all_items(listed))
+    }
+
+    /// A host prompt's messages: no session needed, as it spends nothing.
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        let key = authed(&context)?;
+        let caller = caller(&key.key, &context);
+        let catalog = self.shared.prompts();
+        let host = self.shared.host.as_deref();
+        let timeout = self.shared.host_timeout;
+        let result = prompts::get(
+            host,
+            &catalog,
+            &request.name,
+            request.arguments,
+            caller,
+            timeout,
+        )
+        .await?;
+        Ok(result.into())
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

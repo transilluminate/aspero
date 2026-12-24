@@ -18,7 +18,7 @@ pub(crate) use native::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    pub use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
+    pub use tokio::time::{Instant, sleep, timeout, timeout_at};
 
     /// The tokio runtime this runs on, to spawn a task that outlives its
     /// caller (`detach`); `None` outside one.
@@ -86,10 +86,6 @@ mod browser {
         // `_cancel` is dropped with this future, cancelling the timer if
         // it's still set.
         let _ = waited.await;
-    }
-
-    pub async fn sleep_until(deadline: Instant) {
-        sleep(deadline.saturating_duration_since(Instant::now())).await;
     }
 
     pub async fn timeout<F: Future>(duration: Duration, fut: F) -> Result<F::Output, Elapsed> {

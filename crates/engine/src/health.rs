@@ -21,6 +21,10 @@ use crate::lock;
 /// How long to wait out a spent quota whose reset time is unknown.
 const UNKNOWN_RESET: Duration = Duration::from_secs(3600);
 
+/// The least a spent quota is waited out: its reset may pass while the
+/// answer that gave it is read.
+const SHORTEST_WAIT: Duration = Duration::from_secs(1);
+
 /// Stands in for a cooldown too long to add to an `Instant`: about 30 years.
 const FAR_FUTURE: Duration = Duration::from_hours(30 * 365 * 24);
 
@@ -33,11 +37,39 @@ pub(crate) struct Health {
 struct State {
     /// Consecutive calls that failed in a way that trips the breaker.
     failures: u32,
-    open_until: Option<Instant>,
+    open_until: Option<Until>,
     probing: bool,
     /// Refusing calls: the error to answer with, and until when (`None`:
     /// for good).
-    blocked: Option<(Error, Option<Instant>)>,
+    blocked: Option<(Error, Option<Until>)>,
+}
+
+/// A time to wait for, by both clocks: over once either says so. The
+/// monotonic one stands still while a Mac sleeps, so by it alone a reset
+/// at midnight would come as many hours late as the lid was closed; the
+/// wall clock can be set back.
+#[derive(Clone, Copy)]
+struct Until {
+    at: Instant,
+    wall: Timestamp,
+}
+
+impl Until {
+    /// `wait` from now (`at` and `now`); `None` when that's too far off to
+    /// represent.
+    fn after(at: Instant, now: Timestamp, wait: Duration) -> Option<Until> {
+        Some(Until {
+            at: at.checked_add(wait)?,
+            wall: wall(now, wait),
+        })
+    }
+
+    /// How long is left; `None` once it's over.
+    fn left(self, at: Instant, now: Timestamp) -> Option<Duration> {
+        let by_wall = Duration::try_from(self.wall.duration_since(now)).unwrap_or_default();
+        let left = self.at.saturating_duration_since(at).min(by_wall);
+        (!left.is_zero()).then_some(left)
+    }
 }
 
 /// Permission for one call; report how it went with [`Pass::record`].
@@ -60,15 +92,16 @@ impl Health {
         let at = Instant::now();
         if let Some((error, until)) = &state.blocked {
             match until {
-                Some(until) if at >= *until => state.blocked = None,
+                Some(until) if until.left(at, now).is_none() => state.blocked = None,
                 _ => return Err(error.clone()),
             }
         }
         let mut probe = false;
         if let Some(until) = state.open_until {
-            if at < until || state.probing {
+            let left = until.left(at, now);
+            if left.is_some() || state.probing {
                 return Err(Error::CircuitOpen {
-                    until: Some(wall(now, until.saturating_duration_since(at))),
+                    until: Some(wall(now, left.unwrap_or_default())),
                 });
             }
             state.probing = true;
@@ -91,21 +124,23 @@ impl Health {
         let mut out: Vec<(ProviderId, Error)> = providers
             .iter()
             .filter_map(|(p, s)| {
-                if let Some((error, until)) = &s.blocked
-                    && until.is_none_or(|u| at < u)
-                {
-                    let error = match (error, until) {
-                        (Error::QuotaExhausted { resets_at: None }, Some(u)) => {
-                            Error::QuotaExhausted {
-                                resets_at: Some(wall(now, *u - at)),
-                            }
+                if let Some((error, until)) = &s.blocked {
+                    let left = until.map(|u| u.left(at, now));
+                    let error = match (error, left) {
+                        (Error::QuotaExhausted { resets_at: None }, Some(Some(left))) => {
+                            Some(Error::QuotaExhausted {
+                                resets_at: Some(wall(now, left)),
+                            })
                         }
-                        _ => error.clone(),
+                        (_, Some(None)) => None,
+                        _ => Some(error.clone()),
                     };
-                    return Some((p.clone(), error));
+                    if let Some(error) = error {
+                        return Some((p.clone(), error));
+                    }
                 }
-                let until = s.open_until.filter(|u| at < *u)?;
-                let until = Some(wall(now, until - at));
+                let left = s.open_until?.left(at, now)?;
+                let until = Some(wall(now, left));
                 Some((p.clone(), Error::CircuitOpen { until }))
             })
             .collect();
@@ -116,11 +151,14 @@ impl Health {
 }
 
 impl Pass {
-    /// Records the call's outcome under `policy`'s breaker settings.
+    /// Records the call's outcome under `policy`'s breaker settings. An
+    /// error that isn't the provider's doing (not `fair` to count: time ran
+    /// out in a queue here) says nothing about it either way.
     pub(crate) fn record(
         mut self,
         policy: &ResiliencePolicy,
         error: Option<&Error>,
+        fair: bool,
         now: Timestamp,
     ) {
         self.recorded = true;
@@ -133,17 +171,20 @@ impl Pass {
         match error {
             Some(e @ Error::AuthRejected { .. }) => state.blocked = Some((e.clone(), None)),
             Some(e @ Error::QuotaExhausted { resets_at }) => {
-                let wait = resets_at
-                    .and_then(|r| Duration::try_from(r.duration_since(now)).ok())
-                    .unwrap_or(UNKNOWN_RESET);
+                let wait = resets_at.map_or(UNKNOWN_RESET, |r| {
+                    Duration::try_from(r.duration_since(now))
+                        .unwrap_or_default()
+                        .max(SHORTEST_WAIT)
+                });
                 // A reset too far off to represent blocks for good.
-                state.blocked = Some((e.clone(), at.checked_add(wait)));
+                state.blocked = Some((e.clone(), Until::after(at, now, wait)));
             }
+            Some(e) if e.trips_breaker() && !fair => {}
             Some(e) if e.trips_breaker() => {
                 state.failures += 1;
                 if self.probe || state.failures >= policy.breaker_threshold {
-                    let until = at.checked_add(policy.breaker_cooldown);
-                    state.open_until = Some(until.unwrap_or(at + FAR_FUTURE));
+                    state.open_until = Until::after(at, now, policy.breaker_cooldown)
+                        .or_else(|| Until::after(at, now, FAR_FUTURE));
                 }
             }
             // Answered, even if not as hoped: the provider is up.
@@ -172,6 +213,7 @@ impl Drop for Pass {
 fn wall(now: Timestamp, after: Duration) -> Timestamp {
     jiff::SignedDuration::try_from(after)
         .ok()
-        .and_then(|d| now.checked_add(d).ok())
-        .unwrap_or(now)
+        .map_or(Timestamp::MAX, |d| {
+            now.checked_add(d).unwrap_or(Timestamp::MAX)
+        })
 }

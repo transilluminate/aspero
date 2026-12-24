@@ -84,7 +84,14 @@ impl DoiOrg {
             .await?;
         match check(&resp) {
             Ok(()) => {}
-            Err(Error::NotFound) => return Ok(None),
+            // Only doi.org's own says the DOI doesn't exist: it redirects
+            // those that do, to pages that may be gone.
+            Err(Error::NotFound) if resp.redirected_to.is_none() => return Ok(None),
+            Err(Error::NotFound) => {
+                return Err(Error::Unsupported(
+                    "this DOI, which is registered: the page it leads to has no record of it",
+                ));
+            }
             Err(e) => return Err(e),
         }
         let value: serde_json::Value = serde_json::from_slice(&resp.body).map_err(Error::decode)?;

@@ -416,7 +416,8 @@ Two SQLite stores, split by whether data can be refetched.
   never cached. A record counts only if it covers the requested fields. A
   failed provider falls back to stale entries, never an expired "not
   found"; `--fresh` asks past the cache and still serves the cached
-  answer, marked `stale`, where a provider fails.
+  answer, marked `stale`, where a provider fails; its error is named
+  beside the answer (`errors`), and not weighed in a verdict.
 - **Accounting tables** survive rebuilds, `clear` and eviction: `pacing`,
   `mcp_spend` (MCP keys' spend per UTC day), `prepaid_day`.
 - **Size** (`--cache-max-mb`): least recently used out first; reads mark
@@ -432,11 +433,14 @@ retries stretched to `Retry-After`, an overall deadline. Errors group by
 what the caller should do (`is_retryable`, `trips_breaker`, `category` →
 exit codes). One engine serves many callers: lookups in flight are
 joined, each caller sets its patience (`CallOptions`), and providers that
-can't answer are remembered (`health.rs`: a spent quota until reset,
-rejected credentials for the engine's life, a circuit breaker) and fall
-back like failures. Pacing is **shared across processes** through the
-cache file's `pacing` table, so parallel agents keep to one rate, even
-with `--no-cache`.
+can't answer are remembered (`health.rs`: a spent quota until reset, by
+the wall clock too, as the monotonic one stands still while a Mac sleeps;
+rejected credentials for the engine's life; a circuit breaker) and fall
+back like failures. Time run out in our own queue doesn't count against a
+source. Pacing is **shared across processes** through the cache file's
+`pacing` table, so parallel agents keep to one rate, even with
+`--no-cache`; a slot is claimed only when it's due, so a request given up
+on in the queue leaves its place to the next.
 
 ### Spending policy
 
@@ -545,8 +549,10 @@ has its API's quirks; these shape the design:
   page-number paging** (a cursor sorts by creation date). No newest-first,
   no container search (`container.title:` matches nothing).
 - **doi.org.** Content negotiation resolves any registered DOI through its
-  agency (a Zenodo DOI minutes old); its 404 is authoritative. One DOI per
-  request, so it sits after the batch-capable providers.
+  agency (a Zenodo DOI minutes old); its own 404 is authoritative, one
+  from where it redirects isn't (the DOI exists, its page is gone:
+  `HttpResponse::redirected_to`). One DOI per request, so it sits after
+  the batch-capable providers.
 - **Europe PMC.** PMIDs, PMCIDs and NBK IDs (the only provider for them),
   biomedical abstracts, "Retracted Publication" flags. Cursor paging keeps
   relevance; full Lucene.

@@ -1227,12 +1227,15 @@ fn retracted_works_among_ids_come_from_one_filter() {
 
 /// OpenAlex finds a work by a DOI its record no longer carries (the
 /// journal changed publisher and re-registered it): in a batch, that
-/// record answers the key that found nothing, as the free lookup of the
-/// DOI alone does.
+/// record says there's one to find for a key that found nothing, which the
+/// free lookup of the DOI alone gives.
 #[test]
 fn batches_find_works_by_dois_they_no_longer_carry() {
     let old = "10.1197/j.aem.2003.09.015";
-    let (oa, http) = provider([recorded("works_batch_reregistered")]);
+    let (oa, http) = provider([
+        recorded("works_batch_reregistered"),
+        recorded("work_reregistered"),
+    ]);
     let resp =
         block_on(oa.lookup(&[id(old), id("10.1038/nature14539")], FieldSet::DEFAULT)).unwrap();
     let record = resp.value[0].record.as_ref().unwrap();
@@ -1245,7 +1248,19 @@ fn batches_find_works_by_dois_they_no_longer_carry() {
         ]
     );
     assert!(resp.value[1].record.is_some());
-    assert_eq!(http.requests().len(), 1, "one key missed, one record over");
+    assert_eq!(http.requests().len(), 2, "the key missed, asked alone");
+
+    // The record over may be the other's twin, and the key missed an
+    // invented DOI: it isn't given that work.
+    let (oa, _) = provider([
+        recorded("works_batch_reregistered"),
+        recorded("work_not_found"),
+    ]);
+    let invented = id("10.5555/aspero-does-not-exist");
+    let resp =
+        block_on(oa.lookup(&[invented, id("10.1038/nature14539")], FieldSet::DEFAULT)).unwrap();
+    assert!(resp.value[0].record.is_none());
+    assert!(resp.value[1].record.is_some());
 
     // Two keys missed and a record over: each missed key asked alone.
     let (oa, http) = provider([
@@ -1354,4 +1369,15 @@ fn since_is_refused_without_asking() {
         other => panic!("{other:?}"),
     }
     assert!(http.requests().is_empty());
+}
+
+/// OpenAlex says why it refuses a key, in JSON. A refusal that doesn't is
+/// another's (a network that looks into HTTPS), and doesn't shut OpenAlex
+/// out for good.
+#[test]
+fn a_refusal_in_other_words_is_not_a_rejected_key() {
+    let forbidden = aspero_core::testing::response(403, &[], "<html>Blocked</html>");
+    let (oa, _) = provider([forbidden]);
+    let err = block_on(oa.lookup(&[id("10.1038/nature14539")], FieldSet::DEFAULT)).unwrap_err();
+    assert!(matches!(err, Error::Server { status: 403, .. }), "{err:?}");
 }

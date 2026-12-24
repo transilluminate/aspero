@@ -3,18 +3,19 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use aspero_core::http::{Method, status_error};
 use aspero_core::{Error, HttpClient, HttpRequest, HttpResponse};
-use aspero_store::Pacing;
+use aspero_store::{Pacing, Slot};
 use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::sync::Mutex;
 
-use crate::detach;
-use crate::observe::{self, Usd};
+use crate::observe::{self, Usd, Wire};
 use crate::rt::{self, Instant};
+use crate::{detach, lock};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod tape;
@@ -71,7 +72,11 @@ impl ReqwestClient {
 
 /// Sends `builder`'s request and reads the whole answer.
 async fn fetch(builder: reqwest::RequestBuilder) -> Result<HttpResponse, Error> {
-    let resp = builder.send().await.map_err(transport_error)?;
+    let (client, request) = builder.build_split();
+    let request = request.map_err(transport_error)?;
+    let asked = request.url().host_str().map(str::to_owned);
+    let resp = client.execute(request).await.map_err(transport_error)?;
+    let answered = resp.url().host_str().map(str::to_owned);
     let status = resp.status().as_u16();
     let headers = resp
         .headers()
@@ -79,7 +84,11 @@ async fn fetch(builder: reqwest::RequestBuilder) -> Result<HttpResponse, Error> 
         .filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned())))
         .collect();
     let body = resp.bytes().await.map_err(transport_error)?.to_vec();
-    Ok(HttpResponse::new(status, headers, body, Timestamp::now()))
+    let response = HttpResponse::new(status, headers, body, Timestamp::now());
+    Ok(match answered {
+        Some(host) if Some(&host) != asked.as_ref() => response.redirected_to(host),
+        _ => response,
+    })
 }
 
 #[async_trait]
@@ -116,15 +125,17 @@ fn transport_error(e: reqwest::Error) -> Error {
 }
 
 /// Spaces request *starts* at least `min_interval` apart, across all tasks
-/// sharing it, and optionally limits requests in flight. Slots are handed
-/// out in arrival order, so waiting is fair.
+/// sharing it, and optionally limits requests in flight. They start in
+/// arrival order, so waiting is fair, and a start is claimed only when it's
+/// due: a request given up on while it waits leaves its place to the next,
+/// rather than a gap.
 ///
-/// With [`shared`](Paced::shared) pacing, slots come from a store that
-/// every process using it shares (the cache file), so parallel processes
-/// keep to one rate between them; if the store fails, pacing falls back to
-/// this process alone.
+/// With [`shared`](Paced::shared) pacing, starts are claimed in a store
+/// that every process using it shares (the cache file), so parallel
+/// processes keep to one rate between them; if the store fails, pacing
+/// falls back to this process alone.
 ///
-/// A request of a paid call is marked sent once its slot has come, just
+/// A request of a paid call is marked sent once its turn has come, just
 /// before it's sent; one whose caller has gone by then isn't sent (see
 /// `detach`).
 ///
@@ -136,23 +147,58 @@ fn transport_error(e: reqwest::Error) -> Error {
 pub struct Paced {
     label: String,
     inner: Arc<dyn HttpClient>,
-    min_interval: Duration,
-    next_slot: Mutex<Option<Instant>>,
+    slots: Slots,
     shared: Option<Shared>,
     in_flight: Option<Arc<tokio::sync::Semaphore>>,
-    /// Requests paced apart from the rest ([`lane`](Paced::lane)).
-    lane: Option<Lane>,
+    /// Requests paced apart from the rest ([`lane`](Paced::lane)), and
+    /// which: those a provider allows at another rate (Crossref's single
+    /// works, beside its lists). Requests in flight are still counted
+    /// together.
+    lane: Option<(Slots, Matches)>,
 }
 
-/// Requests a provider allows at another rate (Crossref's single works,
-/// beside its lists), with their own slots; requests in flight are
-/// still counted together.
-struct Lane {
-    /// The pacing store's key: the label with a suffix.
+/// Whether a request belongs to a lane.
+type Matches = fn(&HttpRequest) -> bool;
+
+/// Starts `min_interval` apart, first come first served.
+struct Slots {
+    /// The pacing store's key: the label, with a suffix for a lane.
     key: String,
     min_interval: Duration,
-    next_slot: Mutex<Option<Instant>>,
-    matches: fn(&HttpRequest) -> bool,
+    /// Held by the request whose turn is next, while it waits.
+    turn: Mutex<()>,
+    /// Requests waiting, the one holding the turn included.
+    queued: AtomicU32,
+    /// The earliest the next may start.
+    next: std::sync::Mutex<Option<Instant>>,
+}
+
+impl Slots {
+    fn new(key: String, min_interval: Duration) -> Self {
+        Slots {
+            key,
+            min_interval,
+            turn: Mutex::new(()),
+            queued: AtomicU32::new(0),
+            next: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// How long until the next may start.
+    fn wait(&self) -> Duration {
+        lock(&self.next).map_or(Duration::ZERO, |next| {
+            next.saturating_duration_since(Instant::now())
+        })
+    }
+}
+
+/// A request in [`Slots::queued`], until it starts or is given up on.
+struct Queued<'a>(&'a Slots);
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.0.queued.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 struct Shared {
@@ -167,11 +213,11 @@ impl Paced {
         inner: Arc<dyn HttpClient>,
         min_interval: Duration,
     ) -> Self {
+        let label = label.into();
         Paced {
-            label: label.into(),
+            slots: Slots::new(label.clone(), min_interval),
+            label,
             inner,
-            min_interval,
-            next_slot: Mutex::new(None),
             shared: None,
             in_flight: None,
             lane: None,
@@ -181,18 +227,9 @@ impl Paced {
     /// Paces the requests `matches` picks `min_interval` apart, on slots
     /// of their own (`<label>:<name>` in a shared store), apart from the
     /// rest: for a provider that allows them at another rate.
-    pub fn lane(
-        mut self,
-        name: &str,
-        min_interval: Duration,
-        matches: fn(&HttpRequest) -> bool,
-    ) -> Self {
-        self.lane = Some(Lane {
-            key: format!("{}:{name}", self.label),
-            min_interval,
-            next_slot: Mutex::new(None),
-            matches,
-        });
+    pub fn lane(mut self, name: &str, min_interval: Duration, matches: Matches) -> Self {
+        let slots = Slots::new(format!("{}:{name}", self.label), min_interval);
+        self.lane = Some((slots, matches));
         self
     }
 
@@ -213,24 +250,52 @@ impl Paced {
         self
     }
 
-    /// Claims the next slot for `request` (its lane's, if it has one) and
-    /// returns when it starts.
-    async fn claim(&self, request: &HttpRequest) -> Instant {
-        let (key, min_interval, next_slot) = match &self.lane {
-            Some(lane) if (lane.matches)(request) => {
-                (lane.key.as_str(), lane.min_interval, &lane.next_slot)
-            }
-            _ => (self.label.as_str(), self.min_interval, &self.next_slot),
+    /// Waits until `request` may start, and claims that start (its lane's,
+    /// if it has one). Dropped before then, it has claimed nothing.
+    async fn start(&self, request: &HttpRequest) {
+        let slots = match &self.lane {
+            Some((slots, matches)) if matches(request) => slots,
+            _ => &self.slots,
         };
-        let mut next = next_slot.lock().await;
-        let now = Instant::now();
-        let mut slot = next.map_or(now, |n| n.max(now));
+        let ahead = slots.queued.fetch_add(1, Ordering::Relaxed);
+        let _queued = Queued(slots);
+        // Said once, as far as it's known: other processes' may add to it.
+        let mut said = slots.wait() + slots.min_interval * ahead;
+        crate::progress::waiting(Some(said));
+        let _turn = slots.turn.lock().await;
+        loop {
+            let mut wait = slots.wait();
+            let mut claimed = false;
+            if wait.is_zero() {
+                (claimed, wait) = self.claim(slots);
+            }
+            if !wait.is_zero() {
+                if said.is_zero() {
+                    said = wait;
+                    crate::progress::waiting(Some(wait));
+                }
+                rt::sleep(wait).await;
+            }
+            if claimed {
+                return;
+            }
+        }
+    }
+
+    /// Claims the next start, unless it's not due (another process had
+    /// the last): whether it did, and how long until then.
+    fn claim(&self, slots: &Slots) -> (bool, Duration) {
+        let mut wait = Duration::ZERO;
+        let mut claimed = true;
         if let Some(shared) = &self.shared {
-            let wall = (shared.clock)();
-            match shared.pacing.claim_slot(key, min_interval, wall) {
-                Ok(at) => {
-                    let wait = Duration::try_from(at.duration_since(wall)).unwrap_or_default();
-                    slot = slot.max(now + wait);
+            let now = (shared.clock)();
+            let until = |at: Timestamp| Duration::try_from(at.duration_since(now));
+            match shared.pacing.claim_due(&slots.key, slots.min_interval, now) {
+                Ok(Slot::Claimed(at)) => wait = until(at).unwrap_or_default(),
+                // To the millisecond, as slots are.
+                Ok(Slot::Free(at)) => {
+                    claimed = false;
+                    wait = until(at).unwrap_or_default().max(Duration::from_millis(1));
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -241,8 +306,13 @@ impl Paced {
                 }
             }
         }
-        *next = Some(slot + min_interval);
-        slot
+        let after = if claimed {
+            slots.min_interval
+        } else {
+            Duration::ZERO
+        };
+        *lock(&slots.next) = Instant::now().checked_add(wait + after);
+        (claimed, wait)
     }
 }
 
@@ -250,6 +320,7 @@ impl Paced {
 impl HttpClient for Paced {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
         let queued = Instant::now();
+        observe::on_wire(Wire::Queued);
         let _permit = match &self.in_flight {
             Some(limit) => Some(if let Ok(permit) = limit.try_acquire() {
                 permit
@@ -260,9 +331,7 @@ impl HttpClient for Paced {
             }),
             None => None,
         };
-        let slot = self.claim(&request).await;
-        crate::progress::waiting(Some(slot.saturating_duration_since(Instant::now())));
-        rt::sleep_until(slot).await;
+        self.start(&request).await;
         if !crate::detach::may_send() {
             // A paid call whose caller has gone: it's being cancelled, and
             // this is never sent.
@@ -276,7 +345,12 @@ impl HttpClient for Paced {
                 .then(|| loggable_url(&request.url)),
             done: false,
         };
+        observe::on_wire(Wire::Sent(event.started));
         let result = self.inner.send(request).await;
+        observe::on_wire(match &result {
+            Ok(resp) if resp.status < 500 => Wire::Answered,
+            _ => Wire::Failed,
+        });
         match &result {
             Ok(resp) => event.emit(Some(resp.status), answered(resp), cost(resp), None),
             Err(e) => event.emit(None, Some(failure(e)), None, None),
@@ -591,6 +665,36 @@ mod tests {
         paced.send(HttpRequest::get("http://x")).await.unwrap();
         paced.send(HttpRequest::get("http://x")).await.unwrap();
         assert_eq!(start.elapsed().as_millis(), 100);
+    }
+
+    /// Requests given up on while they wait leave no gap behind them, alone
+    /// or across processes: the next goes when the last sent allows.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_given_up_on_leaves_its_place() {
+        paused_clock();
+        let store = Arc::new(aspero_store::SqliteCache::open_in_memory().unwrap());
+        let paced = || Paced::new("test", Arc::new(Echo), Duration::from_millis(600));
+        for (paced, other) in [
+            (paced(), paced()),
+            (
+                paced().shared_by_clock(store.clone(), paused_clock),
+                paced().shared_by_clock(store.clone(), paused_clock),
+            ),
+        ] {
+            let start = Instant::now();
+            paced.send(HttpRequest::get("http://x")).await.unwrap();
+            let waiting = (0..20).map(|_| paced.send(HttpRequest::get("http://x")));
+            let given_up = futures::future::join_all(waiting);
+            let soon = Duration::from_millis(100);
+            assert!(tokio::time::timeout(soon, given_up).await.is_err());
+            paced.send(HttpRequest::get("http://x")).await.unwrap();
+            assert_eq!(start.elapsed().as_millis(), 600);
+            if paced.shared.is_some() {
+                other.send(HttpRequest::get("http://x")).await.unwrap();
+                assert_eq!(start.elapsed().as_millis(), 1200);
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     /// Answers every request with `status` (OpenAlex-style usage headers),

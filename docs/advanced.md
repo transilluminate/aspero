@@ -160,7 +160,8 @@ free.
 
 - `--fresh` checks again past the cache (a retraction or correction since,
   a work registered since it was "not found") and caches the new answers.
-  Where a source fails, the cached answer is served, marked stale.
+  Where a source fails, the cached answer is served, marked stale, and the
+  source is named among the errors.
 - `--no-cache` neither reads nor writes the cache.
 - `aspero cache stats`, `aspero cache clear` and `aspero cache path`
   manage it.

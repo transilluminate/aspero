@@ -87,6 +87,10 @@ pub struct HttpResponse {
     /// When the response arrived, stamped by the client. Providers use it for
     /// `fetched_at` and to turn relative reset times into timestamps.
     pub received_at: Timestamp,
+    /// The host that answered, where redirects led to another than was
+    /// asked: a 404 is then that host's, not the provider's. `None` also
+    /// when the client doesn't say.
+    pub redirected_to: Option<String>,
 }
 
 impl HttpResponse {
@@ -105,7 +109,14 @@ impl HttpResponse {
             headers,
             body,
             received_at,
+            redirected_to: None,
         }
+    }
+
+    /// Answered by `host`, after redirects from the one asked.
+    pub fn redirected_to(mut self, host: impl Into<String>) -> Self {
+        self.redirected_to = Some(host.into());
+        self
     }
 
     /// First value of a header, by case-insensitive name.

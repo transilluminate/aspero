@@ -125,6 +125,16 @@ pub(crate) fn size(conn: &Connection) -> Result<(u64, u64)> {
     Ok((bytes(pages), bytes(pages - free)))
 }
 
+/// A record's identifiers, found by the record: without it, each record
+/// evicted reads every identifier its provider has here.
+pub(crate) const IDS_BY_RECORD: &str = "
+CREATE INDEX IF NOT EXISTS record_id_by_record ON record_id (provider, native_id);
+";
+
+/// Forgets the identifiers of the record at a rowid.
+const FORGET_IDS: &str = "DELETE FROM record_id WHERE (provider, native_id) =
+     (SELECT provider, native_id FROM record WHERE rowid = ?1)";
+
 /// Deletes the least recently used entries whose rows add up to about
 /// `excess` bytes (at least one), in one transaction; how many went.
 fn evict(conn: &mut Connection, excess: u64) -> Result<usize> {
@@ -153,10 +163,7 @@ fn evict(conn: &mut Connection, excess: u64) -> Result<usize> {
     let (mut freed, mut removed) = (0u64, 0);
     {
         // A record's identifiers lead nowhere once it's gone.
-        let mut forget_ids = tx.prepare_cached(
-            "DELETE FROM record_id WHERE (provider, native_id) =
-                 (SELECT provider, native_id FROM record WHERE rowid = ?1)",
-        )?;
+        let mut forget_ids = tx.prepare_cached(FORGET_IDS)?;
         for (kind, rowid, bytes) in oldest {
             if freed >= excess && removed > 0 {
                 break;
@@ -201,4 +208,30 @@ fn give_back_pages(conn: &Connection) {
             Ok(())
         })(),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Forgetting a record's identifiers looks them up by both columns of
+    /// an index: by the provider alone, a full cache takes minutes.
+    #[test]
+    fn a_records_identifiers_are_found_by_an_index() {
+        let cache = SqliteCache::open_in_memory().unwrap();
+        let conn = cache.conn();
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {FORGET_IDS}"))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(params![1], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("record_id_by_record (provider=? AND native_id=?)")),
+            "{plan:?}"
+        );
+    }
 }

@@ -31,6 +31,8 @@ pub struct Scripted {
     pub lookup_delay: std::time::Duration,
     /// Every lookup fails (the service is down).
     pub down: bool,
+    /// Every search fails.
+    pub searches_down: bool,
 }
 
 impl Scripted {
@@ -49,6 +51,7 @@ impl Scripted {
             lookup_cost: None,
             lookup_delay: std::time::Duration::ZERO,
             down: false,
+            searches_down: false,
         }
     }
 
@@ -56,6 +59,12 @@ impl Scripted {
     pub fn down(mut self) -> Self {
         self.down = true;
         self
+    }
+
+    /// Every lookup and search fails.
+    pub fn all_down(mut self) -> Self {
+        self.searches_down = true;
+        self.down()
     }
 
     /// Each lookup costs `cost`.
@@ -161,6 +170,12 @@ impl Provider for Scripted {
     async fn search(&self, query: &SearchQuery) -> Result<Response<Page>> {
         self.queries.lock().unwrap().push(query.clone());
         tokio::time::sleep(self.search_delay).await;
+        if self.searches_down {
+            return Err(aspero_core::Error::Server {
+                status: 503,
+                message: None,
+            });
+        }
         let first_page = |w: &SourceRecord| {
             w.work
                 .page

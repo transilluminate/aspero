@@ -10,12 +10,29 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aspero_core::{FieldSet, ProviderId, SourceRecord, WorkId};
+use aspero_core::{Error, FieldSet, ProviderId, SourceRecord, WorkId};
 use tokio::sync::watch;
 
 use crate::{Attempt, lock};
 
-pub(crate) type Answer = (Attempt, Option<SourceRecord>);
+/// One provider's answer about one identifier.
+#[derive(Debug, Clone)]
+pub(crate) struct Answer {
+    pub attempt: Attempt,
+    pub record: Option<SourceRecord>,
+    /// Why the provider didn't give it: a cached one stands in.
+    pub stands_in_for: Option<Error>,
+}
+
+impl Answer {
+    pub(crate) fn new(attempt: Attempt, record: Option<SourceRecord>) -> Self {
+        Answer {
+            attempt,
+            record,
+            stands_in_for: None,
+        }
+    }
+}
 
 type Key = (ProviderId, WorkId);
 

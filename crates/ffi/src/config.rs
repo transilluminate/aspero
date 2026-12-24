@@ -94,7 +94,8 @@ pub enum Patience {
     Offline,
     /// Asks the sources again, past the cache, and caches their answers:
     /// for checking again before submitting. Falls back to the cached
-    /// answer, marked stale, where a source fails.
+    /// answer where a source fails, marked stale (`served`) or, of a
+    /// verification or a lookup, with the source in `errors`.
     Fresh,
 }
 

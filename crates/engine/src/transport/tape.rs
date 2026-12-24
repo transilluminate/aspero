@@ -219,6 +219,8 @@ fn is_live(url: &str) -> bool {
 pub(super) fn recordable(resp: &HttpResponse) -> bool {
     match resp.status {
         200..=299 => true,
+        // Not the provider's own, which a replay couldn't tell.
+        404 if resp.redirected_to.is_some() => false,
         404 => {
             let spent = |name: &str| {
                 resp.header(name)

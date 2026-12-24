@@ -357,7 +357,7 @@ impl Provider for OpenAlex {
                 ];
                 let (hits, _, u) = self.list(&params).await?;
                 add(u);
-                let mut unclaimed: Vec<SourceRecord> = Vec::new();
+                let mut unclaimed = false;
                 for record in hits.into_iter().map(|h| h.record) {
                     let mut claimed = false;
                     for &i in chunk {
@@ -366,31 +366,20 @@ impl Provider for OpenAlex {
                             claimed = true;
                         }
                     }
-                    if !claimed {
-                        unclaimed.push(record);
-                    }
+                    unclaimed |= !claimed;
                 }
                 // OpenAlex finds works by DOIs their records no longer
                 // carry (re-registered when a journal changed publisher):
-                // such a record answers a key that found nothing. One of
-                // each pairs up; otherwise each such key is asked alone
-                // (free), which says which work it is.
-                let missed: Vec<usize> = chunk
-                    .iter()
-                    .copied()
-                    .filter(|&i| records[i].is_none())
-                    .collect();
-                match (missed.as_slice(), unclaimed.len()) {
-                    (_, 0) | ([], _) => {}
-                    ([i], 1) => records[*i] = unclaimed.pop(),
-                    (missed, _) => {
-                        for &i in missed {
-                            let (record, u) = self.lookup_one(&keys[i]).await?;
-                            records[i] = record;
-                            if let Some(u) = u {
-                                add(u);
-                            }
-                        }
+                // such a record may answer a key that found nothing. Which
+                // one, each such key says, asked alone (free): it may be
+                // another's twin, and the key an invented one's.
+                let missed = chunk.iter().copied().filter(|&i| records[i].is_none());
+                let missed: Vec<usize> = missed.filter(|_| unclaimed).collect();
+                for i in missed {
+                    let (record, u) = self.lookup_one(&keys[i]).await?;
+                    records[i] = record;
+                    if let Some(u) = u {
+                        add(u);
                     }
                 }
             }

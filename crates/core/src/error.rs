@@ -235,12 +235,14 @@ impl Error {
     }
 
     /// Whether retrying the *same* request against the *same* provider, after
-    /// backoff, could plausibly succeed.
+    /// backoff, could plausibly succeed. A refusal (401 or 403, where no
+    /// key was) isn't worth insisting on.
     pub fn is_retryable(&self) -> bool {
-        matches!(
-            self,
-            Error::RateLimited { .. } | Error::Network(_) | Error::Timeout | Error::Server { .. }
-        )
+        match self {
+            Error::RateLimited { .. } | Error::Network(_) | Error::Timeout => true,
+            Error::Server { status, .. } => !matches!(status, 401 | 403),
+            _ => false,
+        }
     }
 
     /// Whether this failure counts towards opening the circuit breaker.

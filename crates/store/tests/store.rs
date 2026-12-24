@@ -645,7 +645,7 @@ fn a_file_that_is_not_a_cache_is_replaced() {
 mod pacing {
     use std::time::Duration;
 
-    use aspero_store::{Pacing, SqliteCache};
+    use aspero_store::{Pacing, Slot, SqliteCache};
     use jiff::{SignedDuration, Timestamp};
 
     fn at(ms: i64) -> Timestamp {
@@ -668,6 +668,17 @@ mod pacing {
         // Providers are paced separately, and a free slot starts now.
         assert_eq!(b.claim_slot("openalex", gap, at(1_030)).unwrap(), at(1_030));
         assert_eq!(b.claim_slot("crossref", gap, at(5_000)).unwrap(), at(5_000));
+    }
+
+    #[test]
+    fn a_slot_not_due_yet_is_left_unclaimed() {
+        let cache = SqliteCache::open_in_memory().unwrap();
+        let gap = Duration::from_millis(100);
+        let claim = |ms| cache.claim_due("crossref", gap, at(ms)).unwrap();
+        assert_eq!(claim(1_000), Slot::Claimed(at(1_000)));
+        assert_eq!(claim(1_010), Slot::Free(at(1_100)));
+        assert_eq!(claim(1_020), Slot::Free(at(1_100)), "nobody's still");
+        assert_eq!(claim(1_100), Slot::Claimed(at(1_100)));
     }
 
     #[test]

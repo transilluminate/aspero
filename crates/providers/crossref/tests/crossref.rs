@@ -779,3 +779,19 @@ fn single_works_are_told_from_lists() {
     assert!(!single("https://api.crossref.org/works/"));
     assert!(Crossref::single_work_interval(true) < Crossref::single_work_interval(false));
 }
+
+/// Crossref takes no key: a refusal (its CDN's, or a network's that looks
+/// into HTTPS) is the service failing, not credentials, which would shut
+/// it out for good.
+#[test]
+fn a_refusal_is_not_a_rejected_key() {
+    for status in [401, 403] {
+        let (cr, _) = provider([response(status, &[], "<html>Forbidden</html>")]);
+        let err = block_on(cr.lookup(&[id("10.1038/nature14539")], FieldSet::DEFAULT)).unwrap_err();
+        assert!(
+            matches!(err, Error::Server { status: s, .. } if s == status),
+            "{err:?}"
+        );
+        assert!(!err.is_retryable() && err.trips_breaker());
+    }
+}

@@ -78,6 +78,16 @@ fn a_404_is_an_absent_record() {
     assert!(resp.value[0].record.is_none());
 }
 
+/// doi.org redirects a DOI that exists: a 404 from where it leads is a
+/// page gone, not a DOI nobody registered.
+#[test]
+fn a_404_after_a_redirect_is_no_absent_record() {
+    let gone = fixture(FIXTURES, "csl_not_found").redirected_to("journal.example.org");
+    let (doi, _) = provider([gone]);
+    let err = block_on(doi.lookup(&[id("10.5555/gone")], FieldSet::DEFAULT)).unwrap_err();
+    assert!(matches!(err, aspero_core::Error::Unsupported(_)), "{err:?}");
+}
+
 #[test]
 fn several_ids_are_fetched_one_by_one_in_order() {
     let (doi, http) = provider([

@@ -125,6 +125,7 @@ pub struct Lookup {
     /// Sources that failed while the work found was filled in (with
     /// `full`: its notices, open access, the DOI's registry's check): what
     /// they'd have added is unknown, so no notices here isn't "none".
+    /// Asked `fresh`, also those whose old answer stands in for a new one.
     #[uniffi(default = [])]
     pub errors: Vec<Failure>,
 }

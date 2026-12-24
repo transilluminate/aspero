@@ -31,11 +31,49 @@ pub trait Pacing: Send + Sync {
     /// Claims the next start time for a request to `provider`: `now` if
     /// free, else `interval` after the latest slot anyone claimed.
     fn claim_slot(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Timestamp>;
+
+    /// Claims a start at `now` if one is due, else says when the next is,
+    /// claiming nothing: a caller that waits for it and gives up first
+    /// leaves it to the others. Unless implemented, it's claimed ahead
+    /// ([`claim_slot`](Self::claim_slot)).
+    fn claim_due(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Slot> {
+        self.claim_slot(provider, interval, now).map(Slot::Claimed)
+    }
+}
+
+/// What [`Pacing::claim_due`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// The caller's: start then.
+    Claimed(Timestamp),
+    /// Nobody's yet: ask again then.
+    Free(Timestamp),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Pacing for SqliteCache {
     fn claim_slot(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Timestamp> {
+        match self.claim(provider, interval, now, true)? {
+            Slot::Claimed(at) | Slot::Free(at) => Ok(at),
+        }
+    }
+
+    fn claim_due(&self, provider: &str, interval: Duration, now: Timestamp) -> Result<Slot> {
+        self.claim(provider, interval, now, false)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SqliteCache {
+    /// Claims `provider`'s next slot: one that isn't due yet only if
+    /// `ahead`.
+    fn claim(
+        &self,
+        provider: &str,
+        interval: Duration,
+        now: Timestamp,
+        ahead: bool,
+    ) -> Result<Slot> {
         let mut conn = self.conn();
         // Take the write lock up front, so claims never interleave.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -47,10 +85,14 @@ impl Pacing for SqliteCache {
                 |r| r.get(0),
             )
             .optional()?;
-        let ahead = i64::try_from(MAX_AHEAD.as_millis()).unwrap_or(i64::MAX);
+        let most = i64::try_from(MAX_AHEAD.as_millis()).unwrap_or(i64::MAX);
         let slot = next
-            .filter(|n| *n - now_ms <= ahead)
+            .filter(|n| *n - now_ms <= most)
             .map_or(now_ms, |n| n.max(now_ms));
+        let at = Timestamp::from_millisecond(slot).unwrap_or(now);
+        if slot > now_ms && !ahead {
+            return Ok(Slot::Free(at));
+        }
         tx.execute(
             "INSERT INTO pacing (provider, next_slot) VALUES (?1, ?2)
              ON CONFLICT (provider) DO UPDATE SET next_slot = excluded.next_slot",
@@ -60,6 +102,6 @@ impl Pacing for SqliteCache {
             ],
         )?;
         tx.commit()?;
-        Ok(Timestamp::from_millisecond(slot).unwrap_or(now))
+        Ok(Slot::Claimed(at))
     }
 }

@@ -14,7 +14,7 @@ mod common;
 use std::sync::Arc;
 
 use aspero_core::{
-    Claim, ErrorCategory, ErrorKind, FieldSet, QueryNode, SearchQuery, TermField, WorkId,
+    Claim, ErrorCategory, ErrorKind, FieldSet, IdKind, QueryNode, SearchQuery, TermField, WorkId,
 };
 use aspero_engine::{EngineError, SourcesError, StandardConfig, Verdict, source_name, standard};
 use common::*;
@@ -155,4 +155,18 @@ async fn checks_work_with_only_one_source_left() {
     let best = &v.report.candidates[v.best_match.unwrap()];
     assert_eq!(best.record.source.as_str(), "crossref");
     assert!(v.report.failures().is_empty());
+}
+
+/// The sources whose "no" is final: of a DOI and an arXiv identifier
+/// doi.org, of a PMID Europe PMC. So with OpenAlex's quota spent an invented
+/// one is still not found.
+#[test]
+fn each_registry_settles_its_own_identifiers() {
+    let engine = standard(StandardConfig::all(None)).unwrap();
+    let settles = |id: &str| {
+        let source = engine.providers().find(|p| p.id().as_str() == id).unwrap();
+        source.capabilities().final_misses.clone()
+    };
+    assert_eq!(settles("doi"), [IdKind::Doi, IdKind::Arxiv]);
+    assert_eq!(settles("europepmc"), [IdKind::Pmid]);
 }

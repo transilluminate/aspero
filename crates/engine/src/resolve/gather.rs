@@ -96,7 +96,7 @@ impl Engine {
         let matched = match matched {
             Either::Right(matched) => matched,
             Either::Left(pending) if done(&acc) => {
-                crate::observe::drop_for(crate::observe::Why::Done, pending);
+                acc.usage(crate::detach::drop_counted(pending));
                 Vec::new()
             }
             Either::Left(pending) => pending.await,
@@ -184,13 +184,13 @@ impl Engine {
             .enumerate()
             .map(|(i, (p, q, _))| async move { (i, self.search(Some(p.as_str()), q).await) })
             .collect();
-        let before = acc.report.clone();
+        let before = (acc.report.clone(), acc.counted.clone());
         let mut answers: Vec<Option<Result<SearchReport, EngineError>>> = vec![None; jobs.len()];
         let asked = distinct_providers(jobs.iter().map(|(p, _, _)| p));
         let mut provisional = verifying.filter(|_| asked.len() > 1);
         while let Some((i, result)) = pending.next().await {
             answers[i] = Some(result);
-            acc.report = before.clone();
+            (acc.report, acc.counted) = before.clone();
             for ((provider, _, via), answer) in jobs.iter().zip(&answers) {
                 if let Some(result) = answer {
                     acc.add_search(provider, *via, result.clone());
@@ -198,7 +198,7 @@ impl Engine {
             }
             acc.show();
             if done(&acc) {
-                crate::observe::drop_for(crate::observe::Why::Done, pending);
+                acc.usage(crate::detach::drop_counted(pending));
                 break;
             }
             // One source left, and someone to tell: the verdict if it never

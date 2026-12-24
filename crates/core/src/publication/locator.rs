@@ -244,9 +244,42 @@ fn half_width(c: char) -> char {
     }
 }
 
-/// The first styled locator among a compacted reference's tokens, with the
-/// index of the token it starts at: what comes before it is the journal.
+/// A volume without the supplement a record writes in it: "31" of "31
+/// Suppl 1".
+pub(crate) fn without_supplement(volume: &str) -> &str {
+    let at = volume
+        .split_once(' ')
+        .filter(|(_, rest)| starts_with_ci(rest.trim_start_matches('('), "suppl"))
+        .map_or(volume, |(number, _)| number);
+    at.trim()
+}
+
+/// PubMed's supplement, at the token `i`, "1:S71-S77" of "2017;31 Suppl
+/// 1:S71-S77" or "Suppl:S71" of "2017;31 Suppl:S71": the index of the
+/// token the volume ends, and the volume.
+fn supplement(tokens: &[&str], i: usize) -> Option<(usize, String)> {
+    let (head, _) = tokens[i].split_once(':')?;
+    let label = |t: &str| {
+        let t = t.trim_end_matches('.');
+        t.eq_ignore_ascii_case("suppl") || t.eq_ignore_ascii_case("supplement")
+    };
+    let at = if label(head) {
+        i.checked_sub(1)?
+    } else if i > 0 && head.len() <= 3 && label(tokens[i - 1]) {
+        i.checked_sub(2)?
+    } else {
+        return None;
+    };
+    let volume = tokens[at].rsplit(';').next()?;
+    volume_number(volume).map(|volume| (at, volume))
+}
+
+/// The styled locator among a compacted reference's tokens, with the index
+/// of the token it starts at: what comes before it is the journal. The
+/// first, but one told by its page range alone ("521:436-444") only where
+/// there's no other: a title may hold as much ("Genesis 1:26-28").
 pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
+    let mut ranged_only = None;
     let at = |volume: String, page: String, pages: &str| Locator {
         volume: Some(volume),
         page: Some(page),
@@ -262,14 +295,24 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
             // GB/T 7714's "Journal, 2020, 391: 122001": the year and its
             // comma before.
             let dated = i > 0 && tokens[i - 1].strip_suffix(',').is_some_and(is_year);
-            let styled = head.contains([';', '(']) || pages.contains(['-', '–', '—']) || dated;
-            if styled
+            if let Some((at_volume, volume)) = supplement(tokens, i)
+                && let Some(page) = page_number(pages)
+            {
+                return Some((at_volume, at(volume, page, pages)));
+            }
+            let surely = head.contains([';', '(']) || dated;
+            if (surely || pages.contains(['-', '–', '—']))
                 && let (Some(volume), Some(page)) = (
                     volume_number(volume).or_else(|| mla_volume(volume)),
                     page_number(pages),
                 )
             {
-                return Some((i, at(volume, page, pages)));
+                let found = (i, at(volume, page, pages));
+                if surely {
+                    return Some(found);
+                }
+                ranged_only.get_or_insert(found);
+                continue;
             }
         }
         // Harvard labels the pages: "Cell, 144(5), pp. 646-674".
@@ -379,7 +422,7 @@ pub(super) fn styled(tokens: &[&str]) -> Option<(usize, Locator)> {
             return Some((i, at(volume, page, tokens[page_at])));
         }
     }
-    None
+    ranged_only
 }
 
 /// A chapter's pages in Chicago's edited book: the first range after its
@@ -557,6 +600,45 @@ mod tests {
         Locator {
             pages: None,
             ..locator(text)
+        }
+    }
+
+    #[test]
+    fn a_supplement_is_not_the_volume_nor_a_title_the_place() {
+        for (text, volume, page) in [
+            (
+                "Castillo R. A study. J Orthop Trauma. 2017;31 Suppl 1:S71-S77.",
+                "31",
+                "s71",
+            ),
+            (
+                "Peccatori F. Guidelines. Ann Oncol. 2010 May;21 Suppl 5:v100-4.",
+                "21",
+                "v100",
+            ),
+            ("Lee A. A study. Chest. 2012;141 Suppl:e24.", "141", "e24"),
+            (
+                "Smith J. Genesis 1:26-28 and the image of God. J Theol. 2001;52(1):1-20.",
+                "52",
+                "1",
+            ),
+            (
+                "Roe J. Stroke in England, 2015: 10-year follow-up. Lancet. 2016;388:100-10.",
+                "388",
+                "100",
+            ),
+            ("LeCun Y. Deep learning. Nature 521:436-444.", "521", "436"),
+        ] {
+            let found = placed(text);
+            assert_eq!(found.volume.as_deref(), Some(volume), "{text}");
+            assert_eq!(found.page.as_deref(), Some(page), "{text}");
+        }
+        for (volume, alone) in [
+            ("31 Suppl 1", "31"),
+            ("31 (Suppl 2)", "31"),
+            ("B 12", "B 12"),
+        ] {
+            assert_eq!(without_supplement(volume), alone);
         }
     }
 

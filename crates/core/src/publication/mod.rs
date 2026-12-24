@@ -29,11 +29,14 @@ pub use journal::{other_journal, same_journal, sister_journal};
 pub use locator::{first_page, same_page};
 pub use pages::{Ends, more_pages_after, other_end};
 
-pub(crate) use bibtex::{bibtex_field, delatex};
+pub use bibtex::unformatted;
+pub(crate) use bibtex::{bibtex_field, bibtex_journal, delatex};
 pub(crate) use cited_journal::{cited_journal, cited_journals};
 pub(crate) use conference::{conferences, meeting_name, proceedings, proceedings_agree};
 pub(crate) use journal::{
     journal_in, journal_word, names_journal, other_journal_read, section_of, significant,
     sister_journal_as,
 };
-pub(crate) use locator::{Locator, cites_issue, cites_journal_place, is_month, locator};
+pub(crate) use locator::{
+    Locator, cites_issue, cites_journal_place, is_month, locator, without_supplement,
+};

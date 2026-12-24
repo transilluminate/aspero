@@ -743,6 +743,16 @@ fn unlabelled(piece: &str) -> Option<WorkId> {
             if before.is_some_and(char::is_alphanumeric) {
                 return None;
             }
+            // In an address's query, one value of several, encoded
+            // ("?id=10.1371%2Fjournal…&type=printable"). Elsewhere an "&"
+            // or "#" may be the DOI's own.
+            if piece[..at].contains('?') {
+                let value = piece[at..].split(['&', '#']).next().unwrap_or_default();
+                let value = percent_encoding::percent_decode_str(value)
+                    .decode_utf8()
+                    .ok()?;
+                return WorkId::parse_as(IdKind::Doi, &value).ok();
+            }
             WorkId::parse_as(IdKind::Doi, &piece[at..]).ok()
         }
     }
@@ -1337,6 +1347,25 @@ mod tests {
             ]
         );
         assert!(scan(text).iter().all(|m| m.from_url));
+    }
+
+    #[test]
+    fn a_doi_in_an_addresss_query_ends_with_its_value() {
+        for (text, doi) in [
+            (
+                "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0000001&type=printable",
+                "doi:10.1371/journal.pone.0000001",
+            ),
+            (
+                "https://example.org/get?doi=10.1371%2Fjournal.pone.0000001#abstract",
+                "doi:10.1371/journal.pone.0000001",
+            ),
+            // Outside one, the DOI's own.
+            ("see:10.1002/a&b#c", "doi:10.1002/a&b#c"),
+        ] {
+            let ids: Vec<String> = scan(text).iter().map(|m| m.id.to_string()).collect();
+            assert_eq!(ids, [doi], "{text}");
+        }
     }
 
     #[test]

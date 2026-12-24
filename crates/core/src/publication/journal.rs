@@ -94,6 +94,11 @@ fn other_journal_as(cited: &str, actual: &str, read: bool) -> bool {
     if sister_journal_as(cited, actual, read) {
         return true;
     }
+    if let ([c], [a]) = (&c[..], &a[..])
+        && plural_of(c, a)
+    {
+        return true;
+    }
     let inside = |short: &[String], long: &[String]| {
         long.windows(short.len()).any(|run| {
             run.iter()
@@ -452,7 +457,7 @@ fn abbreviates_in_order(short: &[String], full: &[String]) -> bool {
 /// "paediatr" ↔ "pediatrics"): for four letters or more, so that a short
 /// word ("Gut") isn't any word with its consonants ("Gastroenterology").
 fn loosely_abbreviates(short: &str, full: &str) -> bool {
-    if short.chars().count() < 4 {
+    if short.chars().count() < 4 || BEGINNINGS.contains(&short) {
         return abbreviates_word(short, full);
     }
     let skeleton = |w: &str| -> String {
@@ -544,17 +549,34 @@ pub(crate) fn significant(name: &str) -> Vec<String> {
 fn abbreviates(short: &[String], full: &[String]) -> bool {
     match short {
         [one] if full.len() > 1 => is_initials(one, full) || loose_initials(one, full),
+        [one] if plural_of(one, &full[0]) => false,
         _ => {
             short.len() == full.len() && short.iter().zip(full).all(|(s, f)| abbreviates_word(s, f))
         }
     }
 }
 
+/// Abbreviations of the commonest words, which stand for the words that
+/// begin with them and no others: "Nat Med" is not Nature Methods, nor
+/// "Cancer Res" Cancer Reports, nor "J Clin Nurs" the Journal of Clinical
+/// Neuroscience.
+const BEGINNINGS: &[&str] = &["med", "nurs", "phys", "res"];
+
 /// "med" for "medicine", "natl" for "national": same first letter, the
 /// rest in order.
 fn abbreviates_word(short: &str, full: &str) -> bool {
+    if BEGINNINGS.contains(&short) {
+        // "Physiol" is physiology's.
+        return full.starts_with(short) && !(short == "phys" && full.starts_with("physio"));
+    }
     let mut full_chars = full.chars();
     short.chars().next() == full.chars().next() && short.chars().all(|c| full_chars.any(|f| f == c))
+}
+
+/// Whether one word is the other with an "s": two journals, as whole names
+/// ("Cancer" and "Cancers", "Cell" and "Cells").
+fn plural_of(a: &str, b: &str) -> bool {
+    a.strip_suffix('s') == Some(b) || b.strip_suffix('s') == Some(a)
 }
 
 fn is_initials(word: &str, full: &[String]) -> bool {
@@ -621,6 +643,11 @@ mod tests {
             ("CA Cancer J Clin", "CA: A Cancer Journal for Clinicians"),
             ("CA Cancer J Clin", "CA A Cancer Journal for Clinicians"),
             ("Phys Rev A", "Physical Review A"),
+            ("J Appl Physiol", "Journal of Applied Physiology"),
+            ("Nat Med", "Nature Medicine"),
+            ("Cancer Res", "Cancer Research"),
+            ("J Clin Nurs", "Journal of Clinical Nursing"),
+            ("J Phys Chem", "The Journal of Physical Chemistry"),
             // A possessive, its apostrophe dropped or split off (wild-5 #7).
             (
                 "J Midwifery Womens Health",
@@ -717,6 +744,19 @@ mod tests {
             // or a family's brand: another journal.
             ("Hand Therapy", "Journal of Hand Therapy"),
             ("Oncology", "JAMA Oncology"),
+            // An abbreviation spelt with another word's letters.
+            ("Nat Med", "Nature Methods"),
+            ("Cell Res", "Cell Reports"),
+            ("Cancer Res", "Cancer Reports"),
+            ("Nurs Res", "Nursing Reports"),
+            ("Nutr Res", "Nutrition Reviews"),
+            ("J Clin Nurs", "Journal of Clinical Neuroscience"),
+            ("J Appl Phys", "Journal of Applied Physiology"),
+            // A plural.
+            ("Cancer", "Cancers"),
+            ("Cells", "Cell"),
+            ("Vaccine", "Vaccines"),
+            ("Animal", "Animals"),
             // A word with a name's consonants isn't its abbreviation.
             ("BMJ Open Gastroenterology", "Gut"),
         ] {

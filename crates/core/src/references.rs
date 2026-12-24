@@ -23,6 +23,7 @@
 //! is mended, and DOIs and URLs broken after `/` or `-` are rejoined.
 //! Headings such as "References" are dropped.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::Alternative;
@@ -190,6 +191,44 @@ fn references(
         .collect()
 }
 
+/// Which lines start with which number, in order, for a list whose
+/// numbers don't run on: one lost in the copy, or numbering begun again.
+struct Numbers(HashMap<u32, Vec<usize>>);
+
+impl Numbers {
+    fn new(list: &List) -> Self {
+        let mut at_lines: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (at, line) in list.lines.iter().flatten().enumerate() {
+            if let Some((Marker::Number(n), _)) = marker(list.line(line)) {
+                at_lines.entry(n).or_default().push(at);
+            }
+        }
+        Numbers(at_lines)
+    }
+
+    /// The first line after `at` that starts with `n`.
+    fn after(&self, at: usize, n: u32) -> Option<usize> {
+        let lines = self.0.get(&n)?;
+        lines.get(lines.partition_point(|&l| l <= at)).copied()
+    }
+
+    /// Whether the line `at`, numbered `n`, starts a reference after the
+    /// one numbered `last`, though `n` doesn't follow it: the two numbers
+    /// after `n` come next, in order, before any `last + 1`. A wrapped line
+    /// that begins with a volume or a year has neither.
+    fn resumes(&self, at: usize, last: u32, n: u32) -> bool {
+        let Some(second) = n.checked_add(1).and_then(|n| self.after(at, n)) else {
+            return false;
+        };
+        let Some(third) = n.checked_add(2).and_then(|n| self.after(second, n)) else {
+            return false;
+        };
+        last.checked_add(1)
+            .and_then(|next| self.after(at, next))
+            .is_none_or(|next| third < next)
+    }
+}
+
 struct List<'a> {
     text: &'a str,
     /// Every line trimmed, as a byte range; `None` for blank ones.
@@ -198,13 +237,19 @@ struct List<'a> {
 
 impl<'a> List<'a> {
     fn new(text: &'a str) -> Self {
-        let mut lines = Vec::new();
+        let mut lines: Vec<Option<Range<usize>>> = Vec::new();
         let mut at = 0;
         for raw in text.split_inclusive('\n') {
             let trimmed = raw.trim();
             // A Markdown heading or rule separates, as a blank line does:
             // never a reference, nor joined to one.
-            let blank = trimmed.is_empty() || markdown_heading(trimmed) || markdown_rule(trimmed);
+            let blank = trimmed.is_empty()
+                || markdown_heading(trimmed)
+                || markdown_rule(trimmed)
+                || numbered_heading(trimmed)
+                // The list's own, with no blank line under it. Further on,
+                // it may be the end of a wrapped title.
+                || is_heading(trimmed) && lines.iter().all(Option::is_none);
             lines.push((!blank).then(|| {
                 let start = at + (raw.len() - raw.trim_start().len());
                 start..start + trimmed.len()
@@ -324,11 +369,14 @@ impl<'a> List<'a> {
     fn numbered(&self) -> Option<Vec<Vec<Range<usize>>>> {
         let mut groups: Vec<Vec<Range<usize>>> = Vec::new();
         let mut last: Option<Marker> = None;
-        for line in self.lines.iter().flatten() {
+        let numbers = Numbers::new(self);
+        for (at, line) in self.lines.iter().flatten().enumerate() {
             #[allow(clippy::match_same_arms)] // one rule an arm
             let starts = marker(self.line(line)).filter(|(m, _)| match (last, m) {
                 (None, _) => true,
-                (Some(Marker::Number(n)), Marker::Number(m)) => *m == n + 1,
+                (Some(Marker::Number(n)), Marker::Number(m)) => {
+                    *m == n + 1 || numbers.resumes(at, n, *m)
+                }
                 (Some(Marker::Bullet), Marker::Bullet) => true,
                 _ => false,
             });
@@ -727,6 +775,12 @@ fn is_heading(text: &str) -> bool {
     )
 }
 
+/// A list's heading numbered as a section ("5. References"): no reference,
+/// and its number none of the list's.
+fn numbered_heading(line: &str) -> bool {
+    matches!(marker(line), Some((Marker::Number(_), used)) if is_heading(&line[used..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,6 +1096,46 @@ mod tests {
         let two =
             format!("{reference}\nSmith J, Jones K, et al.\nA second title. BMJ 2019;365:l123.");
         assert_eq!(texts(&two).len(), 2, "{:?}", texts(&two));
+    }
+
+    #[test]
+    fn a_numbered_heading_is_none_of_the_lists_numbers() {
+        let want = [
+            "Smith J. A study. Nature. 2019;1:2-3.",
+            "Jones K. Another. BMJ. 2020;4:5-6.",
+            "Brown L. A third. Lancet. 2021;7:8-9.",
+        ];
+        for heading in ["5. References", "5) **References**", "References"] {
+            let numbered = format!("{heading}\n1. {}\n2. {}\n3. {}", want[0], want[1], want[2]);
+            assert_eq!(texts(&numbered), want, "{heading}");
+            let plain = format!("{heading}\n{}", want.join("\n"));
+            assert_eq!(texts(&plain), want, "{heading}, unnumbered");
+        }
+    }
+
+    #[test]
+    fn a_list_goes_on_past_a_lost_number_and_from_one_again() {
+        let list = |numbers: &[u32]| {
+            let line = |(i, n)| format!("{n}. Smith J. Study {i}. Nature. 2019;1:2-3.");
+            let lines: Vec<String> = numbers.iter().enumerate().map(line).collect();
+            lines.join("\n")
+        };
+        // 4 lost in the copy (its reference joins the third's), then a
+        // second chapter's list.
+        let refs = texts(&list(&[1, 2, 3, 5, 6, 7, 1, 2, 3, 4]));
+        assert_eq!(refs.len(), 10, "{refs:#?}");
+        // A volume or a year beginning a wrapped line has no run after it.
+        let wrapped = "1. Smith J. A study. Journal\n12. 3:1-9. 2015.\n\
+            2. Jones K. Another. 2021.\n3. Brown L. A third. 2020.";
+        assert_eq!(texts(wrapped).len(), 3);
+    }
+
+    #[test]
+    fn many_numbers_out_of_sequence_take_no_time() {
+        let list = "7. x\n".repeat(200_000);
+        let started = std::time::Instant::now();
+        texts(&list);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]

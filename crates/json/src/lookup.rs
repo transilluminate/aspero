@@ -16,7 +16,8 @@ pub enum Status {
     NotFound,
     /// Offline, and no provider's answer was cached.
     NotCached,
-    /// Every provider asked failed; the first failure's category.
+    /// Every provider asked failed, or one that might have it did and the
+    /// rest don't; the first failure's category.
     Failed(ErrorCategory),
 }
 
@@ -37,7 +38,7 @@ impl Status {
             })
             .collect();
         match failures.first() {
-            _ if failures.len() < result.attempts.len() => Status::NotFound,
+            _ if result.is_not_found() => Status::NotFound,
             Some(_) if failures.iter().all(|e| e.kind() == ErrorKind::NotCached) => {
                 Status::NotCached
             }
@@ -97,8 +98,11 @@ pub fn item(input: &str, result: &LookupResult, full: bool) -> Value {
             .collect();
         item["attempts"] = json!(attempts);
     }
-    // Failures filling in the record found: what it lacks may be there.
-    crate::set_errors(&mut item, &result.errors);
+    // Failures filling in the record found: what it lacks may be there. Of
+    // one not found, `attempts` has them.
+    if result.record.is_some() {
+        crate::set_errors(&mut item, &result.errors);
+    }
     item
 }
 
@@ -142,7 +146,7 @@ pub fn disagreements(found: &[Disagreement]) -> Value {
 #[cfg(test)]
 mod tests {
     use aspero_core::ProviderId;
-    use aspero_engine::Attempt;
+    use aspero_engine::{Attempt, EngineError};
 
     use super::*;
 
@@ -172,8 +176,15 @@ mod tests {
         let failed = || Outcome::Failed(Error::Timeout);
         assert_eq!(
             Status::of(&result(vec![failed(), Outcome::NotFound])),
-            Status::NotFound
+            Status::NotFound,
+            "a miss that settles it: doi.org's, of a DOI"
         );
+        let mut unsettled = result(vec![failed(), Outcome::NotFound]);
+        unsettled.errors.push(EngineError::Provider {
+            provider: ProviderId::from_static("crossref"),
+            error: Error::Timeout,
+        });
+        assert!(matches!(Status::of(&unsettled), Status::Failed(_)));
         assert!(matches!(
             Status::of(&result(vec![failed(), failed()])),
             Status::Failed(_)

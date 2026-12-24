@@ -243,7 +243,8 @@ impl Engine {
         self.check_edition(&settled, &mut v).await;
         // As written, not as settled: a DOI cut short at a line break shows
         // beside the one found.
-        v.read = claim.as_read();
+        let best = v.best_match.map(|i| &v.report.candidates[i].record.work);
+        v.read = claim.as_read_beside(best);
         v
     }
 
@@ -505,6 +506,7 @@ fn settle_alternatives(claim: &Claim, report: &mut ResolveReport) -> Claim {
         c.assessment = assess(&claim, &c.record, &c.ids, &c.notices);
         c.assessment.ids = merge::judge_ids(&claim, &c.ids, &c.record);
     }
+    merge::contest(&mut report.candidates, &claim, &report.lookups);
     report.chosen_by_site = rank(&mut report.candidates, &claim);
     claim
 }

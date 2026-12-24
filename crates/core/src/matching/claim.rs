@@ -562,7 +562,7 @@ pub(super) fn cited_venue(
     let text = text?;
     if text.raw.trim_start().starts_with('@') {
         return publication::bibtex_field(&text.raw, "booktitle")
-            .or_else(|| publication::bibtex_field(&text.raw, "journal"));
+            .or_else(|| publication::bibtex_journal(&text.raw));
     }
     let after = span
         .and_then(|s| text.spans.get(s.end.checked_sub(1)?))

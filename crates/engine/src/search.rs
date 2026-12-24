@@ -253,9 +253,10 @@ impl Engine {
             }
         };
         let usage = |answer: &Result<Response<Page>, Error>| answer.as_ref().ok()?.usage;
+        let price = entry.provider.search_cost(&sent);
         let answer = progress::numbered(async {
             progress::source(&provider, op::SEARCH, SourceState::Asked);
-            let answer = self.finish_paid(entry, live, usage).await;
+            let answer = self.finish_paid(entry, live, usage, price).await;
             match &answer {
                 Ok(resp) => answered(&resp.value, false),
                 Err(error) => failed(error),

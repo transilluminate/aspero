@@ -5,7 +5,7 @@
 
 use aspero_core::Claim;
 
-use crate::{BibEntry, Format, Ids, ReadError, first_year};
+use crate::{BibEntry, Format, Ids, ReadError, first_year, plain};
 
 /// A line's tag and value: `("TI", "Deep learning")`.
 pub(crate) fn tag(line: &str) -> Option<(&str, &str)> {
@@ -99,10 +99,13 @@ impl Record {
 
     fn entry(self, position: usize) -> BibEntry {
         let mut claim = Claim::default();
-        claim.title = self.first(&["TI", "T1", "CT", "BT"]);
+        claim.title = self.first(&["TI", "T1", "CT", "BT"]).as_deref().map(plain);
         claim.authors = self.all(&["AU", "A1"]).map(str::to_owned).collect();
         claim.year = self.first(&["PY", "Y1", "DA"]).and_then(|y| first_year(&y));
-        claim.container = self.first(&["T2", "JO", "JF", "JA", "J2"]);
+        claim.container = self
+            .first(&["T2", "JO", "JF", "JA", "J2"])
+            .as_deref()
+            .map(plain);
         claim.volume = self.first(&["VL"]);
         claim.page = self.first(&["SP"]).map(|start| match self.first(&["EP"]) {
             Some(end) if !start.contains('-') => format!("{start}-{end}"),

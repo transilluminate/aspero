@@ -17,12 +17,17 @@
 //! then does is what an awaited call does: [`Engine::call`] notes the
 //! budget (and with it the credit spent here, which the caps count), the
 //! answer is cached, and a [`TapeClient`](crate::transport::TapeClient)
-//! records the response, as it's below the provider. Its usage, which the
-//! caller's report would have carried, is kept for [`Engine::settle`].
+//! records the response, as it's below the provider.
+//!
+//! Its usage comes too late for the caller's report. A search the engine
+//! itself drops, its claim verified, is counted there at its list price
+//! ([`drop_counted`]), so the budgets and totals kept from reports (an MCP
+//! key's, an app's) have it. Any other's is kept for [`Engine::settle`].
 //!
 //! Free providers' calls are run in place, as before: dropped, they're
 //! cancelled, which costs nothing.
 
+use std::cell::RefCell;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -52,6 +57,8 @@ struct GateState {
     abandoned: bool,
     /// Counted as running in the background, for [`Engine::settle`].
     counted: bool,
+    /// Its cost is in a report already, at its list price.
+    reported: bool,
     abort: Option<AbortHandle>,
 }
 
@@ -80,6 +87,37 @@ pub(crate) fn may_send() -> bool {
 pub(crate) fn detached() -> bool {
     GATE.try_with(|gate| lock(&gate.state).abandoned)
         .unwrap_or(false)
+}
+
+std::thread_local! {
+    /// The usage of the paid calls being dropped now ([`drop_counted`]).
+    static DROPPED: RefCell<Option<Vec<(ProviderId, Usage)>>> = const { RefCell::new(None) };
+}
+
+/// Drops `work`, no longer needed ([`Why::Done`]), and returns what the
+/// paid searches in it cost, for the report of the claim they were for: at
+/// their list price ([`Provider::search_cost`]) those sent and not yet
+/// answered, which finish by themselves. As in [`drop_for`], a drop is
+/// synchronous, so a thread-local is exact.
+///
+/// [`Why::Done`]: crate::observe::Why::Done
+/// [`Provider::search_cost`]: aspero_core::Provider::search_cost
+/// [`drop_for`]: crate::observe::drop_for
+pub(crate) fn drop_counted<T>(work: T) -> Vec<(ProviderId, Usage)> {
+    let outer = DROPPED.replace(Some(Vec::new()));
+    crate::observe::drop_for(crate::observe::Why::Done, work);
+    DROPPED.replace(outer).unwrap_or_default()
+}
+
+/// Gives `usage` to the [`drop_counted`] going on, if one is.
+fn count_dropped(provider: &ProviderId, usage: Usage) -> bool {
+    DROPPED.with_borrow_mut(|dropped| match dropped {
+        Some(dropped) => {
+            add_usage(dropped, provider, usage);
+            true
+        }
+        None => false,
+    })
 }
 
 /// Whether `caps` say a provider charges: it can say its budget, or some
@@ -143,6 +181,8 @@ struct Waiting<T> {
     background: Arc<Background>,
     provider: ProviderId,
     usage: UsageOf<T>,
+    /// Its list price, where it's known.
+    price: Option<f64>,
 }
 
 impl<T> Waiting<T> {
@@ -172,7 +212,11 @@ impl<T> Drop for Waiting<T> {
         state.abandoned = true;
         if let Some(answer) = lock(&self.slot).take() {
             // Answered, but not yet read.
-            self.background.spent(&self.provider, (self.usage)(&answer));
+            if let Some(usage) = (self.usage)(&answer)
+                && !count_dropped(&self.provider, usage)
+            {
+                self.background.spent(&self.provider, Some(usage));
+            }
         } else if !state.sent {
             // Nothing on the wire: nothing to finish.
             if let Some(abort) = &state.abort {
@@ -180,6 +224,11 @@ impl<T> Drop for Waiting<T> {
             }
         } else {
             state.counted = true;
+            state.reported = self.price.is_some_and(|price| {
+                let mut usage = Usage::default();
+                usage.cost = Some(price);
+                count_dropped(&self.provider, usage)
+            });
             self.background.running.send_modify(|n| *n += 1);
         }
     }
@@ -190,10 +239,17 @@ impl Engine {
     /// answer (caching it), to the end once a request of it is sent, even
     /// if the caller stops waiting first, when the provider charges (see
     /// the [module](self)). `usage` reads the answer's usage, kept for
-    /// [`settle`](Self::settle) when nobody reads the answer. Free
-    /// providers' calls, and calls asked only to replay (nothing is sent),
-    /// are run in place.
-    pub(crate) async fn finish_paid<T, F>(&self, entry: &Entry, work: F, usage: UsageOf<T>) -> T
+    /// [`settle`](Self::settle) when nobody reads the answer; `price` is
+    /// what it's counted as in a report that can't wait for it
+    /// ([`drop_counted`]). Free providers' calls, and calls asked only to
+    /// replay (nothing is sent), are run in place.
+    pub(crate) async fn finish_paid<T, F>(
+        &self,
+        entry: &Entry,
+        work: F,
+        usage: UsageOf<T>,
+        price: Option<f64>,
+    ) -> T
     where
         T: Send + 'static,
         F: Future<Output = T> + Send + 'static,
@@ -218,7 +274,11 @@ impl Engine {
                 let answer = work.await;
                 let state = lock(&gate.state);
                 if state.abandoned {
-                    finished.background.spent(&provider, usage(&answer));
+                    let mut usage = usage(&answer);
+                    if let Some(usage) = usage.as_mut().filter(|_| state.reported) {
+                        usage.cost = None;
+                    }
+                    finished.background.spent(&provider, usage);
                 } else {
                     *lock(&slot) = Some(answer);
                 }
@@ -235,6 +295,7 @@ impl Engine {
             background: self.background.clone(),
             provider,
             usage,
+            price,
         }
         .answer()
         .await
@@ -243,7 +304,9 @@ impl Engine {
     /// Waits up to `timeout` for paid requests still finishing after their
     /// callers stopped waiting (a claim verified while its other searches
     /// were out), then returns the usage of those done since the last
-    /// settle, which no report carried. Their costs are already counted in
+    /// settle that no report carried: a verified claim's report has its
+    /// searches' cost already, at their list price, so theirs says only
+    /// what's left. Their costs are already counted in
     /// [`budgets`](Self::budgets), the credit spent here and the caps; a
     /// front end adds this to the usage it shows. Call it before a process
     /// exits, which would cancel them: a request OpenAlex has started is

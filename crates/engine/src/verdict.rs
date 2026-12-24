@@ -3,7 +3,7 @@
 
 use aspero_core::matching::{self, PLAUSIBLE, VERIFIED, WHOLE_BYLINE, WorkKind};
 use aspero_core::publication::first_page;
-use aspero_core::{Agreement, Claim, IdKind, Notice, NoticeKind};
+use aspero_core::{Agreement, Claim, IdKind, Notice, NoticeKind, WorkId};
 
 use crate::resolve::{Candidate, ClaimExt, ResolveReport};
 
@@ -117,7 +117,8 @@ pub enum Reason {
     IdAgrees,
     /// The identifiers exist and the citation partly matches, or shares
     /// the title with an error such as a wrong year. (Plausible) `differs`
-    /// is never empty.
+    /// is never empty. Or one of several doesn't exist, another being the
+    /// work's: [`CitedField::Identifier`] is among them.
     IdPartlyMatches { differs: Vec<Difference> },
     /// The identifiers are another work (candidate `cited`); the citation
     /// matches the work. (Mismatch)
@@ -217,8 +218,8 @@ pub enum CitedField {
     Kind,
     /// A claimed identifier that isn't the work's, beside another that is:
     /// a PMID or PMCID other than the work's, or one a different work's
-    /// record carries (`actual`: the work's of that kind, `pmid:19623052`;
-    /// `cited`: the one claimed). Or an arXiv identifier written that no
+    /// record carries, or one that doesn't exist (`actual`: the work's of
+    /// that kind, `pmid:19623052`, if it has one; `cited`: the one claimed). Or an arXiv identifier written that no
     /// paper has, beside a work found by its title (`cited`, as written).
     Identifier,
     /// A book's publisher, which none of its editions names (`actual`:
@@ -772,6 +773,47 @@ fn weigh(claim: &Claim, report: &ResolveReport) -> (Verdict, Reason, Option<usiz
     }
 }
 
+/// [`Reason::IdPartlyMatches`] in English where some of the identifiers
+/// don't exist, said apart from those that do and what else differs: the
+/// paper is found, and only the identifier wrong. `None` where all exist.
+fn explain_dead(
+    claim: &Claim,
+    report: &ResolveReport,
+    differs: &[Difference],
+    work: &str,
+) -> Option<String> {
+    let (dead, alive): (Vec<&WorkId>, Vec<&WorkId>) = claim
+        .ids
+        .iter()
+        .partition(|id| report.lookups.iter().any(|l| l.id == **id && l.is_dead()));
+    if dead.is_empty() || alive.is_empty() {
+        return None;
+    }
+    let list = |ids: &[&WorkId]| {
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        ids.join(", ")
+    };
+    let (ids, rest): (Vec<Difference>, Vec<Difference>) = differs
+        .iter()
+        .cloned()
+        .partition(|d| d.field == CitedField::Identifier);
+    let found = match clause(&rest) {
+        Some(rest) => format!("exists and partly matches the citation: {work}; {rest}"),
+        None if claim.is_descriptive() => format!("and the citation agree: {work}"),
+        None => format!("exists: {work}"),
+    };
+    let own = ids
+        .iter()
+        .find_map(|d| d.actual.as_deref())
+        .map(|own| format!(" (the work's is {own})"))
+        .unwrap_or_default();
+    Some(format!(
+        "{} {found}; but {} does not exist{own}",
+        list(&alive),
+        list(&dead)
+    ))
+}
+
 /// The reason in English, without notices.
 fn explain(claim: &Claim, report: &ResolveReport, why: &Reason, best: Option<usize>) -> String {
     let claimed = claim
@@ -804,11 +846,14 @@ fn explain(claim: &Claim, report: &ResolveReport, why: &Reason, best: Option<usi
         Reason::NoMatch => "no matching work found".into(),
         Reason::IdExists => format!("{claimed} exists: {}", work()),
         Reason::IdAgrees => format!("{claimed} and the citation agree: {}", work()),
-        Reason::IdPartlyMatches { .. } => format!(
-            "{claimed} exists and partly matches the citation: {}{}",
-            work(),
-            details().map(|d| format!("; {d}")).unwrap_or_default()
-        ),
+        Reason::IdPartlyMatches { differs } => explain_dead(claim, report, differs, &work())
+            .unwrap_or_else(|| {
+                format!(
+                    "{claimed} exists and partly matches the citation: {}{}",
+                    work(),
+                    details().map(|d| format!("; {d}")).unwrap_or_default()
+                )
+            }),
         Reason::IdElsewhere { cited } => format!(
             "{claimed} is {}, but the citation matches {}",
             describe(&report.candidates[*cited]),

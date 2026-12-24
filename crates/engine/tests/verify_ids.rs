@@ -110,6 +110,27 @@ async fn the_works_doi_beside_another_papers_pmid_is_plausible() {
     assert_eq!(v.verdict, Verdict::Verified, "{}", v.reason_text);
 }
 
+/// The same with the DOI ending its line, where what follows is tried as
+/// its end too: settling that no longer forgets that the PMID is another
+/// paper's.
+#[tokio::test]
+async fn an_identifier_of_another_paper_after_a_line_break_is_plausible_too() {
+    let engine = engine_with(vec![burtin(&["10.1097/ccm.0b013e3181a38937"]), bilotta()]);
+    for after in ["Epub 2009 Aug 5. PMID: 19623055.", "PMID:19623055"] {
+        let claim = Claim::from_text(format!(
+            "Burtin C, Clerckx B, Robbeets C, et al. Early exercise in critically ill patients \
+             enhances short-term functional recovery. Crit Care Med. 2009;37(9):2499–2505. \
+             doi:10.1097/CCM.0b013e3181a38937\n{after}"
+        ));
+        let v = engine.verify(&claim, 5).await;
+        assert_eq!(v.verdict, Verdict::Plausible, "{after}: {}", v.reason_text);
+        assert!(
+            matches!(v.reason, Reason::IdPartlyMatches { .. }),
+            "{after}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_works_pmid_beside_another_papers_doi_is_plausible() {
     // wild-3 #403: the DOI cited is Bilotta's, the PMID Burtin's; Burtin's
@@ -354,4 +375,86 @@ async fn the_ids_work_without_authors_to_compare_and_another_year_is_plausible()
         "{:?}",
         v.reason
     );
+}
+
+/// wild-3 #4, #278: a DOI no one has beside the paper's PMID. The paper is
+/// found, and only the DOI is wrong: plausible, the DOI named with the
+/// paper's own; not once the source that would know it fails.
+#[tokio::test(start_paused = true)]
+async fn a_doi_that_does_not_exist_beside_the_works_pmid_is_plausible() {
+    let paper = || burtin(&["10.1097/ccm.0b013e3181a38937", "pmid:19623052"]);
+    let engine = engine_with(vec![paper()]);
+    let dead = burtin_citing("10.1097/CCM.0b013e3181a38999", "19623052");
+    let v = engine.verify(&dead, 5).await;
+    assert_eq!(v.verdict, Verdict::Plausible, "{}", v.reason_text);
+    assert_eq!(
+        identifier(&v.reason),
+        (
+            Some("doi:10.1097/ccm.0b013e3181a38937".into()),
+            Some("doi:10.1097/ccm.0b013e3181a38999".into())
+        )
+    );
+    assert!(
+        v.reason_text
+            .starts_with("pmid:19623052 and the citation agree: \"Early exercise")
+            && v.reason_text.ends_with(
+                "; but doi:10.1097/ccm.0b013e3181a38999 does not exist \
+                 (the work's is doi:10.1097/ccm.0b013e3181a38937)"
+            ),
+        "{}",
+        v.reason_text
+    );
+
+    // The identifiers alone.
+    let mut alone = Claim::default();
+    alone.ids.clone_from(&dead.ids);
+    let v = engine.verify(&alone, 5).await;
+    assert_eq!(v.verdict, Verdict::Plausible, "{}", v.reason_text);
+    assert!(
+        v.reason_text.starts_with("pmid:19623052 exists: "),
+        "{}",
+        v.reason_text
+    );
+
+    // The DOI's registry down: it may exist, and nothing is said of it.
+    let mut source = Scripted::new("openalex").keyword().with(vec![paper()]);
+    source.caps.lookup_kinds.push(IdKind::Pmid);
+    let down = common::engine(vec![
+        Arc::new(source),
+        Arc::new(Scripted::new("doi").down()),
+    ]);
+    let v = down.verify(&dead, 5).await;
+    assert_eq!(v.verdict, Verdict::Verified, "{}", v.reason_text);
+}
+
+/// Two candidates one source's record joins, before another source answers:
+/// the answers are gone through again each time, from where they began.
+#[tokio::test(start_paused = true)]
+async fn a_record_joining_two_candidates_before_the_last_answer_is_read_twice() {
+    let slow = std::time::Duration::from_secs(1);
+    let paper = |ids: &[&str]| vec![burtin(ids)];
+    let engine = common::engine(vec![
+        Arc::new(Scripted::new("doi").with(paper(&["10.1097/ccm.0b013e3181a38937"]))),
+        Arc::new(Scripted::new("crossref").matcher(paper(&["pmid:19623052"]))),
+        Arc::new(
+            Scripted::new("openalex")
+                .keyword()
+                .with(paper(&["10.1097/ccm.0b013e3181a38937", "pmid:19623052"])),
+        ),
+        Arc::new(
+            Scripted::new("europepmc")
+                .keyword()
+                .slow(slow)
+                .with(paper(&["pmid:19623052"])),
+        ),
+    ]);
+    let mut claim = Claim::default();
+    claim.title = Some(BURTIN_TITLE.into());
+    claim.authors = vec!["Burtin C".into()];
+    claim.year = Some(2009);
+    claim.ids = vec!["10.1097/ccm.0b013e3181a38937".parse().unwrap()];
+    // Not `verify`, which would catch the panic.
+    let report = engine.resolve(&claim, 5).await;
+    assert_eq!(report.candidates.len(), 1, "{:?}", report.candidates);
+    assert_eq!(report.candidates[0].ids.len(), 2);
 }

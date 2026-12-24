@@ -136,6 +136,13 @@ pub fn parse(src: &str) -> Result<Vec<BibEntry>, ReadError> {
     Ok(links::bibliography(src)?.iter().map(entry).collect())
 }
 
+/// A title, or a journal's, as records give it: without the formatting a
+/// reference manager or a LaTeX file writes in it.
+fn plain(title: &str) -> String {
+    let title = aspero_core::publication::unformatted(title).into_owned();
+    aspero_core::csl::plain_text(title)
+}
+
 /// The 1-based line of byte `at`.
 fn line_at(src: &str, at: usize) -> usize {
     src[..at.min(src.len())].lines().count().max(1)
@@ -150,7 +157,7 @@ fn entry(e: &biblatex::Entry) -> BibEntry {
     };
     let mut ids = Ids::default();
     let mut claim = Claim::default();
-    claim.title = field("title");
+    claim.title = field("title").as_deref().map(plain);
     claim.authors = e
         .get_as::<Vec<Person>>("author")
         .unwrap_or_default()
@@ -166,7 +173,9 @@ fn entry(e: &biblatex::Entry) -> BibEntry {
         .and_then(|y| first_year(&y));
     claim.container = field("journal")
         .or_else(|| field("journaltitle"))
-        .or_else(|| field("booktitle"));
+        .or_else(|| field("booktitle"))
+        .as_deref()
+        .map(plain);
     claim.volume = field("volume");
     claim.page = field("pages");
 
@@ -371,6 +380,28 @@ mod tests {
   howpublished = {\url{https://example.org}},
 }
 "#;
+
+    #[test]
+    fn titles_are_read_without_their_formatting() {
+        let title = |src: &str| read(src).unwrap().1[0].claim.title.clone().unwrap();
+        for bib in [
+            r"The \textit{Escherichia coli} genome in H$_2$O",
+            r"The {\it Escherichia coli} genome in {H$_2$O}",
+            r"The \emph{{Escherichia} coli} genome in H\textsubscript{2}O",
+            r"The <i>Escherichia coli</i> genome in H<sub>2</sub>O",
+        ] {
+            let bib = format!("@article{{x, title = {{{bib}}}}}");
+            assert_eq!(title(&bib), "The Escherichia coli genome in H2O", "{bib}");
+        }
+        assert_eq!(
+            title("TY  - JOUR\nTI  - The <i>E. coli</i> genome in H<sub>2</sub>O\nER  - \n"),
+            "The E. coli genome in H2O"
+        );
+        assert_eq!(
+            title(r#"[{"id": "x", "title": "The <i>E. coli</i> genome &amp; more"}]"#),
+            "The E. coli genome & more"
+        );
+    }
 
     #[test]
     fn entries_become_claims() {

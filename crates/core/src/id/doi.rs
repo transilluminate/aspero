@@ -166,6 +166,27 @@ fn without_landing_suffix(doi: &str) -> &str {
         .map_or(doi, |s| &doi[..doi.len() - s.len()])
 }
 
+/// The DOI in the address of a bioRxiv or medRxiv page, without the version
+/// the address adds, or what follows it: `10.1101/2020.01.01.123456v2` and
+/// `…v2.full.pdf` are of `10.1101/2020.01.01.123456`. Elsewhere a DOI may
+/// end so itself.
+fn without_version(doi: &str) -> &str {
+    let bytes = doi.as_bytes();
+    doi.match_indices(['v', 'V'])
+        .map(|(at, _)| at)
+        .find(|&at| {
+            let version = bytes[at + 1..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            at > 0
+                && bytes[at - 1].is_ascii_digit()
+                && version > 0
+                && matches!(bytes.get(at + 1 + version), None | Some(b'.' | b'/'))
+        })
+        .map_or(doi, |at| &doi[..at])
+}
+
 /// The DOI a `nature.com/articles/<suffix>` page is: Springer Nature's
 /// prefix and the page's name (`nature14539`, `s41586-020-2649-2`,
 /// `ncomms1234`, `nbt.3122`, `35057062`, `171737a0`), under `10.1038`
@@ -263,7 +284,15 @@ impl IdSyntax for Doi {
                 && registrant.bytes().all(|b| b.is_ascii_digit() || b == b'.')
                 && url.path[i + 3 + registrant.len()..].len() > 1
         })?;
-        Some(decode(&url.path[at..]).map(|doi| Cow::Owned(without_landing_suffix(&doi).to_owned())))
+        let preprint = url.is_host(&["biorxiv.org", "medrxiv.org"]);
+        Some(decode(&url.path[at..]).map(|doi| {
+            let doi = if preprint {
+                without_version(&doi)
+            } else {
+                &doi
+            };
+            Cow::Owned(without_landing_suffix(doi).to_owned())
+        }))
     }
 
     fn strip_prefix(s: &str) -> &str {
@@ -438,6 +467,27 @@ mod tests {
             (
                 "https://www.nejm.org/doi/full/10.1056/NEJMoa1302097?articleTools=true",
                 "10.1056/nejmoa1302097",
+            ),
+            (
+                "https://www.biorxiv.org/content/10.1101/2020.01.01.123456v1",
+                "10.1101/2020.01.01.123456",
+            ),
+            (
+                "https://www.medrxiv.org/content/10.1101/2020.03.09.20033357v12.full.pdf+html",
+                "10.1101/2020.03.09.20033357",
+            ),
+            (
+                "https://www.biorxiv.org/content/10.1101/123456v2.supplementary-material?x=1",
+                "10.1101/123456",
+            ),
+            (
+                "https://www.biorxiv.org/content/biorxiv/early/2020/1/1/10.1101/123456.full.pdf",
+                "10.1101/123456",
+            ),
+            // The registry's own DOIs may end so.
+            (
+                "https://www.example.org/doi/10.5555/2020.123456v1",
+                "10.5555/2020.123456v1",
             ),
             (
                 "https://www.thelancet.com/journals/lancet/article/PIIS0140-6736(10)60835-5/fulltext",

@@ -2,20 +2,23 @@
 //! stops waiting; one not yet sent never is (#139).
 #![cfg(feature = "openalex")]
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aspero_core::testing::{Captured, Events, FIXTURE_TIME, fixture, response};
 use aspero_core::{
-    Error, ErrorKind, HttpClient, HttpRequest, HttpResponse, ProviderId, ResiliencePolicy,
-    SearchQuery,
+    Claim, Error, ErrorKind, HttpClient, HttpRequest, HttpResponse, ProviderId, ResiliencePolicy,
+    SearchQuery, Usage,
 };
 use aspero_engine::transport::{HttpTape, Paced, TapeClient, TapeMode};
 use aspero_engine::{
-    Engine, OpenAlexConfig, PrepaidDays, SecretString, Served, SqliteCache, SqliteTape,
+    Engine, OpenAlexConfig, PrepaidDays, SecretString, Served, SqliteCache, SqliteTape, Verdict,
 };
 use aspero_openalex::OpenAlex;
 use async_trait::async_trait;
+use common::{Scripted, VASWANI, work};
 use tokio::time::Instant;
 use tracing::subscriber::DefaultGuard;
 
@@ -104,6 +107,17 @@ struct Setup {
 /// with an answer cache and the credit spent here kept in one store; a
 /// credit cap of `credit_cap`, if any, and `retries`.
 fn setup(http: Arc<Slow>, interval: Duration, credit_cap: Option<f64>, retries: u32) -> Setup {
+    setup_beside(Vec::new(), http, interval, credit_cap, retries)
+}
+
+/// [`setup`], with `others` asked before OpenAlex.
+fn setup_beside(
+    others: Vec<Scripted>,
+    http: Arc<Slow>,
+    interval: Duration,
+    credit_cap: Option<f64>,
+    retries: u32,
+) -> Setup {
     let (events, guard) = Events::install();
     let tape = HttpTape::new(
         Arc::new(SqliteTape::open_in_memory().unwrap()),
@@ -121,6 +135,9 @@ fn setup(http: Arc<Slow>, interval: Duration, credit_cap: Option<f64>, retries: 
         .cache(store.clone())
         .prepaid_days(store.clone())
         .clock(|| FIXTURE_TIME);
+    for source in others {
+        builder = builder.provider(Arc::new(source), ResiliencePolicy::default(), 1);
+    }
     if let Some(cap) = credit_cap {
         builder = builder.daily_credit_cap(ProviderId::from_static("openalex"), cap);
     }
@@ -191,6 +208,45 @@ async fn a_search_sent_then_dropped_is_finished_counted_cached_and_taped() {
         .unwrap_err();
     assert_eq!(capped.kind(), ErrorKind::BudgetCapped);
     assert_eq!(s.http.searches(), 1);
+}
+
+/// A claim two quick sources verify drops OpenAlex's search, already sent
+/// and so charged: its report says so, though the answer comes later, and
+/// settling doesn't count it again.
+#[tokio::test(start_paused = true)]
+async fn a_search_a_verified_claim_drops_is_in_its_usage() {
+    let quick = |id: &'static str| {
+        let title = "Attention Is All You Need";
+        Scripted::new(id)
+            .keyword()
+            .slow(Duration::from_millis(50))
+            .with(vec![work(id, &["10.5555/1"], title, &VASWANI, 2017)])
+    };
+    let s = setup_beside(
+        vec![quick("one"), quick("two")],
+        Slow::new(Duration::from_secs(1), 200),
+        Duration::ZERO,
+        None,
+        0,
+    );
+    let mut claim = Claim::default();
+    claim.title = Some("Attention Is All You Need".into());
+    claim.authors = VASWANI.map(Into::into).to_vec();
+    claim.year = Some(2017);
+
+    let start = Instant::now();
+    let v = s.engine.verify(&claim, 5).await;
+    assert_eq!(v.verdict, Verdict::Verified);
+    assert!(start.elapsed() < Duration::from_secs(1), "it didn't wait");
+    assert_eq!(s.http.searches(), 1);
+    let cost =
+        |usage: &[(ProviderId, Usage)]| -> f64 { usage.iter().filter_map(|(_, u)| u.cost).sum() };
+    assert_eq!(cost(&v.report.usage), 0.001);
+
+    let later = s.engine.settle(Duration::from_secs(10)).await;
+    assert_eq!(cost(&later), 0.0, "counted already: {later:?}");
+    assert_eq!(later[0].1.remaining, Some(0.0), "what's left is news");
+    assert_eq!(s.store.credit_here("openalex", DAY).unwrap(), 0.001);
 }
 
 #[tokio::test(start_paused = true)]

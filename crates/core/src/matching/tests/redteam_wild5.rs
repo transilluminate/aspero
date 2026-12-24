@@ -236,6 +236,46 @@ fn a_title_with_a_word_replaced_by_its_opposite_is_reworded() {
     assert!(plausible(&assess(&given, &r)), "{:?}", assess(&given, &r));
 }
 
+/// Nor is a word that begins the other way, a letter or two apart: "hypo-"
+/// for "hyper-", or one denied. Its respellings are still the word.
+#[test]
+fn a_word_beginning_the_other_way_is_reworded() {
+    let judged = |cited: &str, title: &str| {
+        let journal = ("Clinical Medicine", "19", "12-18");
+        let mut r = placed(&[], title, &["Ann Holloway"], 2019, journal);
+        r.work.work_type = Some(crate::work::WorkType::JournalArticle);
+        let text = format!("Holloway A. {cited}. Clinical Medicine. 2019;19:12-18.");
+        let apart = Claim {
+            title: Some(cited.into()),
+            authors: vec!["Holloway A".into()],
+            year: Some(2019),
+            ..Claim::default()
+        };
+        [assess(&Claim::from_text(text), &r), assess(&apart, &r)]
+    };
+    let of = |word: &str| format!("Management of {word} in hospital inpatients");
+    for (cited, real) in [
+        ("hypokalaemia", "hyperkalaemia"),
+        ("extracellular fluid", "intracellular fluid"),
+        ("ineffective cough", "effective cough"),
+        ("typical pneumonia", "atypical pneumonia"),
+        ("microvascular disease", "macrovascular disease"),
+    ] {
+        for a in judged(&of(cited), &of(real)) {
+            assert!(plausible(&a), "{cited} for {real}: {a:?}");
+        }
+    }
+    for (cited, real) in [
+        ("hyperkalemia", "hyperkalaemia"),
+        ("etiology unknown", "aetiology unknown"),
+        ("oesophageal reflux", "esophageal reflux"),
+    ] {
+        for a in judged(&of(cited), &of(real)) {
+            assert!(!plausible(&a), "{cited} for {real}: {a:?}");
+        }
+    }
+}
+
 /// wild-5 #410: an umlaut cited ("Dällenbach") where the record writes it
 /// out ("Daellenbach"): the same author.
 #[test]

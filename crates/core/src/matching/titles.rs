@@ -103,7 +103,12 @@ pub(super) fn quotes_part_of(text: &str, title: &str) -> bool {
 /// every content word of `title`, but for misspellings ("Ailgnment",
 /// "colour"); with `both`, and no content words of its own either.
 pub(super) fn misspelt_only(cited: &[String], title: &str, both: bool) -> bool {
-    let near = |w: &String, among: &[String]| among.iter().any(|o| super::authors::near(w, o));
+    let near = |w: &String, among: &[String]| {
+        among.contains(w)
+            || among
+                .iter()
+                .any(|o| super::authors::near(w, o) && !opposite(w, o))
+    };
     let title = content_words(unmarked(title));
     let cited_content = content_words(&cited.join(" "));
     title.iter().all(|w| near(w, cited)) && (!both || cited_content.iter().all(|w| near(w, &title)))
@@ -203,16 +208,47 @@ const OPPOSITES: &[(&str, &str)] = &[
     ("agonist", "antagonist"),
     ("agonists", "antagonists"),
     ("overestimation", "underestimation"),
-    ("hypertension", "hypotension"),
-    ("hyperglycemia", "hypoglycemia"),
-    ("hyperthyroidism", "hypothyroidism"),
+    ("inductive", "deductive"),
 ];
 
-/// Whether two words of titles are opposites ([`OPPOSITES`]).
+/// Beginnings that make one word two of different meaning, the rest the
+/// same: "hyperkalaemia" and "hypokalaemia", two letters apart.
+const OPPOSED_PREFIXES: &[(&str, &str)] = &[
+    ("hyper", "hypo"),
+    ("intra", "extra"),
+    ("intra", "inter"),
+    ("macro", "micro"),
+    ("mono", "poly"),
+    ("uni", "bi"),
+    ("endo", "exo"),
+];
+
+/// Beginnings that deny the word after them: "ineffective".
+const NEGATIONS: &[&str] = &["a", "an", "in", "im", "il", "ir", "un", "non", "de", "dis"];
+
+/// Whether two words of titles are opposites: in [`OPPOSITES`], or one word
+/// but for how it begins ([`OPPOSED_PREFIXES`], [`NEGATIONS`]).
 pub(super) fn opposite(a: &str, b: &str) -> bool {
-    OPPOSITES
-        .iter()
-        .any(|&(x, y)| (a == x && b == y) || (a == y && b == x))
+    /// Letters a word has after its beginning, at least: fewer may be a
+    /// word of its own ("inform", "form").
+    const REST: usize = 5;
+    let either = |f: &dyn Fn(&str, &str) -> bool| f(a, b) || f(b, a);
+    either(&|a, b| OPPOSITES.contains(&(a, b)))
+        || either(&|a, b| {
+            OPPOSED_PREFIXES.iter().any(|(x, y)| {
+                a.strip_prefix(x)
+                    .is_some_and(|rest| rest.len() >= REST && b.strip_prefix(y) == Some(rest))
+            })
+        })
+        || either(&|a, b| {
+            // "Aetiology" is "etiology" in British spelling: "a" denies
+            // only before a consonant ("atypical").
+            b.len() >= REST
+                && a.strip_suffix(b).is_some_and(|start| {
+                    NEGATIONS.contains(&start)
+                        && !(start == "a" && b.starts_with(['a', 'e', 'i', 'o', 'u']))
+                })
+        })
 }
 
 /// Whether a claimed title, given apart (a structured claim's), is the

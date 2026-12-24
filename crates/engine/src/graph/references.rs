@@ -123,6 +123,7 @@ impl Engine {
                 id,
                 record,
                 attempts: vec![attempt],
+                errors: Vec::new(),
             })
             .collect();
         Ok(ReferencesPage {

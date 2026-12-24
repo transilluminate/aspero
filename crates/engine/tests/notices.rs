@@ -354,3 +354,31 @@ async fn a_pubmed_link_the_registry_contradicts_is_dropped() {
         ]
     );
 }
+
+/// A work retracted in place names itself as its notice: the retraction
+/// is dated as the source says, not by the work's own publication.
+#[tokio::test]
+async fn a_work_retracted_in_place_keeps_its_retractions_date() {
+    let mut retracted = work("openalex", &["10.1016/j.rasd.x"], "Autism", &LECUN, 2014);
+    let mut retraction = Notice::new(NoticeKind::Retraction);
+    retraction.notice = Some(id("10.1016/j.rasd.x"));
+    retraction.date = Some(PartialDate::from_year(2023));
+    retracted.work.notices = vec![retraction.clone()];
+    let openalex = Arc::new(Scripted::new("openalex").with(vec![retracted]));
+    let mut crossref = Scripted::new("crossref").with(vec![work(
+        "crossref",
+        &["10.1016/j.rasd.x"],
+        "Autism",
+        &LECUN,
+        2014,
+    )]);
+    crossref.caps.notices = true;
+    let engine = engine(vec![openalex, Arc::new(crossref)]);
+
+    let mut report = engine
+        .lookup(&[id("10.1016/j.rasd.x")], FieldSet::DEFAULT)
+        .await;
+    engine.add_notices(&mut report).await;
+    let work = &report.results[0].record.as_ref().unwrap().work;
+    assert_eq!(work.notices, [retraction]);
+}

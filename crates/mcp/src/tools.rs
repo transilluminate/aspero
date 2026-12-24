@@ -409,7 +409,15 @@ impl Tools {
             .collect();
         let (positions, valid) = InputClaim::valid(&claims);
         let mut batch = self.engine.verify_batch(&valid, SEARCH_LIMIT);
-        while let Some((k, v)) = batch.next().await {
+        let mut verified: Vec<(usize, aspero_engine::Verification)> = Vec::new();
+        while let Some(kv) = batch.next().await {
+            verified.push(kv);
+        }
+        let late = batch.late_notices().await;
+        for (k, mut v) in verified {
+            if let Some(l) = late.iter().find(|l| l.index == k) {
+                v.take_late_notices(l);
+            }
             let i = positions[k];
             results[i] = Some(aspero_json::verification(claims[i].echo(), &v, a.full));
         }
@@ -427,12 +435,15 @@ impl Tools {
             .identify(&a.text, a.title.as_deref(), a.title_hint.as_deref())
             .await;
         let Some(found) = report.identified else {
+            let mut message = "not identified: nothing on the page is sure enough (try \
+                               `title_hint`, the largest type at the top of the page)"
+                .to_owned();
+            if !report.errors.is_empty() {
+                let failed: Vec<String> = report.errors.iter().map(ToString::to_string).collect();
+                message = format!("{message}; sources failed: {}", failed.join("; "));
+            }
             return Err(Failed {
-                error: ToolError::new(
-                    ToolErrorKind::NotFound,
-                    "not identified: nothing on the page is sure enough (try `title_hint`, \
-                     the largest type at the top of the page)",
-                ),
+                error: ToolError::new(ToolErrorKind::NotFound, message),
                 usage: report.usage,
             });
         };

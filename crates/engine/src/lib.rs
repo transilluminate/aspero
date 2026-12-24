@@ -83,7 +83,7 @@ mod versions;
 
 pub use abstracts::{Abstract, AbstractsReport};
 pub use aspero_core::matching::WorkKind;
-pub use batch::Batch;
+pub use batch::{Batch, LateNotices, NOTICES_WAIT};
 pub use budget::Budget;
 pub use check::{
     BibliographyReport, CheckReport, CheckSummary, Checked, CheckedEntry, Finding, Severity,
@@ -594,6 +594,15 @@ pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Adds `error` to `errors` unless one alike (the same words, which name
+/// the provider) is there.
+pub(crate) fn push_new(errors: &mut Vec<EngineError>, error: EngineError) {
+    let words = error.to_string();
+    if !errors.iter().any(|e| e.to_string() == words) {
+        errors.push(error);
+    }
 }
 
 /// Adds `usage` to a per-provider total.

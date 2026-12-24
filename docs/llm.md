@@ -53,7 +53,8 @@ best_match        absent when nothing matched
   .work           canonical_id, ids[], title, authors[{name, orcid?, openalex_id?}],
                   issued (YYYY[-MM[-DD]]), issued_print?, container, type (CSL),
                   url, cited_by_count, open_access, notices[], notice_for?
-errors[], error_kinds[]   provider problems that didn't stop the verdict
+errors[], error_kinds[]   sources that failed (searching, looking up, asked for notices)
+                          but didn't stop the verdict: notices may be incomplete
 ```
 
 - **Identifiers** are `kind:value`: `doi:10.1038/nature14539` (lower
@@ -64,7 +65,8 @@ errors[], error_kinds[]   provider problems that didn't stop the verdict
   give the user `url`. `none` means no free copy is known.
 - **`notices[]`:** retractions, corrections and expressions of concern,
   each with its own id. A retracted work can still be `verified` (it
-  exists), so always check `notices`.
+  exists), so always check `notices`. With `errors`, an empty
+  `notices` isn't "none": a source that lists them failed.
 - **Lean results:** add `--full` (CLI) or `full: true` (MCP) for every
   field, and `--abstract` (CLI) for abstracts where a source has one.
 

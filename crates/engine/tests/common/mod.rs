@@ -29,6 +29,8 @@ pub struct Scripted {
     pub lookup_cost: Option<f64>,
     /// How long each lookup takes.
     pub lookup_delay: std::time::Duration,
+    /// Every lookup fails (the service is down).
+    pub down: bool,
 }
 
 impl Scripted {
@@ -46,7 +48,14 @@ impl Scripted {
             search_delay: std::time::Duration::ZERO,
             lookup_cost: None,
             lookup_delay: std::time::Duration::ZERO,
+            down: false,
         }
+    }
+
+    /// Every lookup fails, as a service that's down does.
+    pub fn down(mut self) -> Self {
+        self.down = true;
+        self
     }
 
     /// Each lookup costs `cost`.
@@ -127,6 +136,12 @@ impl Provider for Scripted {
 
     async fn lookup(&self, ids: &[WorkId], _: FieldSet) -> Result<Response<Vec<Lookup>>> {
         tokio::time::sleep(self.lookup_delay).await;
+        if self.down {
+            return Err(aspero_core::Error::Server {
+                status: 503,
+                message: None,
+            });
+        }
         let lookups = ids
             .iter()
             .map(|id| Lookup {

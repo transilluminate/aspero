@@ -781,10 +781,11 @@ public protocol AsperoProtocol: AnyObject, Sendable {
      * the page, `title` the file's title metadata (ignored when junk).
      * Each identifier on the page (header and footer first, at most six)
      * must be confirmed by the title or the page; with none, the title
-     * and top of the page are searched. `None` when nothing is sure
-     * enough.
+     * and top of the page are searched. `identification` is `nil` when
+     * nothing is sure enough; `errors` names every source that failed,
+     * identified or not.
      */
-    func identify(firstPage: String, title: String?, titleHint: String?, patience: Patience, cancel: CallToken?) async throws  -> Identification?
+    func identify(firstPage: String, title: String?, titleHint: String?, patience: Patience, cancel: CallToken?) async throws  -> Identified
     
     /**
      * Looks up identifiers as written (DOIs, URLs, PMIDs, arXiv IDs, …).
@@ -1212,10 +1213,11 @@ open func references(id: String, cursor: String? = nil, limit: UInt32, patience:
      * the page, `title` the file's title metadata (ignored when junk).
      * Each identifier on the page (header and footer first, at most six)
      * must be confirmed by the title or the page; with none, the title
-     * and top of the page are searched. `None` when nothing is sure
-     * enough.
+     * and top of the page are searched. `identification` is `nil` when
+     * nothing is sure enough; `errors` names every source that failed,
+     * identified or not.
      */
-open func identify(firstPage: String, title: String? = nil, titleHint: String? = nil, patience: Patience, cancel: CallToken? = nil)async throws  -> Identification?  {
+open func identify(firstPage: String, title: String? = nil, titleHint: String? = nil, patience: Patience, cancel: CallToken? = nil)async throws  -> Identified  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -1226,7 +1228,7 @@ open func identify(firstPage: String, title: String? = nil, titleHint: String? =
             pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
             completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionTypeIdentification.lift,
+            liftFunc: FfiConverterTypeIdentified_lift,
             errorHandler: FfiConverterTypeAsperoError_lift
         )
 }
@@ -2688,7 +2690,8 @@ public func FfiConverterTypeMcpServer_lower(_ value: McpServer) -> UInt64 {
 
 
 /**
- * Receives each verification as it finishes.
+ * Receives each verification as it finishes, then its best match's
+ * notices, asked for together once every claim is verified.
  */
 public protocol VerifyListener: AnyObject, Sendable {
     
@@ -2697,9 +2700,24 @@ public protocol VerifyListener: AnyObject, Sendable {
      */
     func onResult(result: Verification) 
     
+    /**
+     * The best match's notices for the claim at `index`, at most once,
+     * after its `on_result` and before `verify_each` returns; only where
+     * they or the errors changed. `notices` is the work's complete set
+     * (retractions, corrections, concerns, newer versions), and `errors`
+     * every source that failed for the claim, once each, those that
+     * failed asking for notices too: both replace what `on_result` gave.
+     * The verdict, reason and best match never change. Asked for in
+     * chunks while the other claims are verified, and waited for at most
+     * 10 s once all are: a claim still waiting then names the sources
+     * asked as timed out. Cancelled first, no call comes.
+     */
+    func onNotices(index: UInt32, notices: [Notice], errors: [Failure]) 
+    
 }
 /**
- * Receives each verification as it finishes.
+ * Receives each verification as it finishes, then its best match's
+ * notices, asked for together once every claim is verified.
  */
 open class VerifyListenerImpl: VerifyListener, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -2766,6 +2784,29 @@ open func onResult(result: Verification)  {try! rustCall() {
 }
 }
     
+    /**
+     * The best match's notices for the claim at `index`, at most once,
+     * after its `on_result` and before `verify_each` returns; only where
+     * they or the errors changed. `notices` is the work's complete set
+     * (retractions, corrections, concerns, newer versions), and `errors`
+     * every source that failed for the claim, once each, those that
+     * failed asking for notices too: both replace what `on_result` gave.
+     * The verdict, reason and best match never change. Asked for in
+     * chunks while the other claims are verified, and waited for at most
+     * 10 s once all are: a claim still waiting then names the sources
+     * asked as timed out. Cancelled first, no call comes.
+     */
+open func onNotices(index: UInt32, notices: [Notice], errors: [Failure])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_verifylistener_on_notices(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),
+        FfiConverterSequenceTypeNotice.lower(notices),
+        FfiConverterSequenceTypeFailure.lower(errors),uniffiCallStatus
+    )
+}
+}
+    
 
     
 }
@@ -2807,6 +2848,34 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
                 }
                 return uniffiObj.onResult(
                      result: try FfiConverterTypeVerification_lift(result)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onNotices: { (
+            uniffiHandle: UInt64,
+            index: UInt32,
+            notices: RustBuffer,
+            errors: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeVerifyListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onNotices(
+                     index: try FfiConverterUInt32.lift(index),
+                     notices: try FfiConverterSequenceTypeNotice.lift(notices),
+                     errors: try FfiConverterSequenceTypeFailure.lift(errors)
                 )
             }
 
@@ -5992,6 +6061,90 @@ public func FfiConverterTypeIdentification_lower(_ value: Identification) -> Rus
 
 
 /**
+ * What [`Aspero::identify`](crate::Aspero::identify) found, and which
+ * sources failed finding it.
+ */
+public struct Identified: Equatable, Hashable {
+    /**
+     * `None` when nothing is sure enough.
+     */
+    public var identification: Identification?
+    /**
+     * Every source that failed, identified or not: looking up the page's
+     * identifiers, or verifying. Not identified with errors may be for
+     * want of them: worth asking again.
+     */
+    public var errors: [Failure]
+    /**
+     * Every call's, identified or not.
+     */
+    public var usage: [ProviderUsage]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `None` when nothing is sure enough.
+         */identification: Identification?, 
+        /**
+         * Every source that failed, identified or not: looking up the page's
+         * identifiers, or verifying. Not identified with errors may be for
+         * want of them: worth asking again.
+         */errors: [Failure], 
+        /**
+         * Every call's, identified or not.
+         */usage: [ProviderUsage]) {
+        self.identification = identification
+        self.errors = errors
+        self.usage = usage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Identified: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeIdentified: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Identified {
+        return
+            try Identified(
+                identification: FfiConverterOptionTypeIdentification.read(from: &buf), 
+                errors: FfiConverterSequenceTypeFailure.read(from: &buf), 
+                usage: FfiConverterSequenceTypeProviderUsage.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Identified, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeIdentification.write(value.identification, into: &buf)
+        FfiConverterSequenceTypeFailure.write(value.errors, into: &buf)
+        FfiConverterSequenceTypeProviderUsage.write(value.usage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeIdentified_lift(_ buf: RustBuffer) throws -> Identified {
+    return try FfiConverterTypeIdentified.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeIdentified_lower(_ value: Identified) -> RustBuffer {
+    return FfiConverterTypeIdentified.lower(value)
+}
+
+
+/**
  * How far a stopped step got: `done` of `total` (seeds looked up,
  * references checked, works looked up; for related works, as its `stage`
  * counts), to word as "checked 1,200 of 4,300".
@@ -6376,6 +6529,12 @@ public struct Lookup: Equatable, Hashable {
      * With `full`.
      */
     public var disagreements: [Disagreement]
+    /**
+     * Sources that failed while the work found was filled in (with
+     * `full`: its notices, open access, the DOI's registry's check): what
+     * they'd have added is unknown, so no notices here isn't "none".
+     */
+    public var errors: [Failure]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6401,7 +6560,12 @@ public struct Lookup: Equatable, Hashable {
          */latest: Work?, 
         /**
          * With `full`.
-         */disagreements: [Disagreement]) {
+         */disagreements: [Disagreement], 
+        /**
+         * Sources that failed while the work found was filled in (with
+         * `full`: its notices, open access, the DOI's registry's check): what
+         * they'd have added is unknown, so no notices here isn't "none".
+         */errors: [Failure] = []) {
         self.input = input
         self.id = id
         self.status = status
@@ -6412,6 +6576,7 @@ public struct Lookup: Equatable, Hashable {
         self.foundWithTrailingPunctuation = foundWithTrailingPunctuation
         self.latest = latest
         self.disagreements = disagreements
+        self.errors = errors
     }
 
     
@@ -6439,7 +6604,8 @@ public struct FfiConverterTypeLookup: FfiConverterRustBuffer {
                 error: FfiConverterOptionString.read(from: &buf), 
                 foundWithTrailingPunctuation: FfiConverterBool.read(from: &buf), 
                 latest: FfiConverterOptionTypeWork.read(from: &buf), 
-                disagreements: FfiConverterSequenceTypeDisagreement.read(from: &buf)
+                disagreements: FfiConverterSequenceTypeDisagreement.read(from: &buf), 
+                errors: FfiConverterSequenceTypeFailure.read(from: &buf)
         )
     }
 
@@ -6454,6 +6620,7 @@ public struct FfiConverterTypeLookup: FfiConverterRustBuffer {
         FfiConverterBool.write(value.foundWithTrailingPunctuation, into: &buf)
         FfiConverterOptionTypeWork.write(value.latest, into: &buf)
         FfiConverterSequenceTypeDisagreement.write(value.disagreements, into: &buf)
+        FfiConverterSequenceTypeFailure.write(value.errors, into: &buf)
     }
 }
 
@@ -9479,8 +9646,10 @@ public struct Verification: Equatable, Hashable {
      */
     public var candidates: [Candidate]
     /**
-     * Providers that failed, searching or looking up the claim's
-     * identifiers; what they'd have found is unknown.
+     * Every source that failed, once each: searching, looking up the
+     * claim's identifiers (another's finding the work or not), or asked
+     * for `bestMatch`'s notices. What they'd have found is unknown: no
+     * notices with errors isn't "none".
      */
     public var errors: [Failure]
     /**
@@ -9534,8 +9703,10 @@ public struct Verification: Equatable, Hashable {
          * With `full`: every candidate, most confident first.
          */candidates: [Candidate], 
         /**
-         * Providers that failed, searching or looking up the claim's
-         * identifiers; what they'd have found is unknown.
+         * Every source that failed, once each: searching, looking up the
+         * claim's identifiers (another's finding the work or not), or asked
+         * for `bestMatch`'s notices. What they'd have found is unknown: no
+         * notices with errors isn't "none".
          */errors: [Failure], 
         /**
          * Whether the claim's `site` decided which work `bestMatch` is: of
@@ -17019,7 +17190,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_references() != 55386) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_identify() != 26865) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_identify() != 59878) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_lookup() != 31567) {
@@ -17092,6 +17263,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 16083) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

@@ -3,6 +3,47 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Changed:
+
+- `verify` asks for the verdict's work's notices as `lookup --full`
+  does: the DOI's registry's and Europe PMC's, in both directions,
+  dated. A retraction or expression of concern only Europe PMC lists is
+  now in `notices`. For the best match only, cached like lookups; a
+  batch asks in chunks of 10 claims as they're verified, beside the
+  rest, and waits at most 10 s for the last once all are
+  (`Batch::late_notices`, `NOTICES_WAIT`): results still stream as each
+  claim finishes. The verdict, reason and best match never depend on
+  them.
+- **Swift:** `VerifyListener` gains `onNotices(index, notices, errors)`:
+  after a claim's `onResult`, at most once, before `verifyEach` returns,
+  where its best match's notices or errors changed; both are complete
+  sets, to replace `onResult`'s, and a source still out at the limit is
+  named as timed out. `verify` takes them into its answer.
+- **Swift:** `identify` answers `Identified` (`identification`, `nil`
+  when nothing is sure enough, beside `errors` and `usage`) rather than
+  `Identification?` (#311).
+
+Added:
+
+- `errors` names every source that failed during a call, once each:
+  `verify`'s include a lookup of the claim's identifiers that failed
+  where another source found the work, and the asks for its notices; a
+  lookup's (`Lookup.errors` in Swift, `errors` and `error_kinds` per
+  JSON item) the extras that fill in the work found with `full`
+  (notices, Europe PMC, open access, the DOI's registry's check); and
+  `identify`'s its lookups and verification, identified or not (#311).
+  So no notices with errors isn't "none". The text output warns of
+  them.
+
+Fixed:
+
+- A work retracted in place (its retraction's notice is its own DOI)
+  keeps its retraction's date in `lookup --full`: it was dated by the
+  work's own publication ("RETRACTED (2014-08-23 …)" for a 2023
+  retraction).
+
 ## 0.51.2
 
 Fixed:

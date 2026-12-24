@@ -283,7 +283,15 @@ async fn verify_with(engine: &Engine, input: &str, options: &Options) -> String 
         }
     }
     let mut verified = engine.verify_batch(&todo, limit);
-    while let Some((k, v)) = verified.next().await {
+    let mut arrived = Vec::new();
+    while let Some(kv) = verified.next().await {
+        arrived.push(kv);
+    }
+    let late = verified.late_notices().await;
+    for (k, mut v) in arrived {
+        if let Some(l) = late.iter().find(|l| l.index == k) {
+            v.take_late_notices(l);
+        }
         let i = todo_at[k];
         done[i] = Some(show(&claims[i], &v));
         if v.verdict != Verdict::Unverifiable {

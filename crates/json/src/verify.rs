@@ -28,13 +28,7 @@ pub fn verification(echo: Value, v: &Verification, full: bool) -> Value {
     if v.chosen_by_site {
         item["chosen_by_site"] = json!(true);
     }
-    let failures = v.report.failures();
-    if !failures.is_empty() {
-        let errors: Vec<String> = failures.iter().map(ToString::to_string).collect();
-        item["errors"] = json!(errors);
-        let kinds: Vec<&str> = failures.iter().map(|e| e.kind().as_str()).collect();
-        item["error_kinds"] = json!(kinds);
-    }
+    crate::set_errors(&mut item, &v.report.failures());
     if full {
         let all: Vec<Value> = v
             .report

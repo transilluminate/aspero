@@ -25,6 +25,18 @@ pub use work::{candidate, hit, search_page, set_abstract, usage, usage_one, work
 
 use serde_json::Value;
 
+/// Sets `item`'s `errors` (in English) and `error_kinds` to `failures`',
+/// when there are any.
+pub fn set_errors(item: &mut Value, failures: &[aspero_engine::EngineError]) {
+    if failures.is_empty() {
+        return;
+    }
+    let errors: Vec<String> = failures.iter().map(ToString::to_string).collect();
+    item["errors"] = serde_json::json!(errors);
+    let kinds: Vec<&str> = failures.iter().map(|e| e.kind().as_str()).collect();
+    item["error_kinds"] = serde_json::json!(kinds);
+}
+
 /// `base` with `extra`'s fields added (both JSON objects).
 pub fn merged(mut base: Value, extra: Value) -> Value {
     if let (Value::Object(b), Value::Object(e)) = (&mut base, extra) {

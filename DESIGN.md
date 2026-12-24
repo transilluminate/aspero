@@ -931,8 +931,10 @@ count its provider as asked.
   `identify`, `references`, `analyse`, `check`. Calls made within one
   (verify's lookups, check's verifies) are its parts, not counted again;
   each claim of a `verify_batch` is a call, and a batch of more than one
-  is first a `lookup` of their identifiers, together (so N + 1 calls), its
-  claims' own lookups then `providers=none`.
+  is first a `lookup` of their identifiers, together, its claims' own
+  lookups then `providers=none`; its claims' best matches' notices are
+  a `lookup` per chunk of 10 claims, asked as they're verified (so
+  N + 1 + ⌈N/10⌉ calls).
 - `items`: the inputs (identifiers, claims, seeds; 1 for a query, claim,
   page or work).
 - `patience`: `batch`, `interactive` (a deadline or retries capped) or
@@ -944,7 +946,8 @@ count its provider as asked.
   every engine call). An embedder can choose it beforehand (FFI
   `CallToken.id()`, Rust `CallId`), to log beside the call; calls made
   without one (the CLI's, the engine's own) take the next.
-- `parent`, only for a claim's call (or the prefetch) in a `verify_batch`
+- `parent`, only for a claim's call (or the prefetch, or the notices'
+  lookup) in a `verify_batch`
   of more than one claim: the batch's id. A batch has no event of its
   own: its id is the caller's (the token's; for MCP, the `tool` event's
   `call`), else a new one, seen only as its parts' `parent`. A batch of

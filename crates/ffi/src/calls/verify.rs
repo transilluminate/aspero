@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use aspero_engine::Engine;
+use aspero_engine::{self as engine, Engine};
 use aspero_json::InputClaim;
 use futures::StreamExt;
 
@@ -49,10 +49,13 @@ impl Aspero {
         self.run(
             async move {
                 let mut results: Vec<Option<Verification>> = vec![None; claims.len()];
-                let usage = verify_all(&engine, claims, full, progress, |v| {
-                    let i = v.index as usize;
-                    results[i] = Some(v);
-                })
+                let usage = verify_all(
+                    &engine,
+                    claims,
+                    full,
+                    progress,
+                    Deliver::Collect(&mut results),
+                )
                 .await;
                 Verifications {
                     results: results.into_iter().flatten().collect(),
@@ -79,7 +82,7 @@ impl Aspero {
         let engine = self.engine(patience);
         self.run(
             async move {
-                verify_all(&engine, claims, full, progress, |v| listener.on_result(v)).await
+                verify_all(&engine, claims, full, progress, Deliver::Each(&*listener)).await
             },
             cancel,
         )
@@ -87,23 +90,36 @@ impl Aspero {
     }
 }
 
-/// Verifies every claim, handing each result to `each` as it finishes:
-/// unreadable claims first, then the rest as they complete. `progress`
-/// hears what each valid claim reads as first, then its sources and
-/// candidates while it's verified.
+/// Where [`verify_all`]'s results go.
+enum Deliver<'a> {
+    /// Each to the listener as it finishes, then the late notices.
+    Each(&'a dyn VerifyListener),
+    /// Each into its claim's slot, the late notices taken in.
+    Collect(&'a mut Vec<Option<Verification>>),
+}
+
+/// Verifies every claim, delivering each result as it finishes:
+/// unreadable claims first, then the rest as they complete, then the best
+/// matches' notices asked for together. `progress` hears what each valid
+/// claim reads as first, then its sources and candidates while it's
+/// verified.
 async fn verify_all(
     engine: &Engine,
     claims: Vec<ClaimRecord>,
     full: bool,
     progress: Option<Arc<dyn VerifyProgress>>,
-    mut each: impl FnMut(Verification),
+    mut deliver: Deliver<'_>,
 ) -> Vec<ProviderUsage> {
     let claims: Arc<Vec<InputClaim>> =
         Arc::new(claims.into_iter().map(ClaimRecord::into_input).collect());
     let (positions, valid) = InputClaim::valid(&claims);
     for (i, claim) in claims.iter().enumerate() {
         if let Err(e) = &claim.claim {
-            each(Verification::invalid(i, claim, e));
+            let v = Verification::invalid(i, claim, e);
+            match &mut deliver {
+                Deliver::Each(listener) => listener.on_result(v),
+                Deliver::Collect(results) => results[i] = Some(v),
+            }
         }
     }
     let relay = progress.map(|to| {
@@ -119,9 +135,42 @@ async fn verify_all(
         Arc::new(relay) as Arc<dyn aspero_engine::Progress>
     });
     let mut verified = engine.verify_batch_with(&valid, aspero_engine::SEARCH_LIMIT, relay);
+    // Collected, kept as the engine's until their notices are in.
+    let mut kept: Vec<Option<engine::Verification>> = Vec::new();
     while let Some((k, v)) = verified.next().await {
         let i = positions[k];
-        each(Verification::new(i, &claims[i], &v, full));
+        match &mut deliver {
+            Deliver::Each(listener) => {
+                listener.on_result(Verification::new(i, &claims[i], &v, full));
+            }
+            Deliver::Collect(_) => {
+                kept.resize_with(kept.len().max(k + 1), || None);
+                kept[k] = Some(v);
+            }
+        }
+    }
+    for late in verified.late_notices().await {
+        let i = positions[late.index];
+        match &mut deliver {
+            Deliver::Each(listener) => listener.on_notices(
+                records::count(i),
+                late.notices.iter().map(records::Notice::from).collect(),
+                late.errors.iter().map(records::Failure::from).collect(),
+            ),
+            Deliver::Collect(_) => {
+                if let Some(Some(v)) = kept.get_mut(late.index) {
+                    v.take_late_notices(&late);
+                }
+            }
+        }
+    }
+    if let Deliver::Collect(results) = deliver {
+        for (k, v) in kept.into_iter().enumerate() {
+            if let Some(v) = v {
+                let i = positions[k];
+                results[i] = Some(Verification::new(i, &claims[i], &v, full));
+            }
+        }
     }
     records::usage(verified.usage())
 }

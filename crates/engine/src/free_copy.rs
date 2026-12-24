@@ -104,8 +104,12 @@ impl Engine {
         let records: Vec<&SourceRecord> = found.iter().map(|(_, r)| *r).collect();
         let indices: Vec<usize> = found.iter().map(|(i, _)| *i).collect();
         let copies = self.free_copies_of(&records, &mut report.usage).await;
-        for (i, (open_access, _)) in indices.into_iter().zip(copies) {
-            if let Some(record) = report.results[i].record.as_mut() {
+        for (i, (open_access, attempt)) in indices.into_iter().zip(copies) {
+            let result = &mut report.results[i];
+            if let Some(attempt) = &attempt {
+                result.note_failed(attempt);
+            }
+            if let Some(record) = result.record.as_mut() {
                 record.work.open_access = open_access;
             }
         }

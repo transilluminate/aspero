@@ -214,7 +214,9 @@ impl Engine {
                 );
                 if let [last] = out[..] {
                     provisional = None;
-                    let v = self.judged(given, acc.so_far()).await;
+                    let v = self
+                        .judged(given, acc.so_far(), super::Notices::Later)
+                        .await;
                     crate::progress::provisional(&v, std::slice::from_ref(last));
                 }
             }

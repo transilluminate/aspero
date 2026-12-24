@@ -97,6 +97,8 @@ pub fn item(input: &str, result: &LookupResult, full: bool) -> Value {
             .collect();
         item["attempts"] = json!(attempts);
     }
+    // Failures filling in the record found: what it lacks may be there.
+    crate::set_errors(&mut item, &result.errors);
     item
 }
 
@@ -156,6 +158,7 @@ mod tests {
                     served: Served::Live,
                 })
                 .collect(),
+            errors: Vec::new(),
         }
     }
 

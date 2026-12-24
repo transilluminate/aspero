@@ -32,17 +32,23 @@ pub async fn run(
         }
         None => read_stdin()?,
     };
-    let Some(found) = engine
+    let report = engine
         .identify(&page, title.as_deref(), title_hint.as_deref())
-        .await
-        .identified
-    else {
+        .await;
+    let Some(found) = report.identified else {
         match out.format {
             Format::Text | Format::Table => {
                 let verdict = term::paint("NOT IDENTIFIED", Paint::Strong(Level::Warning));
                 println!("{verdict}\n  nothing on the page is sure enough");
+                for e in &report.errors {
+                    println!("  {} {e}", term::paint("warning:", Paint::Warning));
+                }
             }
-            _ => print(&json!({"identified": false})),
+            _ => {
+                let mut item = json!({"identified": false});
+                aspero_json::set_errors(&mut item, &report.errors);
+                print(&item);
+            }
         }
         return Ok(Exit::NotFound);
     };

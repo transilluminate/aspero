@@ -66,11 +66,19 @@ mod resolve {
                 query.fields = FieldSet::DEFAULT;
                 query.page = PageReq::first(ROWS);
                 let provider = provider.clone();
-                async move { self.search(Some(provider.as_str()), &query).await.ok() }
+                async move { self.search(Some(provider.as_str()), &query).await }
             });
             let answers = futures::future::join_all(searches).await;
             for ((i, c), answer) in cited.into_iter().zip(answers) {
-                let Some(answer) = answer else { continue };
+                let answer = match answer {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        if let Some(result) = report.results.get_mut(i) {
+                            crate::push_new(&mut result.errors, error);
+                        }
+                        continue;
+                    }
+                };
                 if let Some(u) = answer.usage {
                     add_usage(&mut report.usage, &answer.provider, u);
                 }

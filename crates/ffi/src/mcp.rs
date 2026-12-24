@@ -4,6 +4,7 @@
 //! cache) and the app's own tools, through [`McpHost`], to agents holding
 //! the app's bearer keys. See `aspero_mcp::http`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -11,6 +12,10 @@ use aspero_mcp::http::{self, HttpConfig, HttpServer, Ledger, MemoryLedger, Start
 use aspero_mcp::{Caller, ToolErrorKind, Tools};
 
 use crate::Aspero;
+
+mod prompts;
+
+pub use prompts::{HostPrompt, HostPromptArgument, HostPromptMessage, HostPromptRole};
 
 /// A tool the app serves.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -275,6 +280,24 @@ pub trait McpHost: Send + Sync {
     /// After every tool call, the engine's or the app's, success or
     /// error: on a background thread, in order. Return quickly.
     fn activity(&self, activity: McpActivity);
+
+    /// The app's prompts: asked at start and on `hostPromptsChanged()`.
+    /// Empty: the server declares no prompts.
+    fn prompts(&self) -> Vec<HostPrompt>;
+
+    /// The prompt `name`'s messages for `caller`, with `arguments`. Asked
+    /// only once the name is the app's, the key holds its scope, every
+    /// required argument is given and none it doesn't take. At most 65,536
+    /// bytes of text together (UTF-8): longer, and the agent gets an error,
+    /// never a cut prompt. `invalidArguments` and `notFound` are the
+    /// agent's doing; `refused` and `failed` the app's. Abandoned after 30
+    /// seconds, when the agent gets an error.
+    async fn prompt(
+        &self,
+        name: String,
+        arguments: HashMap<String, String>,
+        caller: McpCaller,
+    ) -> Result<Vec<HostPromptMessage>, HostToolError>;
 }
 
 /// What the app already holds (a reference manager's library), so the
@@ -384,6 +407,9 @@ pub enum McpError {
     /// An app tool is named like an engine tool, or like another app tool.
     #[error("two tools are named {name:?}")]
     ToolNameClash { name: String },
+    /// Two app prompts are named alike.
+    #[error("two prompts are named {name:?}")]
+    PromptNameClash { name: String },
     /// A key's hash, a budget, a key's or tool's scope is malformed, or
     /// the server couldn't start.
     #[error("could not set up the MCP server: {message}")]
@@ -395,11 +421,22 @@ impl From<StartError> for McpError {
         match e {
             StartError::PortInUse { port } => McpError::PortInUse { port },
             StartError::ToolNameClash { name } => McpError::ToolNameClash { name },
+            StartError::PromptNameClash { name } => McpError::PromptNameClash { name },
             StartError::Setup(message) => McpError::Setup { message },
             other => McpError::Setup {
                 message: other.to_string(),
             },
         }
+    }
+}
+
+/// The app's error as the server's.
+fn host_error(e: HostToolError) -> http::HostError {
+    match e {
+        HostToolError::InvalidArguments { message } => http::HostError::InvalidArguments(message),
+        HostToolError::NotFound { message } => http::HostError::NotFound(message),
+        HostToolError::Refused { message } => http::HostError::Refused(message),
+        HostToolError::Failed { message } => http::HostError::Failed(message),
     }
 }
 
@@ -458,14 +495,33 @@ impl http::Host for ForeignHost {
         };
         match host.call(name, arguments, caller.into()).await {
             Ok(r) => Ok(r.into()),
-            Err(e) => Err(match e {
-                HostToolError::InvalidArguments { message } => {
-                    http::HostError::InvalidArguments(message)
-                }
-                HostToolError::NotFound { message } => http::HostError::NotFound(message),
-                HostToolError::Refused { message } => http::HostError::Refused(message),
-                HostToolError::Failed { message } => http::HostError::Failed(message),
-            }),
+            Err(e) => Err(host_error(e)),
+        }
+    }
+
+    fn prompts(&self) -> Vec<http::HostPrompt> {
+        let Some(host) = &self.host else {
+            return Vec::new();
+        };
+        host.prompts().into_iter().map(Into::into).collect()
+    }
+
+    async fn prompt(
+        &self,
+        name: String,
+        arguments: BTreeMap<String, String>,
+        caller: Caller,
+    ) -> Result<Vec<http::HostPromptMessage>, http::HostError> {
+        // Only listed prompts are got, and only a host lists any.
+        let Some(host) = &self.host else {
+            return Err(http::HostError::NotFound(format!(
+                "no prompt named {name:?}"
+            )));
+        };
+        let arguments = arguments.into_iter().collect();
+        match host.prompt(name, arguments, caller.into()).await {
+            Ok(messages) => Ok(messages.into_iter().map(Into::into).collect()),
+            Err(e) => Err(host_error(e)),
         }
     }
 
@@ -545,7 +601,8 @@ impl McpServer {
     /// Replaces the keys at once. Sessions of a key that's gone, or whose
     /// hash changed, end: their next request is refused (401). Sessions of
     /// a key whose scopes changed (same id, same hash) are told their tools
-    /// changed (`notifications/tools/list_changed`). A key whose hash isn't
+    /// changed (`notifications/tools/list_changed`), and their prompts too
+    /// when the app has some. A key whose hash isn't
     /// 64 hex digits, or that holds a malformed scope, is left out. Returns
     /// without waiting on any agent.
     pub fn set_keys(&self, keys: Vec<McpKey>) {
@@ -559,6 +616,16 @@ impl McpServer {
     /// isn't a JSON object) throws, keeping the tools it had.
     pub fn host_tools_changed(&self) -> Result<(), McpError> {
         Ok(self.inner.host_tools_changed()?)
+    }
+
+    /// Asks the host for its prompts again, and tells every open session
+    /// its prompts changed (`notifications/prompts/list_changed`), without
+    /// waiting on any agent. On a clash (or a malformed scope, or an
+    /// argument without a name or named twice) throws, keeping the prompts
+    /// it had. A session opened while the app had no prompts isn't told:
+    /// its agent sees them in its next session.
+    pub fn host_prompts_changed(&self) -> Result<(), McpError> {
+        Ok(self.inner.host_prompts_changed()?)
     }
 
     pub fn port(&self) -> u16 {

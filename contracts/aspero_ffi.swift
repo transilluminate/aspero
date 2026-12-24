@@ -2096,6 +2096,23 @@ public protocol McpHost: AnyObject, Sendable {
      */
     func activity(activity: McpActivity) 
     
+    /**
+     * The app's prompts: asked at start and on `hostPromptsChanged()`.
+     * Empty: the server declares no prompts.
+     */
+    func prompts()  -> [HostPrompt]
+    
+    /**
+     * The prompt `name`'s messages for `caller`, with `arguments`. Asked
+     * only once the name is the app's, the key holds its scope, every
+     * required argument is given and none it doesn't take. At most 65,536
+     * bytes of text together (UTF-8): longer, and the agent gets an error,
+     * never a cut prompt. `invalidArguments` and `notFound` are the
+     * agent's doing; `refused` and `failed` the app's. Abandoned after 30
+     * seconds, when the agent gets an error.
+     */
+    func prompt(name: String, arguments: [String: String], caller: McpCaller) async throws  -> [HostPromptMessage]
+    
 }
 /**
  * The app, to the MCP server: its tools, and what agents did.
@@ -2216,6 +2233,44 @@ open func activity(activity: McpActivity)  {try! rustCall() {
         FfiConverterTypeMcpActivity_lower(activity),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * The app's prompts: asked at start and on `hostPromptsChanged()`.
+     * Empty: the server declares no prompts.
+     */
+open func prompts() -> [HostPrompt]  {
+    return try!  FfiConverterSequenceTypeHostPrompt.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_mcphost_prompts(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The prompt `name`'s messages for `caller`, with `arguments`. Asked
+     * only once the name is the app's, the key holds its scope, every
+     * required argument is given and none it doesn't take. At most 65,536
+     * bytes of text together (UTF-8): longer, and the agent gets an error,
+     * never a cut prompt. `invalidArguments` and `notFound` are the
+     * agent's doing; `refused` and `failed` the app's. Abandoned after 30
+     * seconds, when the agent gets an error.
+     */
+open func prompt(name: String, arguments: [String: String], caller: McpCaller)async throws  -> [HostPromptMessage]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aspero_ffi_fn_method_mcphost_prompt(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(arguments),FfiConverterTypeMcpCaller_lower(caller)
+                )
+            },
+            pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeHostPromptMessage.lift,
+            errorHandler: FfiConverterTypeHostToolError_lift
+        )
 }
     
 
@@ -2362,6 +2417,75 @@ fileprivate struct UniffiCallbackInterfaceMcpHost {
                 makeCall: makeCall,
                 writeReturn: writeReturn
             )
+        },
+        prompts: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> [HostPrompt] in
+                guard let uniffiObj = try? FfiConverterTypeMcpHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.prompts(
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceTypeHostPrompt.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        prompt: { (
+            uniffiHandle: UInt64,
+            name: RustBuffer,
+            arguments: RustBuffer,
+            caller: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> [HostPromptMessage] in
+                guard let uniffiObj = try? FfiConverterTypeMcpHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.prompt(
+                     name: try FfiConverterString.lift(name),
+                     arguments: try FfiConverterDictionaryStringString.lift(arguments),
+                     caller: try FfiConverterTypeMcpCaller_lift(caller)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: [HostPromptMessage]) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterSequenceTypeHostPromptMessage.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeHostToolError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
         }
     )
 
@@ -2451,6 +2575,16 @@ public func FfiConverterTypeMcpHost_lower(_ value: McpHost) -> UInt64 {
 public protocol McpServerProtocol: AnyObject, Sendable {
     
     /**
+     * Asks the host for its prompts again, and tells every open session
+     * its prompts changed (`notifications/prompts/list_changed`), without
+     * waiting on any agent. On a clash (or a malformed scope, or an
+     * argument without a name or named twice) throws, keeping the prompts
+     * it had. A session opened while the app had no prompts isn't told:
+     * its agent sees them in its next session.
+     */
+    func hostPromptsChanged() throws 
+    
+    /**
      * Asks the host for its tools again, and tells every open session its
      * tools changed (`notifications/tools/list_changed`), without waiting
      * on any agent. On a clash (or a malformed scope, or a schema that
@@ -2464,7 +2598,8 @@ public protocol McpServerProtocol: AnyObject, Sendable {
      * Replaces the keys at once. Sessions of a key that's gone, or whose
      * hash changed, end: their next request is refused (401). Sessions of
      * a key whose scopes changed (same id, same hash) are told their tools
-     * changed (`notifications/tools/list_changed`). A key whose hash isn't
+     * changed (`notifications/tools/list_changed`), and their prompts too
+     * when the app has some. A key whose hash isn't
      * 64 hex digits, or that holds a malformed scope, is left out. Returns
      * without waiting on any agent.
      */
@@ -2565,6 +2700,22 @@ public static func start(aspero: Aspero, config: McpServerConfig, host: McpHost?
 
     
     /**
+     * Asks the host for its prompts again, and tells every open session
+     * its prompts changed (`notifications/prompts/list_changed`), without
+     * waiting on any agent. On a clash (or a malformed scope, or an
+     * argument without a name or named twice) throws, keeping the prompts
+     * it had. A session opened while the app had no prompts isn't told:
+     * its agent sees them in its next session.
+     */
+open func hostPromptsChanged()throws   {try rustCallWithError(FfiConverterTypeMcpError_lift) {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_mcpserver_host_prompts_changed(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Asks the host for its tools again, and tells every open session its
      * tools changed (`notifications/tools/list_changed`), without waiting
      * on any agent. On a clash (or a malformed scope, or a schema that
@@ -2591,7 +2742,8 @@ open func port() -> UInt16  {
      * Replaces the keys at once. Sessions of a key that's gone, or whose
      * hash changed, end: their next request is refused (401). Sessions of
      * a key whose scopes changed (same id, same hash) are told their tools
-     * changed (`notifications/tools/list_changed`). A key whose hash isn't
+     * changed (`notifications/tools/list_changed`), and their prompts too
+     * when the app has some. A key whose hash isn't
      * 64 hex digits, or that holds a malformed scope, is left out. Returns
      * without waiting on any agent.
      */
@@ -5635,6 +5787,222 @@ public func FfiConverterTypeFreeCopy_lift(_ buf: RustBuffer) throws -> FreeCopy 
 #endif
 public func FfiConverterTypeFreeCopy_lower(_ value: FreeCopy) -> RustBuffer {
     return FfiConverterTypeFreeCopy.lower(value)
+}
+
+
+/**
+ * A prompt the app serves: a workflow (which tools, in what order, where
+ * to stop for the person) a client shows as a command.
+ */
+public struct HostPrompt: Equatable, Hashable {
+    /**
+     * Unique among the app's prompts. Prompts are a namespace of their
+     * own: a prompt may share a tool's name.
+     */
+    public var name: String
+    public var title: String
+    public var description: String
+    /**
+     * What the client asks the person for, in order; names unique.
+     */
+    public var arguments: [HostPromptArgument]
+    /**
+     * What a key needs to list and get it, by the rules of `HostTool`'s
+     * `scope`.
+     */
+    public var scope: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Unique among the app's prompts. Prompts are a namespace of their
+         * own: a prompt may share a tool's name.
+         */name: String, title: String, description: String, 
+        /**
+         * What the client asks the person for, in order; names unique.
+         */arguments: [HostPromptArgument] = [], 
+        /**
+         * What a key needs to list and get it, by the rules of `HostTool`'s
+         * `scope`.
+         */scope: String) {
+        self.name = name
+        self.title = title
+        self.description = description
+        self.arguments = arguments
+        self.scope = scope
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HostPrompt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostPrompt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostPrompt {
+        return
+            try HostPrompt(
+                name: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                arguments: FfiConverterSequenceTypeHostPromptArgument.read(from: &buf), 
+                scope: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HostPrompt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterSequenceTypeHostPromptArgument.write(value.arguments, into: &buf)
+        FfiConverterString.write(value.scope, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPrompt_lift(_ buf: RustBuffer) throws -> HostPrompt {
+    return try FfiConverterTypeHostPrompt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPrompt_lower(_ value: HostPrompt) -> RustBuffer {
+    return FfiConverterTypeHostPrompt.lower(value)
+}
+
+
+/**
+ * One of a prompt's arguments: a string the client asks the person for.
+ */
+public struct HostPromptArgument: Equatable, Hashable {
+    public var name: String
+    public var description: String
+    /**
+     * A get without it is refused before the app is asked.
+     */
+    public var required: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, description: String = "", 
+        /**
+         * A get without it is refused before the app is asked.
+         */required: Bool = false) {
+        self.name = name
+        self.description = description
+        self.required = required
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HostPromptArgument: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostPromptArgument: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostPromptArgument {
+        return
+            try HostPromptArgument(
+                name: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                required: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HostPromptArgument, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterBool.write(value.required, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptArgument_lift(_ buf: RustBuffer) throws -> HostPromptArgument {
+    return try FfiConverterTypeHostPromptArgument.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptArgument_lower(_ value: HostPromptArgument) -> RustBuffer {
+    return FfiConverterTypeHostPromptArgument.lower(value)
+}
+
+
+/**
+ * One message of a prompt: plain text.
+ */
+public struct HostPromptMessage: Equatable, Hashable {
+    public var role: HostPromptRole
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(role: HostPromptRole, text: String) {
+        self.role = role
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HostPromptMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostPromptMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostPromptMessage {
+        return
+            try HostPromptMessage(
+                role: FfiConverterTypeHostPromptRole.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HostPromptMessage, into buf: inout [UInt8]) {
+        FfiConverterTypeHostPromptRole.write(value.role, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptMessage_lift(_ buf: RustBuffer) throws -> HostPromptMessage {
+    return try FfiConverterTypeHostPromptMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptMessage_lower(_ value: HostPromptMessage) -> RustBuffer {
+    return FfiConverterTypeHostPromptMessage.lower(value)
 }
 
 
@@ -11755,6 +12123,75 @@ public func FfiConverterTypeHostImageType_lower(_ value: HostImageType) -> RustB
 
 
 /**
+ * Who says a prompt's message.
+ */
+
+public enum HostPromptRole: Equatable, Hashable {
+    
+    case user
+    case assistant
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HostPromptRole: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostPromptRole: FfiConverterRustBuffer {
+    typealias SwiftType = HostPromptRole
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostPromptRole {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .user
+        
+        case 2: return .assistant
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: HostPromptRole, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .user:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .assistant:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptRole_lift(_ buf: RustBuffer) throws -> HostPromptRole {
+    return try FfiConverterTypeHostPromptRole.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostPromptRole_lower(_ value: HostPromptRole) -> RustBuffer {
+    return FfiConverterTypeHostPromptRole.lower(value)
+}
+
+
+
+/**
  * Why a tool failed: the agent reads the message.
  */
 public 
@@ -12322,6 +12759,11 @@ enum McpError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case ToolNameClash(name: String
     )
     /**
+     * Two app prompts are named alike.
+     */
+    case PromptNameClash(name: String
+    )
+    /**
      * A key's hash, a budget, a key's or tool's scope is malformed, or
      * the server couldn't start.
      */
@@ -12362,7 +12804,10 @@ public struct FfiConverterTypeMcpError: FfiConverterRustBuffer {
         case 2: return .ToolNameClash(
             name: try FfiConverterString.read(from: &buf)
             )
-        case 3: return .Setup(
+        case 3: return .PromptNameClash(
+            name: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .Setup(
             message: try FfiConverterString.read(from: &buf)
             )
 
@@ -12387,8 +12832,13 @@ public struct FfiConverterTypeMcpError: FfiConverterRustBuffer {
             FfiConverterString.write(name, into: &buf)
             
         
-        case let .Setup(message):
+        case let .PromptNameClash(name):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(name, into: &buf)
+            
+        
+        case let .Setup(message):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -16152,6 +16602,81 @@ fileprivate struct FfiConverterSequenceTypeFailure: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeHostPrompt: FfiConverterRustBuffer {
+    typealias SwiftType = [HostPrompt]
+
+    public static func write(_ value: [HostPrompt], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHostPrompt.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HostPrompt] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HostPrompt]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHostPrompt.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHostPromptArgument: FfiConverterRustBuffer {
+    typealias SwiftType = [HostPromptArgument]
+
+    public static func write(_ value: [HostPromptArgument], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHostPromptArgument.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HostPromptArgument] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HostPromptArgument]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHostPromptArgument.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHostPromptMessage: FfiConverterRustBuffer {
+    typealias SwiftType = [HostPromptMessage]
+
+    public static func write(_ value: [HostPromptMessage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHostPromptMessage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HostPromptMessage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HostPromptMessage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHostPromptMessage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeHostTool: FfiConverterRustBuffer {
     typealias SwiftType = [HostTool]
 
@@ -17295,13 +17820,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_mcphost_activity() != 57160) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aspero_ffi_checksum_method_mcphost_prompts() != 33302) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_mcphost_prompt() != 8416) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_mcpserver_host_prompts_changed() != 60995) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aspero_ffi_checksum_method_mcpserver_host_tools_changed() != 14329) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpserver_port() != 49485) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_mcpserver_set_keys() != 9106) {
+    if (uniffi_aspero_ffi_checksum_method_mcpserver_set_keys() != 51938) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpserver_status() != 43475) {

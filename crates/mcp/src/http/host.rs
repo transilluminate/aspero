@@ -1,6 +1,7 @@
 //! Tools the embedding app provides: its [`Host`], the tools it declares,
 //! and what it's told after each call.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -8,6 +9,7 @@ use rmcp::model::{ContentBlock, Tool, ToolAnnotations};
 use serde_json::{Map, Value};
 
 use super::StartError;
+use super::prompts::{HostPrompt, HostPromptMessage};
 use crate::{Caller, ToolErrorKind, scope};
 
 /// A tool the app serves, as it declares it.
@@ -289,6 +291,28 @@ pub trait Host: Send + Sync {
     async fn held(&self, works: Vec<Vec<String>>) -> Option<Vec<bool>> {
         let _ = works;
         None
+    }
+
+    /// The app's prompts: asked at start and when the app says they
+    /// changed. None, unless the app overrides it: the server then
+    /// declares no `prompts`.
+    fn prompts(&self) -> Vec<HostPrompt> {
+        Vec::new()
+    }
+
+    /// The prompt `name`'s messages for `caller`, whose key has its scope,
+    /// with `arguments` (every required one given, none it doesn't take).
+    /// Abandoned after the server's host timeout. Within
+    /// [`MAX_PROMPT_BYTES`](super::MAX_PROMPT_BYTES) together, or the get
+    /// fails.
+    async fn prompt(
+        &self,
+        name: String,
+        arguments: BTreeMap<String, String>,
+        caller: Caller,
+    ) -> Result<Vec<HostPromptMessage>, HostError> {
+        let _ = (arguments, caller);
+        Err(HostError::NotFound(format!("no prompt named {name:?}")))
     }
 }
 

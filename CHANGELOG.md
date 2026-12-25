@@ -3,6 +3,20 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.53.5
+
+Fixed:
+
+- The macOS static library exported all it's built from, its SQLite
+  included, and an app using SQLite itself was given that one, all but the
+  few functions it lacks, with nothing to say so. It exports UniFFI's
+  functions now, and AWS-LC's versioned names: an app gets the system's
+  SQLite, and must link it if it relied on this one. The download is
+  16 MB, from 26 (#323).
+- The bundled SQLite counted its memory in use, taking one lock for every
+  allocation. It's built without (`LIBSQLITE3_FLAGS`), except by `cargo
+  install`, or a crate that depends on aspero's.
+
 ## 0.53.4
 
 Fixed:

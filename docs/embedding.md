@@ -17,6 +17,9 @@ the contract files an app can pin: `aspero_ffi.swift`, `tools.json`,
 The FFI's `dependencies()` and `thirdPartyNotices()` give an app the same
 licence information as `aspero licences`.
 
+The library has a SQLite of its own, which an app can't see: one using
+SQLite links the system's (`-lsqlite3`, or as GRDB does).
+
 **Swift 6.** The bindings UniFFI 0.32 generates (`aspero_ffi.swift`)
 don't yet compile in Swift 6 language mode: its support for async foreign
 traits (`McpHost`, `McpHoldings`) passes non-`Sendable` closures to a

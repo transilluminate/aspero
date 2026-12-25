@@ -768,9 +768,12 @@ passes everything in (contact, keys, cache directory); nothing comes from
 the environment. Cancellation is an explicit `CallToken`: UniFFI's Swift
 bindings (0.32) don't pass a `Task`'s cancellation to Rust. `just
 xcframework` builds the static `AsperoFFI.xcframework` and Swift
-bindings, attached to each release. Not on crates.io. Third-party notices
-ship inside it and the CLI (`crates/notices-gen`; run `just notices`
-after a version bump or dependency change).
+bindings, attached to each release. The library exports what UniFFI's
+header declares and nothing else but AWS-LC's versioned names
+(`scripts/hide-symbols.sh`, which fails otherwise): exporting its SQLite
+gave it to an app using the system's (#323). Not on crates.io.
+Third-party notices ship inside it and the CLI (`crates/notices-gen`; run
+`just notices` after a version bump or dependency change).
 
 **Words.** Names here that an app might say otherwise, or that mean two
 things. None is renamed: each is a contract to Swift callers.

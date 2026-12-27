@@ -3,6 +3,20 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.54.1
+
+Fixed:
+
+- Crossref refused much of a long reference list ("rate limited") while
+  its searches were slow, and a reference could come back `unverifiable`
+  for it. It limits requests in flight, counting its searches and its
+  single-work lookups together, and 0.52.1 had begun sending more of the
+  lookups beside the searches. Each refusal now lowers how many requests
+  aspero has in flight there and holds the next back a moment; answers
+  raise it again. Live, on 120 references from published papers, refusals
+  fell from 130 to 30 and references left unchecked by a rate limit from 2
+  to none.
+
 ## 0.54.0
 
 Added:

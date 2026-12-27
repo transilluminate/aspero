@@ -19,13 +19,15 @@
 //!   ISBN, …;
 //! - filters: `years` (`{"from": 2017, "to": 2020}`, either optional, or a
 //!   year), `type` (a CSL type), `open_access` (a boolean), `language` (ISO
-//!   639-1), and `not_retracted` and `has_abstract` (`true`);
+//!   639-1), `study_kind` (`review`, `systematic_review`, `meta_analysis`,
+//!   `trial` or `randomised_trial`), and `not_retracted` and `has_abstract`
+//!   (`true`);
 //! - relations: `cites` (works citing it) and `cited_by` (works it cites),
 //!   any identifier.
 //!
 //! [`QueryTree`] is the same form as a serde type, for typed arguments.
 
-use aspero_core::{FilterValue, QueryNode, Relation, TermField, WorkType, YearRange};
+use aspero_core::{FilterValue, QueryNode, Relation, StudyKind, TermField, WorkType, YearRange};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
@@ -69,6 +71,7 @@ const KEYS: &[&str] = &[
     "language",
     "not_retracted",
     "has_abstract",
+    "study_kind",
     "cites",
     "cited_by",
 ];
@@ -127,6 +130,7 @@ pub fn parse_query(value: &Value) -> Result<QueryNode, String> {
         "language" => QueryNode::filter(FilterValue::Language(string(key, value)?.to_owned())),
         "not_retracted" => flag(FilterValue::NotRetracted)?,
         "has_abstract" => flag(FilterValue::HasAbstract)?,
+        "study_kind" => QueryNode::filter(FilterValue::StudyKind(study_kind(string(key, value)?)?)),
         "cites" => QueryNode::relation(Relation::Cites, string(key, value)?),
         "cited_by" => QueryNode::relation(Relation::CitedBy, string(key, value)?),
         other => {
@@ -170,6 +174,7 @@ pub fn query_json(node: &QueryNode) -> Value {
             FilterValue::Language(code) => one("language", json!(code)),
             FilterValue::NotRetracted => one("not_retracted", json!(true)),
             FilterValue::HasAbstract => one("has_abstract", json!(true)),
+            FilterValue::StudyKind(kind) => one("study_kind", json!(kind)),
             _ => one("unknown", Value::Null),
         },
         QueryNode::Relation(r) => one(r.relation.as_str(), json!(r.id)),
@@ -266,6 +271,12 @@ impl schemars::JsonSchema for QueryTree {
                 "only works with an abstract",
             ),
             one(
+                "study_kind",
+                json!({"enum": StudyKind::ALL}),
+                "reviews or trials of a kind, the particular kinds within the broad (OpenAlex: \
+                 review only)",
+            ),
+            one(
                 "cites",
                 text.clone(),
                 "works citing this work, named by any identifier (DOI, PMID, arXiv, …)",
@@ -309,6 +320,16 @@ fn field_key(field: TermField) -> &'static str {
         // A field this crate doesn't know yet: never another's key.
         _ => "unknown",
     }
+}
+
+fn study_kind(name: &str) -> Result<StudyKind, String> {
+    StudyKind::parse(name).ok_or_else(|| {
+        let names: Vec<&str> = StudyKind::ALL.iter().map(|k| k.as_str()).collect();
+        format!(
+            "{name:?} is not a kind of study aspero knows ({})",
+            names.join(", ")
+        )
+    })
 }
 
 fn string<'a>(key: &str, value: &'a Value) -> Result<&'a str, String> {
@@ -356,6 +377,7 @@ mod tests {
             {"none": [{"author_id": "0000-0002-1825-0097"}, {"not_retracted": true}]},
             {"years": {"from": 2020}}, {"years": 2019}, {"type": "article-journal"},
             {"open_access": false}, {"language": "en"}, {"has_abstract": true},
+            {"study_kind": "Randomized trial"},
             {"cites": "10.1038/nature14539"}, {"cited_by": "W1"},
             {"any": [{"id": "10.1038/nature14539"}, {"identifier": "pmid:1"}]}
         ]}"#;
@@ -363,16 +385,20 @@ mod tests {
         let QueryNode::All(nodes) = &tree else {
             panic!("{tree:?}")
         };
-        assert_eq!(nodes.len(), 12);
+        assert_eq!(nodes.len(), 13);
         assert_eq!(
-            nodes[11],
+            query_json(&nodes[9]).to_string(),
+            r#"{"study_kind":"randomised_trial"}"#
+        );
+        assert_eq!(
+            nodes[12],
             QueryNode::Any(vec![
                 QueryNode::term(TermField::Identifier, "10.1038/nature14539"),
                 QueryNode::term(TermField::Identifier, "pmid:1"),
             ])
         );
         assert_eq!(
-            query_json(&nodes[11]).to_string(),
+            query_json(&nodes[12]).to_string(),
             r#"{"any":[{"id":"10.1038/nature14539"},{"id":"pmid:1"}]}"#
         );
         assert_eq!(
@@ -432,6 +458,7 @@ mod tests {
             "years" => json!({"from": 2020}),
             "open_access" | "not_retracted" | "has_abstract" => json!(true),
             "language" => json!("en"),
+            "study_kind" => json!("review"),
             _ => json!("10.1038/nature14539"),
         };
         for key in keys {
@@ -462,6 +489,11 @@ mod tests {
         assert_eq!(
             err(r#"{"years": {"since": 2000}}"#),
             "\"years\" takes from and to, not \"since\""
+        );
+        assert_eq!(
+            err(r#"{"study_kind": "cohort"}"#),
+            "\"cohort\" is not a kind of study aspero knows (meta_analysis, \
+             systematic_review, review, randomised_trial, trial)"
         );
         assert_eq!(err(r#"["x"]"#), "a query node is an object, not [\"x\"]");
     }

@@ -3,6 +3,26 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.54.0
+
+Added:
+
+- Searches narrowed to reviews or to trials: `study_kind` in a query tree,
+  as `review`, `systematic_review`, `meta_analysis`, `trial` or
+  `randomised_trial` (Swift: `SearchFilterValue.studyKind(kind:)`, and
+  `studyKind` in a source's filters). Europe PMC takes all five, OpenAlex
+  `review` alone, saying why for the rest (#326).
+- Works say which they are: `study_kinds` in the JSON (`Work.studyKinds`),
+  each kind with the broader one, from Europe PMC's publication types and
+  OpenAlex's. None means no source said so. Records cached before this
+  have none until fetched again.
+
+Changed:
+
+- Rust: `FilterValue` and `Filter` have `StudyKind`, and `Work` has
+  `study_kinds`. Swift: `Work` has `studyKinds`, and `SearchFilter` and
+  `SearchFilterValue` a case each.
+
 ## 0.53.5
 
 Fixed:

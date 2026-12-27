@@ -301,6 +301,25 @@
               },
               {
                 "additionalProperties": false,
+                "description": "reviews or trials of a kind, the particular kinds within the broad (OpenAlex: review only)",
+                "properties": {
+                  "study_kind": {
+                    "enum": [
+                      "meta_analysis",
+                      "systematic_review",
+                      "review",
+                      "randomised_trial",
+                      "trial"
+                    ]
+                  }
+                },
+                "required": [
+                  "study_kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
                 "description": "works citing this work, named by any identifier (DOI, PMID, arXiv, …)",
                 "properties": {
                   "cites": {
@@ -415,7 +434,7 @@
                   "type": "number"
                 },
                 "work": {
-                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                   "required": [
                     "source",
                     "ids"
@@ -647,7 +666,7 @@
                   "type": "string"
                 },
                 "work": {
-                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                   "required": [
                     "source",
                     "ids"
@@ -859,7 +878,7 @@
                       "type": "array"
                     },
                     "work": {
-                      "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                      "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                       "required": [
                         "source",
                         "ids"
@@ -1021,7 +1040,7 @@
                 "type": "array"
               },
               "work": {
-                "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors [{name, orcid}], authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                 "required": [
                   "source",
                   "ids"
@@ -1221,7 +1240,7 @@
                   "type": "number"
                 },
                 "work": {
-                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                   "required": [
                     "source",
                     "ids"
@@ -1386,7 +1405,7 @@
                   "type": "number"
                 },
                 "work": {
-                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
+                  "description": "a work: source (the provider), ids (doi:…, pmid:…, …), canonical_id (dedupe on it), title, authors (names), authors_more (how many more), issued, issued_print, type (CSL), study_kinds, container (the journal, or a chapter's book), cited_by_count, url, notices (retraction, correction, …), notice_for (for a notice, the works it updates), open_access",
                   "required": [
                     "source",
                     "ids"

@@ -346,6 +346,9 @@ JSON works:
                \"2016\"): the year is its first four digits; there is no
                separate `year`
   type         CSL types; notices themselves are \"erratum\" or \"retraction\"
+  study_kinds  review, systematic_review, meta_analysis, trial or
+               randomised_trial, the broader beside the particular; absent
+               where no source says, not only for a work that's neither
   notice_for   for a notice itself, the works it updates: [{\"kind\",
                \"work\", \"date\", \"source\"}]
   open_access  whether a free, legal copy exists: {\"is_oa\": true,
@@ -401,9 +404,10 @@ any and none of terms (keywords, title, author, container, abstract,
 author_id; \"phrase\": true for the words together), works by identifier
 (id: a DOI, pmid:, pmcid:, arXiv:, an OpenAlex W… id or an ISBN, as each
 provider takes them), filters (years, type, open_access, language,
-not_retracted, has_abstract) and relations (cites, cited_by, any
+not_retracted, has_abstract, study_kind) and relations (cites, cited_by, any
 identifier: OpenAlex only). A provider that can't say the tree fails and
-says why.
+says why. study_kind is review, systematic_review, meta_analysis, trial or
+randomised_trial: Europe PMC has all five, OpenAlex review alone.
 
 --since keeps works the provider added on or after a day (Crossref: first
 deposited; DataCite: registered; Europe PMC: first indexed), however old,

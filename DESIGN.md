@@ -242,7 +242,8 @@ ids (`CallId`), cache hits and each request's op and attempt in
 - **Work** (`crates/core/src/work.rs`): CSL-shaped, all-optional, plus
   `notices` (retractions, corrections, newer versions: `Notice`,
   `NoticeKind`), `notice_for` (a notice's own link to what it updates:
-  `NoticeFor`), `other_years`, `open_access`, `issued_print`. One name for a notice
+  `NoticeFor`), `other_years`, `open_access`, `issued_print`, `study_kinds`
+  (reviews and trials). One name for a notice
   everywhere (#160); the cache stores the two under their names before
   0.35 (`updates`, `update_to`), so caches read across versions. "Note"
   is kept for what people write about a work: a bibliography entry's
@@ -792,6 +793,14 @@ things. None is renamed: each is a contract to Swift callers.
   `Reason.invalidClaim` is a stored reason only: the JSON says verdict
   `invalid`.
 - **`Work`**: a found work (a paper, a book), `work` in the JSON.
+- **`Work.studyKinds`** (`study_kinds`; `StudyKind`): the kinds of review
+  or trial a source says a work is, beside its `workType`, which stays a
+  CSL type: a systematic review is a journal article, or a preprint. Each
+  kind comes with the broader one, so the `study_kind` filter finds the
+  works that list what it asks for. Europe PMC's are its publication
+  types (a book review isn't a review, nor a trial's protocol a trial);
+  OpenAlex's one type `review` is a review. CSL's own `review`
+  (`WorkType::Review`) is a review *of* a work.
 - **`Work.issued`** is the earliest date a work appeared, usually online
   first; **`Work.issuedPrint`** (`issued_print`) its print issue's date:
   Crossref's `published-print`, else Europe PMC's issue date (none where

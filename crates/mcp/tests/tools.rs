@@ -140,8 +140,8 @@ fn the_tool_list_stays_small() {
 }
 
 /// The tool list's cap, in characters of compact JSON (about four to a
-/// token): 0.34.0's list was ~46,000.
-const SIZE_CAP: usize = 28_000;
+/// token): 0.34.0's list was ~46,000. 28,000 until `study_kind` (#326).
+const SIZE_CAP: usize = 28_500;
 
 #[tokio::test]
 async fn search_takes_a_query_tree_as_the_cli_does() {

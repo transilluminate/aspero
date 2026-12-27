@@ -185,6 +185,10 @@ pub enum Filter {
     /// Works named by an identifier, in a query tree. Which kinds a source
     /// takes is said by [`Provider::express`] (for a kind it can't, why).
     Identifier,
+    /// Only reviews, or only trials ([`StudyKind`](crate::StudyKind)), in a
+    /// query tree. Which kinds a source tells apart is said by
+    /// [`Provider::express`], as for identifiers.
+    StudyKind,
 }
 
 impl Filter {
@@ -205,6 +209,7 @@ impl Filter {
         Filter::HasAbstract,
         Filter::Since,
         Filter::Identifier,
+        Filter::StudyKind,
     ];
 
     /// As serialized: `years`, `work_type`, ….
@@ -225,6 +230,7 @@ impl Filter {
             Filter::HasAbstract => "has_abstract",
             Filter::Since => "since",
             Filter::Identifier => "identifier",
+            Filter::StudyKind => "study_kind",
         }
     }
 
@@ -771,12 +777,13 @@ mod tests {
             Filter::HasAbstract => 12,
             Filter::Since => 13,
             Filter::Identifier => 14,
+            Filter::StudyKind => 15,
         };
         for (i, f) in Filter::ALL.iter().enumerate() {
             assert_eq!(position(*f), i);
             assert_eq!(serde_json::to_value(f).unwrap(), f.as_str());
         }
-        assert_eq!(Filter::ALL.len(), position(Filter::Identifier) + 1);
+        assert_eq!(Filter::ALL.len(), position(Filter::StudyKind) + 1);
         let position = |s: Sort| match s {
             Sort::Relevance => 0,
             Sort::Newest => 1,

@@ -114,7 +114,16 @@ aspero search sepsis --since 2026-11-01                  # only works added sinc
 # A query tree: the same JSON the MCP `search` tool takes
 aspero search --query '{"all": [{"cites": "10.1038/nature14539"}, {"title": "survey"}, {"not_retracted": true}]}'
 aspero search --query '{"all": [{"id": "10.1038/nature14539"}, {"not_retracted": true}]}'
+
+# Only reviews, or only trials
+aspero search --query '{"all": [{"title": "melasma"}, {"study_kind": "randomised_trial"}]}'
 ```
+
+`study_kind` is `review`, `systematic_review`, `meta_analysis`, `trial` or
+`randomised_trial`; a review of any kind is found by `review`, and a trial
+by `trial`. Europe PMC takes all five, from PubMed's indexing (so a paper
+of the last few weeks may be missed); OpenAlex takes `review` alone, and
+the others don't say. A work's `study_kinds` list them.
 
 ## Citation links
 

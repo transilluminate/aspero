@@ -6,7 +6,7 @@ use std::time::Duration;
 use aspero_core::testing::{FIXTURE_TIME, ReplayClient, block_on, fixture, response};
 use aspero_core::{
     Cursor, Error, FieldSet, FilterValue, HttpResponse, Page, Place, Provider, QueryNode, Relation,
-    SearchQuery, Sort, SourceRecord, TermField, WorkId, WorkType, YearRange,
+    SearchQuery, Sort, SourceRecord, StudyKind, TermField, WorkId, WorkType, YearRange,
 };
 use aspero_openalex::{OpenAlex, OpenAlexConfig};
 use secrecy::SecretString;
@@ -998,6 +998,87 @@ fn relations_and_any_of_one_filter_are_filters() {
         page.hits[0].record.work.title.as_deref(),
         Some("A survey on deep learning in medical image analysis")
     );
+}
+
+#[test]
+fn reviews_are_a_type_and_trials_none() {
+    let kind = |k| QueryNode::filter(FilterValue::StudyKind(k));
+    let of_type = |t: &str| QueryNode::filter(FilterValue::WorkType(WorkType::from_csl(t)));
+    let sent = |tree: QueryNode| {
+        let (oa, http) = provider([recorded("works_search_relation")]);
+        let page = block_on(oa.search(&tree_query(tree))).unwrap().value;
+        let filter = query(&http, 0)
+            .into_iter()
+            .find_map(|(k, v)| (k == "filter").then_some(v));
+        (filter.unwrap(), page)
+    };
+    let title = || QueryNode::term(TermField::Title, "medical");
+    let (filter, page) = sent(QueryNode::All(vec![title(), kind(StudyKind::Review)]));
+    assert_eq!(filter, "title.search:medical,type:review");
+    // A review article is a journal article too.
+    let kinds: Vec<_> = page
+        .hits
+        .iter()
+        .map(|h| {
+            (
+                h.record.work.work_type.clone(),
+                h.record.work.study_kinds.clone(),
+            )
+        })
+        .collect();
+    let article = Some(WorkType::JournalArticle);
+    assert_eq!(
+        kinds,
+        [
+            (article.clone(), vec![StudyKind::Review]),
+            (article.clone(), vec![StudyKind::Review]),
+            (article, vec![]),
+        ]
+    );
+    for types in [
+        of_type("article-journal"),
+        QueryNode::Any(vec![of_type("book"), of_type("article-journal")]),
+    ] {
+        let (filter, _) = sent(QueryNode::All(vec![types, kind(StudyKind::Review)]));
+        assert_eq!(filter, "type:review");
+    }
+    // Neither a book nor left out.
+    let (filter, _) = sent(QueryNode::All(vec![
+        of_type("book"),
+        kind(StudyKind::Review),
+    ]));
+    assert_eq!(filter, "type:book,type:review");
+    let (filter, _) = sent(QueryNode::All(vec![
+        of_type("article-journal"),
+        QueryNode::None(vec![kind(StudyKind::Review)]),
+    ]));
+    assert_eq!(filter, "type:article,type:!review");
+
+    let (oa, _) = provider([]);
+    let either = QueryNode::Any(vec![kind(StudyKind::Review), of_type("preprint")]);
+    assert_eq!(oa.express(&either), Ok(()));
+    for (k, reason) in [
+        (
+            StudyKind::MetaAnalysis,
+            "OpenAlex can't tell a meta-analysis from other reviews",
+        ),
+        (
+            StudyKind::SystematicReview,
+            "OpenAlex can't tell a systematic review from other reviews",
+        ),
+        (
+            StudyKind::Trial,
+            "OpenAlex can't tell trials from other works",
+        ),
+        (
+            StudyKind::RandomisedTrial,
+            "OpenAlex can't tell trials from other works",
+        ),
+    ] {
+        assert_eq!(oa.express(&kind(k)).unwrap_err(), reason);
+        let any = QueryNode::Any(vec![kind(StudyKind::Review), kind(k)]);
+        assert_eq!(oa.express(&any).unwrap_err(), reason);
+    }
 }
 
 #[test]

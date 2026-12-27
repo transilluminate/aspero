@@ -9,7 +9,7 @@ use aspero_core::{
 };
 use aspero_engine as engine;
 
-use super::{Failure, Freshness, ProviderUsage, Work, usage};
+use super::{Failure, Freshness, ProviderUsage, StudyKind, Work, usage};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SearchRequest {
@@ -144,6 +144,9 @@ pub enum SearchFilterValue {
     Language { code: String },
     /// Only works with an abstract.
     HasAbstract,
+    /// Only reviews or trials of this kind: works whose `studyKinds` list
+    /// it. Europe PMC takes every kind, OpenAlex `review` alone.
+    StudyKind { kind: StudyKind },
 }
 
 impl From<SearchFilterValue> for FilterValue {
@@ -157,6 +160,7 @@ impl From<SearchFilterValue> for FilterValue {
             SearchFilterValue::NotRetracted => FilterValue::NotRetracted,
             SearchFilterValue::Language { code } => FilterValue::Language(code),
             SearchFilterValue::HasAbstract => FilterValue::HasAbstract,
+            SearchFilterValue::StudyKind { kind } => FilterValue::StudyKind(kind.into()),
         }
     }
 }
@@ -176,6 +180,9 @@ impl SearchFilterValue {
             FilterValue::NotRetracted => SearchFilterValue::NotRetracted,
             FilterValue::Language(code) => SearchFilterValue::Language { code: code.clone() },
             FilterValue::HasAbstract => SearchFilterValue::HasAbstract,
+            FilterValue::StudyKind(kind) => SearchFilterValue::StudyKind {
+                kind: StudyKind::from_core(*kind)?,
+            },
             _ => return None,
         })
     }
@@ -328,6 +335,9 @@ pub enum SearchFilter {
     NotRetracted,
     Language,
     HasAbstract,
+    /// Not every source with it takes every kind: `searchSupports`
+    /// says.
+    StudyKind,
     /// `since`, never in a query tree. A source without it fails
     /// (`unsupported`) rather than ignoring it.
     Since,
@@ -342,6 +352,7 @@ impl SearchFilter {
             Filter::NotRetracted => Some(SearchFilter::NotRetracted),
             Filter::Language => Some(SearchFilter::Language),
             Filter::HasAbstract => Some(SearchFilter::HasAbstract),
+            Filter::StudyKind => Some(SearchFilter::StudyKind),
             Filter::Since => Some(SearchFilter::Since),
             _ => None,
         }

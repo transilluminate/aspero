@@ -20,6 +20,8 @@
 "{\"language\":\""
 "{\"not_retracted\":true}"
 "{\"has_abstract\":true}"
+"{\"study_kind\":\"review\"}"
+"{\"study_kind\":\"randomised_trial\"}"
 "{\"cites\":\""
 "{\"cited_by\":\""
 "\"query\":"

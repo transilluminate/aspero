@@ -93,6 +93,7 @@ impl OpenAlex {
             Filter::NotRetracted,
             Filter::Language,
             Filter::HasAbstract,
+            Filter::StudyKind,
             Filter::Identifier,
         ];
         capabilities.sorts = vec![Sort::Relevance, Sort::Newest, Sort::MostCited];

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use aspero_core::testing::response;
 use aspero_core::{
     Error, FilterValue, HttpClient, HttpRequest, HttpResponse, Provider, QueryNode, Relation,
-    ResiliencePolicy, SearchQuery, Sort, Term, TermField, WorkType, YearRange,
+    ResiliencePolicy, SearchQuery, Sort, StudyKind, Term, TermField, WorkType, YearRange,
 };
 use aspero_engine::{Engine, EngineError};
 use async_trait::async_trait;
@@ -201,6 +201,7 @@ fn filter() -> impl Strategy<Value = QueryNode> {
         Just(FilterValue::NotRetracted),
         language.prop_map(|l| FilterValue::Language(l.to_owned())),
         Just(FilterValue::HasAbstract),
+        prop::sample::select(StudyKind::ALL.to_vec()).prop_map(FilterValue::StudyKind),
     ]
     .prop_map(QueryNode::filter)
 }

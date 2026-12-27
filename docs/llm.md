@@ -52,6 +52,7 @@ best_match        absent when nothing matched
   .found_by[]     {provider, via, rank}
   .work           canonical_id, ids[], title, authors[{name, orcid?, openalex_id?}],
                   issued (YYYY[-MM[-DD]]), issued_print?, container, type (CSL),
+                  study_kinds[]?,
                   url, cited_by_count, open_access, notices[], notice_for?
 errors[], error_kinds[]   sources that failed (searching, looking up, asked for notices;
                           asked again past the cache, an old answer standing in)
@@ -68,6 +69,10 @@ errors[], error_kinds[]   sources that failed (searching, looking up, asked for 
   each with its own id. A retracted work can still be `verified` (it
   exists), so always check `notices`. With `errors`, an empty
   `notices` isn't "none": a source that lists them failed.
+- **`study_kinds[]`:** `review`, `systematic_review`, `meta_analysis`,
+  `trial` and `randomised_trial`, the broader kinds beside the particular.
+  Absent means no source said, not that it's neither: most come from
+  PubMed's indexers, weeks after a paper is out.
 - **Lean results:** add `--full` (CLI) or `full: true` (MCP) for every
   field, and `--abstract` (CLI) for abstracts where a source has one.
 
@@ -97,7 +102,7 @@ errors[], error_kinds[]   sources that failed (searching, looking up, asked for 
 |---|---|
 | `verify` | Check citations (text or fields; one or a batch). The main tool |
 | `lookup` | Resolve identifiers or article URLs to full records |
-| `search` | Find works by keywords or a query tree (`all`/`any`/`none` of keywords, title, author, journal, abstract, years, type, `cites`, `not_retracted`, …) |
+| `search` | Find works by keywords or a query tree (`all`/`any`/`none` of keywords, title, author, journal, abstract, years, type, `study_kind`, `cites`, `not_retracted`, …) |
 | `search_supports` | Check a query tree against a source before searching (offline, free) |
 | `identify` | Work out which work a document is, from its first page's text |
 | `references` | List the works a work cites |

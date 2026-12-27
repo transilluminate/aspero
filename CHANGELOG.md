@@ -3,6 +3,30 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.55.0
+
+Added:
+
+- Why a source can't run a search comes as data beside the English, to
+  word or act on: can't search by a field, filter by something, tell a
+  kind of study, follow a relation, combine these with any, leave them
+  out, require two at once, search for phrases, find works by a kind of
+  identifier, or by date added (and whether a paid plan would), or sort
+  so. Swift: `searchSupports` gives a `SearchRefusal` (the source, the
+  `reason`, the English `message`, and `noOtherSource`), and a failed
+  search's `Failure.refusal` the same (#330).
+
+Changed:
+
+- Swift: `searchSupports` returned the English alone; it's now
+  `searchSupports(…)?.message`. `Failure` has `refusal`.
+- Rust: `Provider::express` and `since_unsupported` give a `Refusal`, as
+  `Error::UnsupportedQuery` holds. `Engine::search_refusal` is
+  `search_supports_since` with it.
+- A search by a field or in an order the source lacks says so in a
+  sentence: "datacite can't sort newest first", for "sorting newest
+  first".
+
 ## 0.54.1
 
 Fixed:

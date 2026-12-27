@@ -271,7 +271,7 @@ fn isbns_are_solr_terms_combined_with_the_rest() {
     let (ol, _) = provider([]);
     for other in ["10.1038/nature14539", "pmid:26017442", "W2919115771"] {
         assert_eq!(
-            ol.express(&id(other)).unwrap_err(),
+            ol.express(&id(other)).unwrap_err().message,
             "Open Library finds works by ISBN only",
             "{other}"
         );
@@ -283,17 +283,18 @@ fn a_none_needs_something_beside_it_to_find() {
     let (ol, _) = provider([]);
     let reason = "Open Library can only leave out terms beside something to find, in an all";
     let alone = QueryNode::None(vec![QueryNode::term(TermField::Author, "tolkien")]);
-    assert_eq!(ol.express(&alone).unwrap_err(), reason);
+    assert_eq!(ol.express(&alone).unwrap_err().message, reason);
     let in_any = QueryNode::Any(vec![
         QueryNode::term(TermField::Title, "hobbit"),
         QueryNode::None(vec![QueryNode::term(TermField::Author, "tolkien")]),
     ]);
-    assert_eq!(ol.express(&in_any).unwrap_err(), reason);
+    assert_eq!(ol.express(&in_any).unwrap_err().message, reason);
     let beside = QueryNode::All(vec![QueryNode::term(TermField::Title, "hobbit"), alone]);
     assert_eq!(ol.express(&beside), Ok(()));
     assert_eq!(
         ol.express(&QueryNode::term(TermField::Abstract, "x"))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "Open Library can't search by abstract"
     );
 }
@@ -307,11 +308,11 @@ fn since_is_refused_without_asking() {
             .contains(&aspero_core::Filter::Since)
     );
     let reason = "Open Library can't search by date added";
-    assert_eq!(ol.since_unsupported(), reason);
+    assert_eq!(ol.since_unsupported().message, reason);
     let mut q = SearchQuery::new("sepsis");
     q.since = Some(jiff::civil::date(2026, 11, 1));
     match block_on(ol.search(&q)) {
-        Err(Error::UnsupportedQuery(r)) => assert_eq!(r, reason),
+        Err(Error::UnsupportedQuery(r)) => assert_eq!(r.message, reason),
         other => panic!("{other:?}"),
     }
     assert!(http.requests().is_empty());

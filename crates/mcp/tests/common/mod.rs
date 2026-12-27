@@ -137,7 +137,7 @@ impl Provider for Scripted {
         &self.caps
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), aspero_core::Refusal> {
         aspero_core::query::check_supported(tree, &self.caps, "Scripted")
     }
 

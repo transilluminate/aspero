@@ -35,6 +35,7 @@ use crate::error::{Error, Result};
 use crate::id::{IdKind, WorkId};
 use crate::query::{BooleanSupport, QueryNode, Relation};
 use crate::record::{FieldSet, SourceRecord};
+use crate::refusal::{Refusal, RefusalReason};
 use crate::work::WorkType;
 
 /// Stable short name of a provider, e.g. `openalex`. Lowercase ASCII letters,
@@ -658,21 +659,24 @@ pub trait Provider: Send + Sync {
     }
 
     /// Whether [`search`](Provider::search) can say `tree` (normalised and
-    /// validated, see [`crate::query`]), and if not, why, in English.
+    /// validated, see [`crate::query`]), and if not, why.
     /// Searching with a tree this refuses fails with
     /// [`Error::UnsupportedQuery`] and the same reason, so one translation
     /// decides both.
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         let _ = tree;
-        Err(format!("{} can't search by a query tree", self.id()))
+        Err(format!("{} can't search by a query tree", self.id()).into())
     }
 
     /// Why [`search`](Provider::search) can't take
-    /// [`SearchQuery::since`], in English, when
+    /// [`SearchQuery::since`], when
     /// [`Capabilities::search_filters`] lacks [`Filter::Since`]. Searching
     /// with one fails with [`Error::UnsupportedQuery`] and this reason.
-    fn since_unsupported(&self) -> String {
-        format!("{} can't search by date added", self.id())
+    fn since_unsupported(&self) -> Refusal {
+        Refusal::new(
+            RefusalReason::Since { paid_plan: false },
+            format!("{} can't search by date added", self.id()),
+        )
     }
 
     /// What a page of `query`'s results costs, at the provider's list

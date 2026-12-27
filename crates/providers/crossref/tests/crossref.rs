@@ -550,7 +550,7 @@ fn trees_are_all_of_query_fields_and_filters() {
 #[test]
 fn trees_crossref_cant_say_and_why() {
     let (cr, http) = provider([]);
-    let reason = |tree: QueryNode| cr.express(&tree).unwrap_err();
+    let reason = |tree: QueryNode| cr.express(&tree).unwrap_err().message;
     assert_eq!(
         reason(QueryNode::Any(vec![
             QueryNode::term(TermField::Title, "a"),
@@ -674,7 +674,7 @@ fn an_any_of_dois_is_repeated_doi_filters() {
 #[test]
 fn identifiers_crossref_cant_search_by_and_why() {
     let (cr, http) = provider([]);
-    let reason = |tree: QueryNode| cr.express(&tree).unwrap_err();
+    let reason = |tree: QueryNode| cr.express(&tree).unwrap_err().message;
     for other in [
         "pmid:26017442",
         "PMC7254481",

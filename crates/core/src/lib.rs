@@ -36,6 +36,7 @@ pub mod publication;
 pub mod query;
 pub mod record;
 pub mod references;
+pub mod refusal;
 pub mod resilience;
 pub mod site;
 pub mod tagged;
@@ -62,6 +63,7 @@ pub use query::{
 };
 pub use record::{Field, FieldSet, Raw, SourceRecord};
 pub use references::{IndentedLine, LineReference, Reference, split_lines, split_references};
+pub use refusal::{QueryPart, Refusal, RefusalReason};
 pub use resilience::ResiliencePolicy;
 pub use webpage::{PageClaim, PageId, PageKind, PageSource, WebPage, claim_from_page};
 pub use work::{

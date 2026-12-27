@@ -29,8 +29,8 @@ use aspero_core::query::{
 use aspero_core::{
     AuthorId, BooleanSupport, Capabilities, Cursor, Doi, Error, Field, FieldSet, Filter,
     FilterValue, Hit, HttpClient, HttpRequest, HttpResponse, IdKind, Lookup, Page, Provider,
-    ProviderId, QueryNode, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort,
-    SourceRecord, TermField, WorkId,
+    ProviderId, QueryNode, Refusal, RefusalReason, ResiliencePolicy, Response, Result, SearchMode,
+    SearchQuery, Sort, SourceRecord, TermField, WorkId,
 };
 use async_trait::async_trait;
 
@@ -327,7 +327,7 @@ impl Provider for Datacite {
         Ok(Response::new(Page::new(hits, meta.total, next)))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         express(tree, &self.capabilities).map(|_| ())
     }
 }
@@ -353,7 +353,7 @@ fn user_text(text: &str) -> String {
 /// Works are named by `doi:"…"`, an arXiv id by its DataCite DOI
 /// (`10.48550/arxiv.…`, as stored; the match ignores case). DataCite
 /// records no retractions and no OpenAlex ids.
-fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, String> {
+fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, Refusal> {
     const NAME: &str = "DataCite";
     check_supported(tree, caps, NAME)?;
     render_lucene(tree, &mut |leaf| match leaf {
@@ -367,7 +367,12 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                     let doi = match t.work_id()? {
                         WorkId::Doi(doi) => doi,
                         WorkId::Arxiv(arxiv) => arxiv.doi(),
-                        _ => return Err(format!("{NAME} finds works by DOI or arXiv id only")),
+                        id => {
+                            return Err(Refusal::new(
+                                RefusalReason::IdentifierKind(id.kind()),
+                                format!("{NAME} finds works by DOI or arXiv id only"),
+                            ));
+                        }
                     };
                     return Ok(format!("doi:{}", lucene_quoted(doi.as_str())));
                 }
@@ -376,12 +381,13 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                         Some(AuthorId::Orcid(orcid)) => Ok(format!(
                             "creators.nameIdentifiers.nameIdentifier:(\"https://orcid.org/{orcid}\" OR \"{orcid}\")"
                         )),
-                        _ => Err(format!(
-                            "{NAME} finds authors by ORCID, not OpenAlex author ids"
-                        )),
+                        _ => Err(
+                            format!("{NAME} finds authors by ORCID, not OpenAlex author ids")
+                                .into(),
+                        ),
                     };
                 }
-                _ => return Err(format!("{NAME} can't search by {}", t.field.name())),
+                _ => return Err(Refusal::field(NAME, t.field)),
             };
             // `/` as in user text (see `user_text`), in a phrase too.
             Ok(lucene_term(prefix, &t.value.replace('/', " "), t.phrase))
@@ -404,8 +410,8 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                 }
             }
             FilterValue::HasAbstract => "descriptions.descriptionType:Abstract".to_owned(),
-            _ => return Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
+            _ => return Err(Refusal::node(NAME, leaf)),
         }),
-        other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
+        other => Err(Refusal::node(NAME, other)),
     })
 }

@@ -791,7 +791,8 @@ fn without_a_key_paging_on_is_unsupported_not_a_rejected_key() {
     match block_on(oa.search(&q)) {
         Err(Error::UnsupportedQuery(m)) => {
             assert!(
-                m.starts_with("OpenAlex needs an API key for this: Paging past"),
+                m.message
+                    .starts_with("OpenAlex needs an API key for this: Paging past"),
                 "{m}"
             );
         }
@@ -1075,9 +1076,9 @@ fn reviews_are_a_type_and_trials_none() {
             "OpenAlex can't tell trials from other works",
         ),
     ] {
-        assert_eq!(oa.express(&kind(k)).unwrap_err(), reason);
+        assert_eq!(oa.express(&kind(k)).unwrap_err().message, reason);
         let any = QueryNode::Any(vec![kind(StudyKind::Review), kind(k)]);
-        assert_eq!(oa.express(&any).unwrap_err(), reason);
+        assert_eq!(oa.express(&any).unwrap_err().message, reason);
     }
 }
 
@@ -1136,7 +1137,7 @@ fn identifiers_are_filters_beside_the_rest() {
     );
     assert_eq!(page.total, Some(2));
     assert_eq!(
-        oa.express(&id("isbn:9780262035613")).unwrap_err(),
+        oa.express(&id("isbn:9780262035613")).unwrap_err().message,
         "OpenAlex has no ISBN filter"
     );
 }
@@ -1149,9 +1150,9 @@ fn trees_openalex_cant_say_fail_before_sending() {
         QueryNode::term(TermField::Author, "b"),
     ]);
     let reason = "OpenAlex can't combine title and author with any";
-    assert_eq!(oa.express(&across).unwrap_err(), reason);
+    assert_eq!(oa.express(&across).unwrap_err().message, reason);
     match block_on(oa.search(&tree_query(across))) {
-        Err(Error::UnsupportedQuery(r)) => assert_eq!(r, reason),
+        Err(Error::UnsupportedQuery(r)) => assert_eq!(r.message, reason),
         other => panic!("{other:?}"),
     }
     // Relations name OpenAlex works by the time they're searched.
@@ -1219,7 +1220,7 @@ fn sources(n: usize) -> HttpResponse {
 fn a_journal_left_out_whose_sources_dont_fit_a_filter_is_refused() {
     let empty = r#"{"meta": {"count": 0}, "results": []}"#;
     let unsupported = |r: Result<_, Error>| match r {
-        Err(Error::UnsupportedQuery(reason)) => reason,
+        Err(Error::UnsupportedQuery(refusal)) => refusal.message,
         other => panic!("{:?}", other.map(|_: aspero_core::Response<Page>| ())),
     };
     // Left out: a full page of sources may be followed by more, which
@@ -1442,11 +1443,11 @@ fn since_is_refused_without_asking() {
             .contains(&aspero_core::Filter::Since)
     );
     let reason = "OpenAlex can't search by date added (it needs a paid plan)";
-    assert_eq!(oa.since_unsupported(), reason);
+    assert_eq!(oa.since_unsupported().message, reason);
     let mut q = SearchQuery::new("sepsis");
     q.since = Some(jiff::civil::date(2026, 11, 1));
     match block_on(oa.search(&q)) {
-        Err(Error::UnsupportedQuery(r)) => assert_eq!(r, reason),
+        Err(Error::UnsupportedQuery(r)) => assert_eq!(r.message, reason),
         other => panic!("{other:?}"),
     }
     assert!(http.requests().is_empty());

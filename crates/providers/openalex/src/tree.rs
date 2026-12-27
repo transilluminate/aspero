@@ -25,8 +25,8 @@
 
 use aspero_core::query::{AuthorId, check_supported, render_lucene};
 use aspero_core::{
-    Capabilities, FilterValue, OpenAlexId, QueryNode, Relation, StudyKind, Term, TermField, WorkId,
-    WorkType,
+    Capabilities, FilterValue, OpenAlexId, QueryNode, Refusal, RefusalReason, Relation, StudyKind,
+    Term, TermField, WorkId, WorkType,
 };
 
 /// As reasons name it.
@@ -59,7 +59,7 @@ enum Clause {
 }
 
 /// The plan for `tree` (normalised), or why OpenAlex can't say it.
-pub(crate) fn translate(tree: &QueryNode, caps: &Capabilities) -> Result<Plan, String> {
+pub(crate) fn translate(tree: &QueryNode, caps: &Capabilities) -> Result<Plan, Refusal> {
     check_supported(tree, caps, NAME)?;
     let mut plan = Plan::default();
     let mut searches = Vec::new();
@@ -95,7 +95,7 @@ pub(crate) fn translate(tree: &QueryNode, caps: &Capabilities) -> Result<Plan, S
 
 /// The clauses, joined with AND, that say `node` (or, `negated`, that it doesn't
 /// match).
-fn conjunction(node: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> {
+fn conjunction(node: &QueryNode, negated: bool) -> Result<Vec<Clause>, Refusal> {
     // One text field: one boolean query, however the tree nests. A none is
     // left to the cases below, as negations each in its own clause.
     if !matches!(node, QueryNode::None(_))
@@ -109,15 +109,18 @@ fn conjunction(node: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> {
         (QueryNode::Any(nodes), true) | (QueryNode::None(nodes), false) => concat(nodes, true),
         (QueryNode::None(nodes), true) => conjunction(&QueryNode::Any(nodes.clone()), false),
         (QueryNode::Any(nodes), false) => Ok(vec![any_of_values(node, nodes)?]),
-        (QueryNode::All(_), true) => Err(format!(
-            "{NAME} can't leave out {} together, only within one field",
-            node.leaf_names()
+        (QueryNode::All(_), true) => Err(Refusal::new(
+            RefusalReason::LeaveOut(node.parts()),
+            format!(
+                "{NAME} can't leave out {} together, only within one field",
+                node.leaf_names()
+            ),
         )),
         (leaf, negated) => leaf_clauses(leaf, negated),
     }
 }
 
-fn concat(nodes: &[QueryNode], negated: bool) -> Result<Vec<Clause>, String> {
+fn concat(nodes: &[QueryNode], negated: bool) -> Result<Vec<Clause>, Refusal> {
     let mut out = Vec::new();
     for node in nodes {
         out.extend(conjunction(node, negated)?);
@@ -136,12 +139,12 @@ fn text_key(field: TermField) -> Option<&'static str> {
     }
 }
 
-fn text_clause(field: TermField, node: &QueryNode, negated: bool) -> Result<Clause, String> {
+fn text_clause(field: TermField, node: &QueryNode, negated: bool) -> Result<Clause, Refusal> {
     let expr = match node {
         QueryNode::Term(t) => text_value(&t.value, t.phrase, false),
         _ => render_lucene(node, &mut |leaf| match leaf {
             QueryNode::Term(t) => Ok(text_value(&t.value, t.phrase, true)),
-            other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
+            other => Err(Refusal::node(NAME, other)),
         })?,
     };
     let grouped = !matches!(node, QueryNode::Term(_));
@@ -185,12 +188,15 @@ fn text_value(value: &str, phrase: bool, grouped: bool) -> String {
 
 /// An any of leaves that are all values of one filter: `type:a|b`, or
 /// journals, whose sources are then joined with OR.
-fn any_of_values(node: &QueryNode, nodes: &[QueryNode]) -> Result<Clause, String> {
-    let refuse = || match identifier_kinds(nodes) {
-        Some(kinds) => {
-            format!("{NAME} can't combine {kinds} with any, only identifiers of one kind")
-        }
-        None => format!("{NAME} can't combine {} with any", node.leaf_names()),
+fn any_of_values(node: &QueryNode, nodes: &[QueryNode]) -> Result<Clause, Refusal> {
+    let refuse = || {
+        let why = match identifier_kinds(nodes) {
+            Some(kinds) => {
+                format!("{NAME} can't combine {kinds} with any, only identifiers of one kind")
+            }
+            None => format!("{NAME} can't combine {} with any", node.leaf_names()),
+        };
+        Refusal::new(RefusalReason::CombineAny(node.parts()), why)
     };
     let journals: Option<Vec<(String, bool)>> = nodes
         .iter()
@@ -222,7 +228,7 @@ fn any_of_values(node: &QueryNode, nodes: &[QueryNode]) -> Result<Clause, String
 }
 
 /// A leaf's filter key and value, if values of its filter can be joined with OR.
-fn orable(node: &QueryNode) -> Option<Result<(&'static str, String), String>> {
+fn orable(node: &QueryNode) -> Option<Result<(&'static str, String), Refusal>> {
     Some(match node {
         QueryNode::Filter(FilterValue::WorkType(t)) => work_type(t).map(|v| ("type", v.to_owned())),
         QueryNode::Filter(FilterValue::StudyKind(k)) => {
@@ -260,7 +266,7 @@ fn identifier_kinds(nodes: &[QueryNode]) -> Option<String> {
 
 /// An identifier's filter key and value: `doi:` (an arXiv id by its
 /// DataCite DOI), `ids.pmid:`, `ids.pmcid:` or `openalex:`.
-fn identifier(t: &Term) -> Result<(&'static str, String), String> {
+fn identifier(t: &Term) -> Result<(&'static str, String), Refusal> {
     let id = t.work_id()?;
     let (key, value) = match &id {
         WorkId::Doi(doi) => ("doi", doi.as_str().to_owned()),
@@ -268,19 +274,25 @@ fn identifier(t: &Term) -> Result<(&'static str, String), String> {
         WorkId::Pmid(pmid) => ("ids.pmid", pmid.to_string()),
         WorkId::Pmcid(pmcid) => ("ids.pmcid", pmcid.to_string()),
         WorkId::OpenAlex(w) => ("openalex", w.to_string()),
-        other => return Err(format!("{NAME} has no {} filter", other.kind().name())),
+        other => {
+            return Err(Refusal::new(
+                RefusalReason::IdentifierKind(other.kind()),
+                format!("{NAME} has no {} filter", other.kind().name()),
+            ));
+        }
     };
     // `,` and `|` would split the filter; a DOI may hold either.
     if value.contains([',', '|']) {
         return Err(format!(
             "{NAME} can't filter by a {} holding a comma or a pipe",
             id.kind().name()
-        ));
+        )
+        .into());
     }
     Ok((key, value))
 }
 
-fn leaf_clauses(leaf: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> {
+fn leaf_clauses(leaf: &QueryNode, negated: bool) -> Result<Vec<Clause>, Refusal> {
     let bang = if negated { "!" } else { "" };
     let filter = |key: &str, value: &str| Ok(vec![Clause::Filter(format!("{key}:{bang}{value}"))]);
     match leaf {
@@ -298,11 +310,12 @@ fn leaf_clauses(leaf: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> 
             let (key, value) = identifier(t)?;
             filter(key, &value)
         }
-        QueryNode::Term(t) => Err(format!("{NAME} can't search by {}", t.field.name())),
+        QueryNode::Term(t) => Err(Refusal::field(NAME, t.field)),
         QueryNode::Filter(f) => match f {
-            FilterValue::Years(_) if negated => {
-                Err(format!("{NAME} can't leave out a range of years"))
-            }
+            FilterValue::Years(_) if negated => Err(Refusal::new(
+                RefusalReason::LeaveOut(leaf.parts()),
+                format!("{NAME} can't leave out a range of years"),
+            )),
             FilterValue::Years(years) => Ok([
                 years
                     .from
@@ -327,19 +340,22 @@ fn leaf_clauses(leaf: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> 
                 Ok(vec![Clause::Filter(format!("has_abstract:{}", !negated))])
             }
             FilterValue::StudyKind(k) => filter("type", study_kind(*k)?),
-            _ => Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
+            _ => Err(Refusal::node(NAME, leaf)),
         },
         QueryNode::Relation(r) => filter(relation_key(r.relation)?, &work_id(&r.id)),
-        group => Err(format!("{NAME} can't say {}", group.leaf_name())),
+        group => Err(format!("{NAME} can't say {}", group.leaf_name()).into()),
     }
 }
 
 /// A relation's filter key: `cites` or `cited_by`.
-fn relation_key(relation: Relation) -> Result<&'static str, String> {
+fn relation_key(relation: Relation) -> Result<&'static str, Refusal> {
     match relation {
         Relation::Cites => Ok("cites"),
         Relation::CitedBy => Ok("cited_by"),
-        other => Err(format!("{NAME} has no {} filter", other.as_str())),
+        other => Err(Refusal::new(
+            RefusalReason::Relation(other),
+            format!("{NAME} has no {} filter", other.as_str()),
+        )),
     }
 }
 
@@ -363,19 +379,19 @@ fn author_id(value: &str) -> (&'static str, String) {
 
 /// OpenAlex's type for the works of a kind: it knows reviews, not which
 /// kind, and has no type for trials (checked live 2026-12-27).
-fn study_kind(kind: StudyKind) -> Result<&'static str, String> {
-    match kind {
-        StudyKind::Review => Ok("review"),
-        StudyKind::SystematicReview | StudyKind::MetaAnalysis => Err(format!(
-            "{NAME} can't tell a {} from other reviews",
-            kind.label()
-        )),
-        _ => Err(format!("{NAME} can't tell trials from other works")),
-    }
+fn study_kind(kind: StudyKind) -> Result<&'static str, Refusal> {
+    let why = match kind {
+        StudyKind::Review => return Ok("review"),
+        StudyKind::SystematicReview | StudyKind::MetaAnalysis => {
+            format!("{NAME} can't tell a {} from other reviews", kind.label())
+        }
+        _ => format!("{NAME} can't tell trials from other works"),
+    };
+    Err(Refusal::new(RefusalReason::StudyKind(kind), why))
 }
 
 /// OpenAlex's name for a work type.
-pub(crate) fn work_type(t: &WorkType) -> Result<&str, String> {
+pub(crate) fn work_type(t: &WorkType) -> Result<&str, Refusal> {
     Ok(match t {
         WorkType::JournalArticle => "article",
         WorkType::ConferencePaper => "conference-paper",
@@ -388,7 +404,7 @@ pub(crate) fn work_type(t: &WorkType) -> Result<&str, String> {
         WorkType::Review => "review",
         WorkType::Other(other) => other.as_str(),
         _ => {
-            return Err(format!("{NAME} has no work type matching {:?}", t.as_csl()));
+            return Err(format!("{NAME} has no work type matching {:?}", t.as_csl()).into());
         }
     })
 }
@@ -413,7 +429,7 @@ mod tests {
     }
 
     fn plan(tree: QueryNode) -> Result<Plan, String> {
-        translate(&tree.normalised().unwrap(), &caps())
+        translate(&tree.normalised().unwrap(), &caps()).map_err(|refusal| refusal.message)
     }
 
     #[test]

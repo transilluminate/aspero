@@ -30,8 +30,8 @@ use aspero_core::query::{
 use aspero_core::{
     BooleanSupport, Capabilities, Cursor, Error, FieldSet, Filter, FilterValue, Hit, HttpClient,
     HttpRequest, HttpResponse, IdKind, Isbn, Lookup, Page, PartialDate, Person, Provider,
-    ProviderId, QueryNode, Raw, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort,
-    SourceRecord, TermField, Work, WorkId, WorkType,
+    ProviderId, QueryNode, Raw, Refusal, RefusalReason, ResiliencePolicy, Response, Result,
+    SearchMode, SearchQuery, Sort, SourceRecord, TermField, Work, WorkId, WorkType,
 };
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -554,13 +554,16 @@ impl Provider for OpenLibrary {
         Ok(Response::new(Page::new(hits, results.num_found, next)))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         express(tree, &self.capabilities).map(|_| ())
     }
 
     /// Its search has no date a record was added.
-    fn since_unsupported(&self) -> String {
-        format!("{NAME} can't search by date added")
+    fn since_unsupported(&self) -> Refusal {
+        Refusal::new(
+            RefusalReason::Since { paid_plan: false },
+            format!("{NAME} can't search by date added"),
+        )
     }
 }
 
@@ -591,7 +594,7 @@ fn without_possessive_s(text: &str) -> std::borrow::Cow<'_, str> {
 /// live 2026-11-14).
 /// A query that only leaves things out fails (HTTP 500), alone or as one
 /// side of an OR, so a none must sit in an all beside something to find.
-fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, String> {
+fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, Refusal> {
     check_supported(tree, caps, NAME)?;
     check_negations(tree, false)?;
     render_lucene(tree, &mut |leaf| match leaf {
@@ -603,10 +606,13 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                 TermField::Identifier => {
                     return match t.work_id()? {
                         WorkId::Isbn(isbn) => Ok(format!("isbn:{}", isbn.as_str())),
-                        _ => Err(format!("{NAME} finds works by ISBN only")),
+                        id => Err(Refusal::new(
+                            RefusalReason::IdentifierKind(id.kind()),
+                            format!("{NAME} finds works by ISBN only"),
+                        )),
                     };
                 }
-                _ => return Err(format!("{NAME} can't search by {}", t.field.name())),
+                _ => return Err(Refusal::field(NAME, t.field)),
             };
             Ok(lucene_term(prefix, &t.value, t.phrase))
         }
@@ -617,18 +623,18 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                     .ok_or_else(|| format!("{code:?} is not an ISO 639-1 language code"))?;
                 format!("language:{marc}")
             }
-            _ => return Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
+            _ => return Err(Refusal::node(NAME, leaf)),
         }),
-        other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
+        other => Err(Refusal::node(NAME, other)),
     })
 }
 
 /// Every none is in an all beside a node that isn't a none.
-fn check_negations(node: &QueryNode, beside_positive: bool) -> std::result::Result<(), String> {
+fn check_negations(node: &QueryNode, beside_positive: bool) -> std::result::Result<(), Refusal> {
     match node {
-        QueryNode::None(_) if !beside_positive => Err(format!(
+        QueryNode::None(_) if !beside_positive => Err(Refusal::from(format!(
             "{NAME} can only leave out terms beside something to find, in an all"
-        )),
+        ))),
         QueryNode::All(nodes) => {
             let positive = nodes.iter().any(|n| !matches!(n, QueryNode::None(_)));
             nodes.iter().try_for_each(|n| check_negations(n, positive))

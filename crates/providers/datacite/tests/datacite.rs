@@ -360,17 +360,20 @@ fn orcids_match_as_urls_or_bare_and_languages_both_ways() {
     let (dc, _) = provider([]);
     assert_eq!(
         dc.express(&QueryNode::term(TermField::AuthorId, "A5023888391"))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "DataCite finds authors by ORCID, not OpenAlex author ids"
     );
     assert_eq!(
         dc.express(&QueryNode::filter(FilterValue::NotRetracted))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "DataCite can't leave out retracted works"
     );
     assert_eq!(
         dc.express(&QueryNode::term(TermField::Container, "Nature"))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "DataCite can't search by journal"
     );
 }
@@ -406,7 +409,7 @@ fn identifiers_are_dois_arxiv_ids_by_theirs() {
         "978-0-262-03561-3",
     ] {
         assert_eq!(
-            dc.express(&id(other)).unwrap_err(),
+            dc.express(&id(other)).unwrap_err().message,
             "DataCite finds works by DOI or arXiv id only",
             "{other}"
         );

@@ -27,8 +27,8 @@ use aspero_core::http::path_segment;
 use aspero_core::{
     BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, Hit, HttpClient,
     HttpRequest, HttpResponse, IdKind, Lookup, OpenAlexId, Page, PageReq, Provider, ProviderId,
-    QueryNode, Raw, Relation, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort,
-    SourceRecord, Usage, WorkId, WorkType,
+    QueryNode, Raw, Refusal, RefusalReason, Relation, ResiliencePolicy, Response, Result,
+    SearchMode, SearchQuery, Sort, SourceRecord, Usage, WorkId, WorkType,
 };
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
@@ -288,7 +288,7 @@ impl Key {
 }
 
 fn type_filter(t: &WorkType) -> Result<String> {
-    let openalex = tree::work_type(t).map_err(Error::BadRequest)?;
+    let openalex = tree::work_type(t).map_err(|r| Error::BadRequest(r.message))?;
     Ok(format!("type:{openalex}"))
 }
 
@@ -451,10 +451,13 @@ impl Provider for OpenAlex {
                 // out, a full page may be followed by more that would leak
                 // through.
                 if container.negated && found.len() >= MAX_PAGE as usize {
-                    return Err(Error::UnsupportedQuery(format!(
-                        "OpenAlex can't leave out the journal {name:?}: more sources are so \
+                    return Err(Error::UnsupportedQuery(
+                        format!(
+                            "OpenAlex can't leave out the journal {name:?}: more sources are so \
                          named than one filter takes; name it exactly, as a phrase"
-                    )));
+                        )
+                        .into(),
+                    ));
                 }
                 for source in found.into_iter().take(share) {
                     if !sources.contains(&source) {
@@ -521,7 +524,7 @@ impl Provider for OpenAlex {
         ))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         tree::translate(tree, &self.capabilities).map(|_| ())
     }
 
@@ -550,8 +553,11 @@ impl Provider for OpenAlex {
     /// `from_created_date` and `sort=created_date` are "daily sync", for
     /// Member+ and Partner plans: a free key gets "Plan upgrade required"
     /// (checked live 2026-11-13).
-    fn since_unsupported(&self) -> String {
-        "OpenAlex can't search by date added (it needs a paid plan)".into()
+    fn since_unsupported(&self) -> Refusal {
+        Refusal::new(
+            RefusalReason::Since { paid_plan: true },
+            "OpenAlex can't search by date added (it needs a paid plan)",
+        )
     }
 }
 

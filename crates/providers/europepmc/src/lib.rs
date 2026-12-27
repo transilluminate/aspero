@@ -25,9 +25,9 @@ use aspero_core::query::{
 use aspero_core::{
     BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, FilterValue, Hit,
     HttpClient, HttpRequest, HttpResponse, IdKind, Lookup, Nbk, Notice, NoticeKind, OpenAccess,
-    Page, PartialDate, Person, Pmcid, Pmid, Provider, ProviderId, QueryNode, Raw, ResiliencePolicy,
-    Response, Result, SearchMode, SearchQuery, Sort, SourceRecord, StudyKind, TermField, Work,
-    WorkId, WorkType, tidy_abstract,
+    Page, PartialDate, Person, Pmcid, Pmid, Provider, ProviderId, QueryNode, Raw, Refusal,
+    RefusalReason, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort, SourceRecord,
+    StudyKind, TermField, Work, WorkId, WorkType, tidy_abstract,
 };
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -633,7 +633,7 @@ impl Provider for EuropePmc {
         Ok(Response::new(Page::new(hits, results.hit_count, next)))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         express(tree, &self.capabilities).map(|_| ())
     }
 }
@@ -697,7 +697,7 @@ fn study_kinds(types: &[String]) -> Vec<StudyKind> {
 /// clauses lookups use: `DOI:"…"`, `(EXT_ID:… AND SRC:MED)` for a PMID,
 /// `PMCID:PMC…` and `BOOK_ID:NBK…` (checked live 2026-11-14); its arXiv
 /// preprints carry no DOI, so there is no finding them by arXiv id.
-fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, String> {
+fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String, Refusal> {
     const NAME: &str = "Europe PMC";
     check_supported(tree, caps, NAME)?;
     render_lucene(tree, &mut |leaf| match leaf {
@@ -710,20 +710,25 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                 TermField::Abstract => Some("ABSTRACT"),
                 TermField::Identifier => {
                     let id = t.work_id()?;
-                    return clause(&id)
-                        .map_err(|_| format!("{NAME} can't find works by {}", id.kind().name()));
+                    return clause(&id).map_err(|_| {
+                        Refusal::new(
+                            RefusalReason::IdentifierKind(id.kind()),
+                            format!("{NAME} can't find works by {}", id.kind().name()),
+                        )
+                    });
                 }
                 TermField::AuthorId => {
                     return match aspero_core::AuthorId::parse(&t.value) {
                         Some(aspero_core::AuthorId::Orcid(orcid)) => {
                             Ok(format!("AUTHORID:\"{orcid}\""))
                         }
-                        _ => Err(format!(
-                            "{NAME} finds authors by ORCID, not OpenAlex author ids"
-                        )),
+                        _ => Err(
+                            format!("{NAME} finds authors by ORCID, not OpenAlex author ids")
+                                .into(),
+                        ),
                     };
                 }
-                _ => return Err(format!("{NAME} can't search by {}", t.field.name())),
+                _ => return Err(Refusal::field(NAME, t.field)),
             };
             Ok(lucene_term(prefix, &t.value, t.phrase))
         }
@@ -738,11 +743,16 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
             }
             FilterValue::HasAbstract => "HAS_ABSTRACT:Y".to_owned(),
             FilterValue::StudyKind(kind) => study_kind_clause(*kind)
-                .ok_or_else(|| format!("{NAME} can't find a {}", kind.label()))?
+                .ok_or_else(|| {
+                    Refusal::new(
+                        RefusalReason::StudyKind(*kind),
+                        format!("{NAME} can't find a {}", kind.label()),
+                    )
+                })?
                 .to_owned(),
-            _ => return Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
+            _ => return Err(Refusal::node(NAME, leaf)),
         }),
-        other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
+        other => Err(Refusal::node(NAME, other)),
     })
 }
 

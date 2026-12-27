@@ -833,16 +833,15 @@ public protocol AsperoProtocol: AnyObject, Sendable {
      * Whether `source` (or, without one, any source: `search` then picks
      * the first that can) can search by `query`, and with `since` (as
      * `SearchRequest.since`), only works added since that day: `nil` if
-     * so, otherwise why, in English ("OpenAlex can't combine title and
-     * author with any", "OpenAlex can't search by date added (it needs a
-     * paid plan)"; without a source, the first's reason, ", and no other
-     * source can").
+     * so, otherwise why: the source's name, the reason as a case to word
+     * or act on, and the English ("OpenAlex can't combine title and author
+     * with any"). Without a source, the first's reason.
      * Offline and instant. Searching anyway fails as `unsupported` with
      * the same reason, or as `badRequest` for a value that can't be valid
      * (an author id that's neither an ORCID nor an OpenAlex id, an unknown
      * language code, a date that isn't one).
      */
-    func searchSupports(source: String?, query: SearchNode, since: String?)  -> String?
+    func searchSupports(source: String?, query: SearchNode, since: String?)  -> SearchRefusal?
     
     /**
      * Each provider's budget as its last response reported it, without
@@ -1333,17 +1332,16 @@ open func searchCapabilities() -> [SourceSearch]  {
      * Whether `source` (or, without one, any source: `search` then picks
      * the first that can) can search by `query`, and with `since` (as
      * `SearchRequest.since`), only works added since that day: `nil` if
-     * so, otherwise why, in English ("OpenAlex can't combine title and
-     * author with any", "OpenAlex can't search by date added (it needs a
-     * paid plan)"; without a source, the first's reason, ", and no other
-     * source can").
+     * so, otherwise why: the source's name, the reason as a case to word
+     * or act on, and the English ("OpenAlex can't combine title and author
+     * with any"). Without a source, the first's reason.
      * Offline and instant. Searching anyway fails as `unsupported` with
      * the same reason, or as `badRequest` for a value that can't be valid
      * (an author id that's neither an ORCID nor an OpenAlex id, an unknown
      * language code, a date that isn't one).
      */
-open func searchSupports(source: String?, query: SearchNode, since: String? = nil) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
+open func searchSupports(source: String?, query: SearchNode, since: String? = nil) -> SearchRefusal?  {
+    return try!  FfiConverterOptionTypeSearchRefusal.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aspero_ffi_fn_method_aspero_search_supports(
             self.uniffiCloneHandle(),
@@ -5637,6 +5635,11 @@ public struct Failure: Equatable, Hashable {
      * word ("Stopped at your $0.50 daily cap; resets at 01:00").
      */
     public var budgetCap: BudgetCap?
+    /**
+     * For a search a source can't run (`unsupported`): what it can't do,
+     * as `searchSupports` tells beforehand.
+     */
+    public var refusal: SearchRefusal?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5647,11 +5650,16 @@ public struct Failure: Equatable, Hashable {
         /**
          * For `budgetCapped`: the cap, what's used and when it resets, to
          * word ("Stopped at your $0.50 daily cap; resets at 01:00").
-         */budgetCap: BudgetCap? = nil) {
+         */budgetCap: BudgetCap? = nil, 
+        /**
+         * For a search a source can't run (`unsupported`): what it can't do,
+         * as `searchSupports` tells beforehand.
+         */refusal: SearchRefusal? = nil) {
         self.provider = provider
         self.kind = kind
         self.message = message
         self.budgetCap = budgetCap
+        self.refusal = refusal
     }
 
     
@@ -5673,7 +5681,8 @@ public struct FfiConverterTypeFailure: FfiConverterRustBuffer {
                 provider: FfiConverterOptionString.read(from: &buf), 
                 kind: FfiConverterTypeErrorKind.read(from: &buf), 
                 message: FfiConverterString.read(from: &buf), 
-                budgetCap: FfiConverterOptionTypeBudgetCap.read(from: &buf)
+                budgetCap: FfiConverterOptionTypeBudgetCap.read(from: &buf), 
+                refusal: FfiConverterOptionTypeSearchRefusal.read(from: &buf)
         )
     }
 
@@ -5682,6 +5691,7 @@ public struct FfiConverterTypeFailure: FfiConverterRustBuffer {
         FfiConverterTypeErrorKind.write(value.kind, into: &buf)
         FfiConverterString.write(value.message, into: &buf)
         FfiConverterOptionTypeBudgetCap.write(value.budgetCap, into: &buf)
+        FfiConverterOptionTypeSearchRefusal.write(value.refusal, into: &buf)
     }
 }
 
@@ -9087,6 +9097,98 @@ public func FfiConverterTypeSearchHit_lift(_ buf: RustBuffer) throws -> SearchHi
 #endif
 public func FfiConverterTypeSearchHit_lower(_ value: SearchHit) -> RustBuffer {
     return FfiConverterTypeSearchHit.lower(value)
+}
+
+
+/**
+ * Why a source can't run a search: what `searchSupports` says, and an
+ * `unsupported` search's `Failure.refusal`.
+ */
+public struct SearchRefusal: Equatable, Hashable {
+    /**
+     * The source whose reason this is, as `SearchRequest.source` names
+     * it. None when it's no source's: a query with nothing to search by,
+     * or a value that can't be valid.
+     */
+    public var source: String?
+    public var reason: SearchRefusalReason
+    /**
+     * In English, naming the source: "OpenAlex can't combine title and
+     * author with any".
+     */
+    public var message: String
+    /**
+     * No source was named, and none can: this is the first one's reason.
+     * The message says so too (", and no other source can").
+     */
+    public var noOtherSource: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The source whose reason this is, as `SearchRequest.source` names
+         * it. None when it's no source's: a query with nothing to search by,
+         * or a value that can't be valid.
+         */source: String?, reason: SearchRefusalReason, 
+        /**
+         * In English, naming the source: "OpenAlex can't combine title and
+         * author with any".
+         */message: String, 
+        /**
+         * No source was named, and none can: this is the first one's reason.
+         * The message says so too (", and no other source can").
+         */noOtherSource: Bool) {
+        self.source = source
+        self.reason = reason
+        self.message = message
+        self.noOtherSource = noOtherSource
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SearchRefusal: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchRefusal: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchRefusal {
+        return
+            try SearchRefusal(
+                source: FfiConverterOptionString.read(from: &buf), 
+                reason: FfiConverterTypeSearchRefusalReason.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                noOtherSource: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SearchRefusal, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.source, into: &buf)
+        FfiConverterTypeSearchRefusalReason.write(value.reason, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterBool.write(value.noOtherSource, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchRefusal_lift(_ buf: RustBuffer) throws -> SearchRefusal {
+    return try FfiConverterTypeSearchRefusal.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchRefusal_lower(_ value: SearchRefusal) -> RustBuffer {
+    return FfiConverterTypeSearchRefusal.lower(value)
 }
 
 
@@ -14502,6 +14604,300 @@ public func FfiConverterTypeSearchNode_lower(_ value: SearchNode) -> RustBuffer 
 
 
 /**
+ * What part of a query a refusal is about.
+ */
+
+public enum SearchPart: Equatable, Hashable {
+    
+    case field(field: SearchField
+    )
+    case filter(filter: SearchFilter
+    )
+    case relation(relation: SearchRelation
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SearchPart: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchPart: FfiConverterRustBuffer {
+    typealias SwiftType = SearchPart
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchPart {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .field(field: try FfiConverterTypeSearchField.read(from: &buf)
+        )
+        
+        case 2: return .filter(filter: try FfiConverterTypeSearchFilter.read(from: &buf)
+        )
+        
+        case 3: return .relation(relation: try FfiConverterTypeSearchRelation.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SearchPart, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .field(field):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeSearchField.write(field, into: &buf)
+            
+        
+        case let .filter(filter):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeSearchFilter.write(filter, into: &buf)
+            
+        
+        case let .relation(relation):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeSearchRelation.write(relation, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchPart_lift(_ buf: RustBuffer) throws -> SearchPart {
+    return try FfiConverterTypeSearchPart.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchPart_lower(_ value: SearchPart) -> RustBuffer {
+    return FfiConverterTypeSearchPart.lower(value)
+}
+
+
+
+/**
+ * What a source can't do; new reasons may be added, and come as `other`
+ * until then.
+ */
+
+public enum SearchRefusalReason: Equatable, Hashable {
+    
+    /**
+     * Search by this field.
+     */
+    case field(field: SearchField
+    )
+    /**
+     * Apply this filter. A study kind and `since` have reasons of their
+     * own.
+     */
+    case filter(filter: SearchFilter
+    )
+    /**
+     * Tell works of this kind from others.
+     */
+    case studyKind(kind: StudyKind
+    )
+    /**
+     * Follow this relation.
+     */
+    case relation(relation: SearchRelation
+    )
+    /**
+     * Join these with any. It may take each alone, or some together.
+     */
+    case combineAny(parts: [SearchPart]
+    )
+    /**
+     * Leave these out (none): the one, or several together.
+     */
+    case leaveOut(parts: [SearchPart]
+    )
+    /**
+     * Require two of this at once.
+     */
+    case requireTwo(part: SearchPart
+    )
+    /**
+     * Search for phrases.
+     */
+    case phrases
+    /**
+     * Find works by this kind of identifier, named by its prefix (`doi`,
+     * `arxiv`, `pmid`, `pmcid`, `openalex`, `isbn`, …). It takes others.
+     */
+    case identifierKind(kind: String
+    )
+    /**
+     * Find works by the date it added them (`since`); `paidPlan` if a paid
+     * plan with it would.
+     */
+    case since(paidPlan: Bool
+    )
+    /**
+     * Sort this way.
+     */
+    case sort(sort: SearchSort
+    )
+    /**
+     * Anything else: the message says.
+     */
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SearchRefusalReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchRefusalReason: FfiConverterRustBuffer {
+    typealias SwiftType = SearchRefusalReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchRefusalReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .field(field: try FfiConverterTypeSearchField.read(from: &buf)
+        )
+        
+        case 2: return .filter(filter: try FfiConverterTypeSearchFilter.read(from: &buf)
+        )
+        
+        case 3: return .studyKind(kind: try FfiConverterTypeStudyKind.read(from: &buf)
+        )
+        
+        case 4: return .relation(relation: try FfiConverterTypeSearchRelation.read(from: &buf)
+        )
+        
+        case 5: return .combineAny(parts: try FfiConverterSequenceTypeSearchPart.read(from: &buf)
+        )
+        
+        case 6: return .leaveOut(parts: try FfiConverterSequenceTypeSearchPart.read(from: &buf)
+        )
+        
+        case 7: return .requireTwo(part: try FfiConverterTypeSearchPart.read(from: &buf)
+        )
+        
+        case 8: return .phrases
+        
+        case 9: return .identifierKind(kind: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 10: return .since(paidPlan: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 11: return .sort(sort: try FfiConverterTypeSearchSort.read(from: &buf)
+        )
+        
+        case 12: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SearchRefusalReason, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .field(field):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeSearchField.write(field, into: &buf)
+            
+        
+        case let .filter(filter):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeSearchFilter.write(filter, into: &buf)
+            
+        
+        case let .studyKind(kind):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeStudyKind.write(kind, into: &buf)
+            
+        
+        case let .relation(relation):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeSearchRelation.write(relation, into: &buf)
+            
+        
+        case let .combineAny(parts):
+            writeInt(&buf, Int32(5))
+            FfiConverterSequenceTypeSearchPart.write(parts, into: &buf)
+            
+        
+        case let .leaveOut(parts):
+            writeInt(&buf, Int32(6))
+            FfiConverterSequenceTypeSearchPart.write(parts, into: &buf)
+            
+        
+        case let .requireTwo(part):
+            writeInt(&buf, Int32(7))
+            FfiConverterTypeSearchPart.write(part, into: &buf)
+            
+        
+        case .phrases:
+            writeInt(&buf, Int32(8))
+        
+        
+        case let .identifierKind(kind):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(kind, into: &buf)
+            
+        
+        case let .since(paidPlan):
+            writeInt(&buf, Int32(10))
+            FfiConverterBool.write(paidPlan, into: &buf)
+            
+        
+        case let .sort(sort):
+            writeInt(&buf, Int32(11))
+            FfiConverterTypeSearchSort.write(sort, into: &buf)
+            
+        
+        case .other:
+            writeInt(&buf, Int32(12))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchRefusalReason_lift(_ buf: RustBuffer) throws -> SearchRefusalReason {
+    return try FfiConverterTypeSearchRefusalReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchRefusalReason_lower(_ value: SearchRefusalReason) -> RustBuffer {
+    return FfiConverterTypeSearchRefusalReason.lower(value)
+}
+
+
+
+/**
  * How one work relates to another.
  */
 
@@ -15940,6 +16336,30 @@ fileprivate struct FfiConverterOptionTypeRetractedReferences: FfiConverterRustBu
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRetractedReferences.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSearchRefusal: FfiConverterRustBuffer {
+    typealias SwiftType = SearchRefusal?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSearchRefusal.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSearchRefusal.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -17532,6 +17952,31 @@ fileprivate struct FfiConverterSequenceTypeSearchNode: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSearchPart: FfiConverterRustBuffer {
+    typealias SwiftType = [SearchPart]
+
+    public static func write(_ value: [SearchPart], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSearchPart.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SearchPart] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SearchPart]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSearchPart.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSearchRelation: FfiConverterRustBuffer {
     typealias SwiftType = [SearchRelation]
 
@@ -17913,7 +18358,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_search_capabilities() != 4072) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_search_supports() != 43257) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_search_supports() != 45816) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_budgets() != 21341) {

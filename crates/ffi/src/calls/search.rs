@@ -5,7 +5,7 @@ use std::sync::Arc;
 use aspero_core::{Cursor, SearchQuery, Sort, WorkType, YearRange};
 use aspero_engine::EngineError;
 
-use crate::records::{SearchNode, SearchRequest, SearchResults, SourceSearch};
+use crate::records::{SearchNode, SearchRefusal, SearchRequest, SearchResults, SourceSearch};
 use crate::{Aspero, AsperoError, CallToken, Patience};
 
 #[uniffi::export]
@@ -56,10 +56,9 @@ impl Aspero {
     /// Whether `source` (or, without one, any source: `search` then picks
     /// the first that can) can search by `query`, and with `since` (as
     /// `SearchRequest.since`), only works added since that day: `nil` if
-    /// so, otherwise why, in English ("OpenAlex can't combine title and
-    /// author with any", "OpenAlex can't search by date added (it needs a
-    /// paid plan)"; without a source, the first's reason, ", and no other
-    /// source can").
+    /// so, otherwise why: the source's name, the reason as a case to word
+    /// or act on, and the English ("OpenAlex can't combine title and author
+    /// with any"). Without a source, the first's reason.
     /// Offline and instant. Searching anyway fails as `unsupported` with
     /// the same reason, or as `badRequest` for a value that can't be valid
     /// (an author id that's neither an ORCID nor an OpenAlex id, an unknown
@@ -72,14 +71,15 @@ impl Aspero {
         source: Option<String>,
         query: SearchNode,
         since: Option<String>,
-    ) -> Option<String> {
+    ) -> Option<SearchRefusal> {
         let since = match since.as_deref().map(SearchQuery::parse_since) {
-            Some(Err(reason)) => return Some(reason),
+            Some(Err(reason)) => return Some(SearchRefusal::new(None, reason.into())),
             Some(Ok(since)) => Some(since),
             None => None,
         };
         self.engine
-            .search_supports_since(source.as_deref(), &query.into(), since)
+            .search_refusal(source.as_deref(), &query.into(), since)
+            .map(|(source, refusal)| SearchRefusal::new(source.map(|s| s.to_string()), refusal))
     }
 
     /// What each source can search by, in the order `search` picks from:

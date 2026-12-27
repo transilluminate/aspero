@@ -64,6 +64,9 @@ real -> mismatch or not_found         12/438 (2.7%)       6/438 (1.4%)     <= 3%
 wrong -> verified                       2/48 (4.2%)        3/48 (6.3%)     <= 2%
 ```
 
+`wrong -> verified` is an undercount: verified entries outside the judged
+120 are labelled correct, though some will have slips too.
+
 On the full local sample (1,017 correct entries), 0.45.1 verifies 91.2%
 (84.3% on 0.45.0), accepts 98.5% (96.5%) and calls 1.2% a mismatch or
 not found (3.5%).

@@ -27,11 +27,14 @@ from the weakest model, so about one reference in nine is wrong. Checking
 a published paper's reference list, or a careful model's answer, sees far
 fewer. Each fix round now fixes a handful of rarer cases: a paper cited
 by its first version's title, a nickname beside an arXiv number. The
-held-out figures improve slowly. So the next measure will be realistic
-input: real reference lists from papers, guidelines and notes, checked by
-hand. Until then, the work goes where real use has pointed. In one
-evening a user's tool found four bugs that matter day to day, and none of
-them was about a verdict:
+held-out figures improve slowly. So the last measures were of realistic
+input: reference lists from published papers, checked by hand
+([below](#results)). The held-out one on 0.54.0 met every target set for
+correct references, and the red-team rounds stop there. Changes to
+matching are still replayed against every recorded corpus before a
+release, and the work now goes where real use points. In one evening a
+user's tool found four bugs that matter day to day, and none of them was
+about a verdict:
 - a Cochrane review served with an older version's date and PDF;
 - abstracts with words missing;
 - a DOI read into the next line of a note;
@@ -174,6 +177,41 @@ recorded fixture), so it stays fixed without the network.
 
 ## Results
 
+**Typical input, held out: real-3 (0.54.0).** The closing check: 500
+reference-list entries from 167 papers, from the same local set as real-1
+and real-2 below and with no entry in common with either. The pass mark
+was set before the run, and aspero ran them live, once, on the released
+0.54.0. Two judges then checked every entry that didn't verify (129) and
+a random 120 of the 371 that did. The figures are estimates: the 120
+stand for all 371. real-2 is worked out the same way beside it:
+
+| Criterion | real-2, 0.45.1 | real-3, 0.54.0 | Target |
+|---|---|---|---|
+| Correct → `verified` | 88.2% | 90.3% | ≥ 85% |
+| Correct → `verified` or `plausible` | 97.9% | 97.7% | ≥ 95% |
+| Correct → `mismatch` or `not_found` | 2.1% | 1.5% | ≤ 3% |
+| Correct → `unverifiable` (a source failed) | — | 0.8% | |
+| Verified entries checked that name the wrong work | 0/120 | 0/120 | 0 |
+
+About 394 of the 500 are correct citations of a findable work, so each
+figure is good to about 3 points either way: real-3 confirms real-2
+rather than showing a gain. Its text stays local (see
+[the bench README](../bench/redteam/README.md#real-3-the-closing-check-2026-12-27-aspero-0540)).
+
+- **What was missed.** Six correct references were called `mismatch` or
+  `not_found`: two books with short, common titles, a chapter in a
+  reissued encyclopedia, a physics reference with no title, one whose
+  record has only a Portuguese title, and one in a Korean journal. Three
+  more were `unverifiable` because Crossref limited the rate of requests;
+  two of them verified when asked again.
+- **A small slip often still verifies.** Of the 120 verified entries
+  checked, 5 have a slip in the reference itself: title words dropped or
+  out of place, a misspelling, a mangled issue or article number. Each
+  names the right work. Scaled up, about a third of the entries with a
+  slip or a reading error came back `verified`, far above the 2% target
+  for wrong citations. So take `verified` as "this is the work", not
+  "every character is right".
+
 **Typical input: real-1 (0.45.1).** `bench/redteam/real-1.jsonl` holds
 486 reference-list entries from 85 openly licensed published papers,
 as a PDF reader read them, judged against free sources (see
@@ -186,7 +224,7 @@ column is not held out (real-2, below, is):
 | Correct → `verified` | 371/438 (84.7%) | 398/438 (90.9%) | ≥ 85% |
 | Correct → `verified` or `plausible` | 426/438 (97.3%) | 429/438 (97.9%) | ≥ 95% |
 | Correct → `mismatch` or `not_found` | 12/438 (2.7%) | 6/438 (1.4%) | ≤ 3% |
-| A reference with a slip → `verified` | 2/48 | 3/48 | ≤ 2% |
+| A reference with a slip → `verified` (an undercount, see below) | 2/48 | 3/48 | ≤ 2% |
 
 The three references with a slip that verify on 0.45.1 each name the
 right work with one field wrong (a running head read into the title, a
@@ -207,7 +245,15 @@ left out. Its text stays local for now (see
 | Correct → `verified` | 84.3% | 91.2% | 893/1009 (88.5%) | ≥ 85% |
 | Correct → `verified` or `plausible` | 96.5% | 98.5% | 988/1009 (97.9%) | ≥ 95% |
 | Correct → `mismatch` or `not_found` | 3.5% | 1.2% | 21/1009 (2.1%) | ≤ 3% |
-| A reference with a slip → `verified` | — | — | 4/85 | ≤ 2% |
+| A reference with a slip → `verified` (an undercount) | — | — | 4/85 | ≤ 2% |
+
+**Correction (2026-12-27).** The slip rows for real-1 and real-2 are too
+low. Only a random 120 of the entries that verified were judged, and the
+rest were counted as correct, though some will have slips too. Scaled up
+from the sample, about a quarter of real-2's entries with a slip or a
+reading error verified (roughly 30 of 111), not 4 of 85. Each one found
+names the right work. The same counting lifts real-2's correct →
+`verified` slightly: 88.2% when scaled, not 88.5%.
 
 The real-1 columns are its full local sample (1,017 correct entries).
 Most of the fix round's gain holds on entries it never saw: 84.3% →

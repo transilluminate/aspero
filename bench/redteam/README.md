@@ -733,6 +733,69 @@ asks for a look, so these aren't counted as wrong verdicts, but they
 are next to fix. No entry, record or API response in this round
 contained instruction-like text aimed at the judges.
 
+**Correction (2026-12-27).** `wrong -> verified` above is an undercount:
+verified entries outside the judged 120 were counted as correct. Weighting
+the 120 up to all 897 gives about 30 of 111 (27%), and 88.2% for
+`real -> verified`. real-1's `wrong -> verified` is too low for the same
+reason.
+
+## real-3: the closing check (2026-12-27, aspero 0.54.0)
+
+The last held-out check of typical input, run to decide whether the
+red-team rounds could stop. 500 entries from 167 papers (seed 20261227),
+one a paper at a time, from the same local set as real-1 and real-2, with
+no entry or text in common with either. Drawn before 0.54.0 was run on it.
+
+- **Pass mark, set beforehand.** Of correct entries: verified ≥ 85%,
+  accepted ≥ 95%, flagged ≤ 3%; and none of the verified entries checked
+  naming the wrong work. **It passed.**
+- **Run.** Once, live, on the released 0.54.0: 371 `verified`, 58
+  `plausible`, 57 `not_found`, 6 `mismatch`, 8 `unverifiable`. No panic.
+- **Judging.** Two judges, each with half, checked all 129 entries that
+  didn't verify and a random 120 of the 371 that did (seed 20261228).
+- **Scoring.** The 120 are weighted up to 371, so the figures are
+  estimates. Entries judged not scholarly or not in free sources (60) are
+  left out.
+- **Classes** (estimated over all 500): correct 78.7%, the paper's own
+  slip 6.3%, not in free sources 6.2%, not scholarly 5.8%, the PDF
+  reader's error 3.0%.
+- **Text.** It stays local.
+
+```
+real-3 (live, held out)                     0.54.0
+real -> verified                     ~356/394 (90.3%)    >= 85%
+real -> verified or plausible        ~385/394 (97.7%)    >= 95%
+real -> mismatch or not_found           6/394 (1.5%)     <= 3%
+real -> unverifiable                    3/394 (0.8%)
+verified, naming the wrong work         0/120            0
+wrong -> verified                     ~15/47  (33%)
+```
+
+The five entries behind the last line each name the right work: title
+words out of place, three words dropped from a title, a misspelt title, an
+issue range without its dash, and an article number cut short. They are
+the citing papers' own slips, not near-misses of other works.
+
+What 0.54.0 misses, among the six correct entries flagged:
+- two books with short, common titles, crowded out by their reviews and
+  by other books;
+- a chapter in a one-volume reissue of an encyclopedia, matched to the
+  original;
+- a physics reference with no title;
+- an English title whose record has only the Portuguese one;
+- a Korean journal under another English name.
+
+**Rate limits.** Crossref limited 42 requests in this run; real-1 and
+real-2 had none. That left 8 entries `unverifiable`, 3 of them correct.
+Asked again, 6 of the 8 got a verdict. The figures above are the first
+run's. The cause is being looked into.
+
+No entry, record or page in this round contained instruction-like text.
+
+**The rounds stop here.** The offline replay of every recorded corpus
+stays part of releasing a change to matching, and each confirmed report
+still becomes a test.
+
 ## Failures (`failures.jsonl`)
 
 Every false VERIFIED from the corpus (31) and the adversarial round (48),

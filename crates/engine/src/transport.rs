@@ -149,12 +149,81 @@ pub struct Paced {
     inner: Arc<dyn HttpClient>,
     slots: Slots,
     shared: Option<Shared>,
-    in_flight: Option<Arc<tokio::sync::Semaphore>>,
+    in_flight: Option<InFlight>,
     /// Requests paced apart from the rest ([`lane`](Paced::lane)), and
     /// which: those a provider allows at another rate (Crossref's single
     /// works, beside its lists). Requests in flight are still counted
     /// together.
     lane: Option<(Slots, Matches)>,
+}
+
+/// Requests in flight: at most `max`, and fewer while the provider refuses
+/// them (429). Crossref counts requests at once, its slow searches and its
+/// quick single works together, and refuses fewer than it says it allows
+/// when it's busy (seen 2026-12-27: searches alone, 3 at once and 5 seconds
+/// each, were refused two times in three, one at a time never). Sent again
+/// at the same rate, a request can be refused until its retries are gone.
+struct InFlight {
+    max: usize,
+    permits: tokio::sync::Semaphore,
+    load: std::sync::Mutex<Load>,
+}
+
+/// What a provider bears just now.
+struct Load {
+    /// Permits there are, taken or not.
+    limit: usize,
+    /// Answers since the last refusal or the last permit given back.
+    answered: usize,
+    /// The last refusal's pause; zero once a request is answered.
+    pause: Duration,
+}
+
+impl InFlight {
+    /// Answers in a row before one more may be in flight again.
+    const REGAIN: usize = 5;
+    /// The pause after a refusal, doubled by each that follows it.
+    const PAUSE: Duration = Duration::from_millis(500);
+    const LONGEST_PAUSE: Duration = Duration::from_secs(4);
+
+    fn new(max: usize) -> Self {
+        InFlight {
+            max,
+            permits: tokio::sync::Semaphore::new(max),
+            load: std::sync::Mutex::new(Load {
+                limit: max,
+                answered: 0,
+                pause: Duration::ZERO,
+            }),
+        }
+    }
+
+    /// The request holding `permit` was refused: one fewer may be in
+    /// flight (never none). How long to start nothing.
+    fn refused(&self, permit: tokio::sync::SemaphorePermit<'_>) -> Duration {
+        let mut load = lock(&self.load);
+        load.answered = 0;
+        if load.limit > 1 {
+            load.limit -= 1;
+            permit.forget();
+        }
+        load.pause = (load.pause * 2).clamp(Self::PAUSE, Self::LONGEST_PAUSE);
+        load.pause
+    }
+
+    /// A request was answered.
+    fn answered(&self) {
+        let mut load = lock(&self.load);
+        load.pause = Duration::ZERO;
+        if load.limit < self.max {
+            load.answered += 1;
+            if load.answered >= Self::REGAIN {
+                load.answered = 0;
+                load.limit += 1;
+                self.permits.add_permits(1);
+            }
+        }
+    }
 }
 
 /// Whether a request belongs to a lane.
@@ -189,6 +258,12 @@ impl Slots {
         lock(&self.next).map_or(Duration::ZERO, |next| {
             next.saturating_duration_since(Instant::now())
         })
+    }
+
+    /// Starts none for `pause` from now.
+    fn hold(&self, pause: Duration) {
+        let mut next = lock(&self.next);
+        *next = (*next).max(Instant::now().checked_add(pause));
     }
 }
 
@@ -235,8 +310,10 @@ impl Paced {
 
     /// Keeps at most `n` requests in flight at once (0: no limit), for
     /// providers that refuse concurrent requests rather than fast ones.
+    /// Each refusal (429) lowers it by one, to one at the least, and holds
+    /// every start back a moment; answers raise it again.
     pub fn max_in_flight(mut self, n: usize) -> Self {
-        self.in_flight = (n > 0).then(|| Arc::new(tokio::sync::Semaphore::new(n)));
+        self.in_flight = (n > 0).then(|| InFlight::new(n));
         self
     }
 
@@ -321,14 +398,17 @@ impl HttpClient for Paced {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
         let queued = Instant::now();
         observe::on_wire(Wire::Queued);
-        let _permit = match &self.in_flight {
-            Some(limit) => Some(if let Ok(permit) = limit.try_acquire() {
-                permit
-            } else {
-                // Until a request in flight there finishes.
-                crate::progress::waiting(None);
-                limit.acquire().await.expect("never closed")
-            }),
+        let permit = match &self.in_flight {
+            Some(limit) => {
+                let permit = if let Ok(permit) = limit.permits.try_acquire() {
+                    permit
+                } else {
+                    // Until a request in flight there finishes.
+                    crate::progress::waiting(None);
+                    limit.permits.acquire().await.expect("never closed")
+                };
+                Some((limit, permit))
+            }
             None => None,
         };
         self.start(&request).await;
@@ -354,6 +434,17 @@ impl HttpClient for Paced {
         match &result {
             Ok(resp) => event.emit(Some(resp.status), answered(resp), cost(resp), None),
             Err(e) => event.emit(None, Some(failure(e)), None, None),
+        }
+        if let (Some((limit, permit)), Ok(resp)) = (permit, &result) {
+            if resp.status == 429 {
+                let pause = limit.refused(permit);
+                self.slots.hold(pause);
+                if let Some((slots, _)) = &self.lane {
+                    slots.hold(pause);
+                }
+            } else {
+                limit.answered();
+            }
         }
         result
     }
@@ -558,6 +649,103 @@ mod tests {
         }
         starts.sort_unstable();
         assert_eq!(starts, [0, 250, 500, 750]);
+    }
+
+    /// Refuses any request beyond `allowed` at once, as Crossref does; each
+    /// takes a second.
+    struct Refusing {
+        allowed: usize,
+        running: std::sync::atomic::AtomicUsize,
+        refused: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl HttpClient for Refusing {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, Error> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let status = if self.running.fetch_add(1, SeqCst) >= self.allowed {
+                self.refused.fetch_add(1, SeqCst);
+                429
+            } else {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                200
+            };
+            self.running.fetch_sub(1, SeqCst);
+            Ok(HttpResponse::new(
+                status,
+                vec![],
+                vec![],
+                Timestamp::UNIX_EPOCH,
+            ))
+        }
+    }
+
+    /// A provider that bears fewer at once than its limit says refuses now
+    /// and then, as one more is tried, and not most of what it's sent.
+    #[tokio::test(start_paused = true)]
+    async fn refusals_lower_how_many_are_in_flight() {
+        let inner = Arc::new(Refusing {
+            allowed: 1,
+            running: 0.into(),
+            refused: 0.into(),
+        });
+        let paced = Arc::new(
+            Paced::new("test", inner.clone(), Duration::from_millis(100)).max_in_flight(3),
+        );
+        let mut tasks = Vec::new();
+        for _ in 0..40 {
+            let paced = paced.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut tries = 1;
+                while paced
+                    .send(HttpRequest::get("http://x"))
+                    .await
+                    .unwrap()
+                    .status
+                    == 429
+                {
+                    tries += 1;
+                }
+                tries
+            }));
+        }
+        let mut most = 0;
+        for t in tasks {
+            most = most.max(t.await.unwrap());
+        }
+        let refused = inner.refused.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(refused <= 12, "{refused} refused");
+        assert!(most <= 4, "one was refused {most} times");
+    }
+
+    /// The limit comes back: refused once, a provider that bears them all
+    /// again gets as many at once as before.
+    #[test]
+    fn answers_raise_the_limit_again() {
+        let limit = InFlight::new(3);
+        for _ in 0..5 {
+            limit.refused(limit.permits.try_acquire().unwrap());
+        }
+        assert_eq!(limit.permits.available_permits(), 1);
+        for _ in 0..30 {
+            limit.answered();
+        }
+        assert_eq!(limit.permits.available_permits(), 3);
+    }
+
+    /// Each refusal in a row doubles the pause, up to the longest.
+    #[test]
+    fn refusals_in_a_row_wait_longer() {
+        let limit = InFlight::new(1);
+        let mut pauses = Vec::new();
+        for _ in 0..5 {
+            let permit = limit.permits.try_acquire().unwrap();
+            pauses.push(limit.refused(permit).as_millis());
+        }
+        assert_eq!(pauses, [500, 1000, 2000, 4000, 4000]);
+        limit.answered();
+        let permit = limit.permits.try_acquire().unwrap();
+        assert_eq!(limit.refused(permit), InFlight::PAUSE);
     }
 
     /// Requests a lane picks keep to its rate, on slots of their own: the

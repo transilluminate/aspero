@@ -12,7 +12,7 @@
 //!
 //! Free to use. Requests carry a `mailto`, which puts them in the "polite"
 //! pool (observed 2026-11: 10 req/s for single works, 3 req/s for lists, 3
-//! concurrent).
+//! concurrent, though it refuses fewer at once when its searches are slow).
 
 mod http;
 mod wire;
@@ -102,8 +102,6 @@ impl Crossref {
         }
     }
 
-    /// Paced for the polite pool's list limit (3 req/s), the stricter of
-    /// its two.
     /// Whether `request` asks for one work (`/works/{doi}`): Crossref
     /// allows those faster than lists (searches, batched lookups), so they
     /// can be paced apart, [`single_work_interval`](Self::single_work_interval)
@@ -124,6 +122,8 @@ impl Crossref {
         Duration::from_millis(if polite { 200 } else { 400 })
     }
 
+    /// Paced for the polite pool's list limit (3 req/s), the stricter of
+    /// its two.
     pub fn default_policy() -> ResiliencePolicy {
         let mut policy = ResiliencePolicy::default();
         policy.min_interval = Duration::from_millis(350);

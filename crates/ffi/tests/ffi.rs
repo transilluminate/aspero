@@ -7,8 +7,9 @@ use aspero_ffi::records::ReadError;
 use aspero_ffi::records::{
     Agreement, AnalysisKind, Author, BibFormat, BibProblem, CitationManager, CiteFormat, Claim,
     Coverage, ErrorKind, ExportFormat, KeyStatus, LookupStatus, PageKind, PageSource, Reason,
-    SearchBoolean, SearchField, SearchFilter, SearchFilterValue, SearchNode, SearchRelation,
-    SearchRequest, SearchSort, SeedProblem, StyleError, StyleSource, Verdict, WebPage, Work,
+    SearchBoolean, SearchField, SearchFilter, SearchFilterValue, SearchNode, SearchPart,
+    SearchRefusalReason, SearchRelation, SearchRequest, SearchSort, SeedProblem, StudyKind,
+    StyleError, StyleSource, Verdict, WebPage, Work,
 };
 use aspero_ffi::{Aspero, AsperoError, CallToken, Config, Patience};
 
@@ -905,10 +906,13 @@ fn search_supports_says_why_and_search_fails_the_same_way() {
         None
     );
     let crossref = aspero.search_supports(at("crossref"), nested_tree(), None);
-    assert_eq!(
-        crossref.as_deref(),
-        Some("Crossref can't combine terms with any")
-    );
+    let crossref = crossref.unwrap();
+    assert_eq!(crossref.message, "Crossref can't combine terms with any");
+    assert_eq!(crossref.source.as_deref(), Some("crossref"));
+    assert!(matches!(
+        crossref.reason,
+        SearchRefusalReason::CombineAny { .. }
+    ));
     let across = SearchNode::Any {
         nodes: vec![
             term(SearchField::Title, "deep learning"),
@@ -919,6 +923,7 @@ fn search_supports_says_why_and_search_fails_the_same_way() {
     assert_eq!(
         aspero
             .search_supports(at("openalex"), across.clone(), None)
+            .map(|r| r.message)
             .as_deref(),
         Some(reason)
     );
@@ -1025,6 +1030,7 @@ fn identifiers_search_where_their_kind_is_taken() {
         assert_eq!(
             aspero
                 .search_supports(at(source), id(value), None)
+                .map(|r| r.message)
                 .as_deref(),
             Some(reason)
         );
@@ -1038,6 +1044,7 @@ fn identifiers_search_where_their_kind_is_taken() {
     assert_eq!(
         aspero
             .search_supports(at("openalex"), kinds.clone(), None)
+            .map(|r| r.message)
             .as_deref(),
         Some("OpenAlex can't combine DOI and PMID with any, only identifiers of one kind")
     );
@@ -1053,6 +1060,7 @@ fn identifiers_search_where_their_kind_is_taken() {
     assert_eq!(
         aspero
             .search_supports(None, id("nature14539"), None)
+            .map(|r| r.message)
             .as_deref(),
         Some(reason)
     );
@@ -1099,6 +1107,7 @@ fn since_picks_a_source_that_can_and_one_that_cant_says_why() {
         assert_eq!(
             aspero
                 .search_supports(at(source), keywords.clone(), day())
+                .map(|r| r.message)
                 .as_deref(),
             Some(reason)
         );
@@ -1122,7 +1131,10 @@ fn since_picks_a_source_that_can_and_one_that_cant_says_why() {
     let reason = "invalid date \"1 Nov 2026\": expected YYYY-MM-DD";
     let bad = || Some("1 Nov 2026".to_owned());
     assert_eq!(
-        aspero.search_supports(None, keywords, bad()).as_deref(),
+        aspero
+            .search_supports(None, keywords, bad())
+            .map(|r| r.message)
+            .as_deref(),
         Some(reason)
     );
     let request = SearchRequest {
@@ -1175,6 +1187,7 @@ fn a_query_replaces_text_and_fields() {
     assert_eq!(
         aspero
             .search_supports(None, bad_id.clone(), None)
+            .map(|r| r.message)
             .as_deref(),
         Some("\"Yann LeCun\" is neither an ORCID nor an OpenAlex author id (A…)")
     );
@@ -1293,6 +1306,7 @@ fn sources_turned_off_are_left_out_and_say_so() {
                 term(SearchField::Keywords, "x"),
                 None
             )
+            .map(|r| r.message)
             .as_deref(),
         Some("Europe PMC is turned off")
     );
@@ -1552,4 +1566,129 @@ fn works_given_compare_with_a_claim_as_verify_scores_its_own() {
     // A claim that can't be read compares as empty.
     let empty = aspero.compare(Claim::default(), vec![seymour]);
     assert_eq!(empty[0].checks.title, Agreement::Unknown);
+}
+
+/// The reason a source can't is a case, the same beforehand and on the
+/// failed search, with the source's name and the English beside it.
+#[test]
+fn a_refusal_says_why_as_a_case() {
+    let aspero = aspero(None);
+    let field = |field| SearchPart::Field { field };
+    let trials = SearchNode::Filter {
+        filter: SearchFilterValue::StudyKind {
+            kind: StudyKind::Trial,
+        },
+    };
+    let any = SearchNode::Any {
+        nodes: vec![
+            term(SearchField::Title, "deep learning"),
+            term(SearchField::Author, "LeCun"),
+        ],
+    };
+    let cites = SearchNode::Relation {
+        relation: SearchRelation::Cites,
+        id: "10.1038/nature14539".into(),
+    };
+    let phrase = SearchNode::Term {
+        field: SearchField::Title,
+        value: "deep learning".into(),
+        phrase: true,
+    };
+    let french = SearchNode::Filter {
+        filter: SearchFilterValue::Language { code: "fr".into() },
+    };
+    for (source, query, reason) in [
+        (
+            "openalex",
+            trials,
+            SearchRefusalReason::StudyKind {
+                kind: StudyKind::Trial,
+            },
+        ),
+        (
+            "openalex",
+            any,
+            SearchRefusalReason::CombineAny {
+                parts: vec![field(SearchField::Title), field(SearchField::Author)],
+            },
+        ),
+        (
+            "crossref",
+            term(SearchField::Abstract, "sepsis"),
+            SearchRefusalReason::Field {
+                field: SearchField::Abstract,
+            },
+        ),
+        (
+            "crossref",
+            french,
+            SearchRefusalReason::Filter {
+                filter: SearchFilter::Language,
+            },
+        ),
+        (
+            "crossref",
+            cites,
+            SearchRefusalReason::Relation {
+                relation: SearchRelation::Cites,
+            },
+        ),
+        ("crossref", phrase, SearchRefusalReason::Phrases),
+        (
+            "openlibrary",
+            term(SearchField::Identifier, "10.1038/nature14539"),
+            SearchRefusalReason::IdentifierKind { kind: "doi".into() },
+        ),
+    ] {
+        let refusal = aspero
+            .search_supports(Some(source.into()), query.clone(), None)
+            .unwrap();
+        assert_eq!(refusal.reason, reason, "{}", refusal.message);
+        assert_eq!(refusal.source.as_deref(), Some(source));
+        assert!(!refusal.no_other_source);
+        let request = SearchRequest {
+            source: Some(source.into()),
+            query: Some(query),
+            ..search_request("")
+        };
+        let failure = block_on(aspero.search(request, Patience::Offline, None))
+            .unwrap()
+            .failure
+            .unwrap();
+        assert_eq!(failure.kind, ErrorKind::Unsupported);
+        assert_eq!(failure.refusal, Some(refusal));
+    }
+
+    let since = |source: Option<&str>| {
+        aspero.search_supports(
+            source.map(Into::into),
+            term(SearchField::Keywords, "sepsis"),
+            Some("2026-11-01".into()),
+        )
+    };
+    assert_eq!(
+        since(Some("openalex")).unwrap().reason,
+        SearchRefusalReason::Since { paid_plan: true }
+    );
+    // The sort is asked for with the request, not in a query.
+    let request = SearchRequest {
+        source: Some("datacite".into()),
+        sort: Some(SearchSort::Newest),
+        ..search_request("sepsis")
+    };
+    let failure = block_on(aspero.search(request, Patience::Offline, None))
+        .unwrap()
+        .failure
+        .unwrap();
+    assert_eq!(
+        failure.refusal.unwrap().reason,
+        SearchRefusalReason::Sort {
+            sort: SearchSort::Newest
+        }
+    );
+    // Nobody's fault but the query's: no source is named.
+    let bad = aspero
+        .search_supports(None, term(SearchField::Identifier, "nature14539"), None)
+        .unwrap();
+    assert_eq!((bad.source, bad.reason), (None, SearchRefusalReason::Other));
 }

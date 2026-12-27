@@ -151,10 +151,13 @@ pub(crate) fn check(resp: &HttpResponse, keyed: bool) -> Result<(), Error> {
         // OpenAlex's own refusals are JSON: another's (a network that looks
         // into HTTPS) says nothing of the key.
         403 if message.is_none() => status_error(resp, None),
-        401 | 403 if !keyed => Error::UnsupportedQuery(format!(
-            "OpenAlex needs an API key for this{}",
-            message.map(|m| format!(": {m}")).unwrap_or_default()
-        )),
+        401 | 403 if !keyed => Error::UnsupportedQuery(
+            format!(
+                "OpenAlex needs an API key for this{}",
+                message.map(|m| format!(": {m}")).unwrap_or_default()
+            )
+            .into(),
+        ),
         401 | 403 => Error::AuthRejected { message },
         _ => status_error(resp, message),
     })

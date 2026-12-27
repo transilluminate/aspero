@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use aspero_core::{
     BooleanSupport, Capabilities, Error, ErrorKind, FieldSet, Filter, FilterValue, Hit, IdKind,
-    Lookup, Page, Provider, ProviderId, QueryNode, Raw, Relation, ResiliencePolicy, Response,
-    Result, SearchMode, SearchQuery, Sort, SourceRecord, TermField, Usage, Work, WorkId, YearRange,
+    Lookup, Page, Provider, ProviderId, QueryNode, Raw, RefusalReason, Relation, ResiliencePolicy,
+    Response, Result, SearchMode, SearchQuery, Sort, SourceRecord, TermField, Usage, Work, WorkId,
+    YearRange,
 };
 use aspero_engine::{Engine, EngineError, Outcome};
 use async_trait::async_trait;
@@ -150,7 +151,7 @@ impl Provider for Mock {
         Ok(self.respond(lookups))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), aspero_core::Refusal> {
         aspero_core::query::check_supported(tree, &self.caps, "Mock")
     }
 
@@ -445,9 +446,9 @@ async fn missing_fields_and_sorts_fail_rather_than_widen_the_search() {
     let engine = engine(vec![(mock.clone(), 10)]);
     let unsupported = |r: std::result::Result<_, EngineError>| match r {
         Err(EngineError::Provider {
-            error: Error::Unsupported(what),
+            error: Error::UnsupportedQuery(refusal),
             ..
-        }) => what,
+        }) => (refusal.reason, refusal.message),
         other => panic!("{:?}", other.map(|_: aspero_engine::SearchReport| ())),
     };
 
@@ -456,21 +457,33 @@ async fn missing_fields_and_sorts_fail_rather_than_widen_the_search() {
     q.title = Some("Deep learning".into());
     assert_eq!(
         unsupported(engine.search(Some("fields"), &q).await),
-        "search by title"
+        (
+            RefusalReason::Field(TermField::Title),
+            "fields can't search by title".to_owned()
+        )
     );
     // Unnamed, no other source can either.
     match engine.search(None, &q).await {
         Err(EngineError::Provider {
             error: Error::UnsupportedQuery(why),
             ..
-        }) => assert_eq!(why, "search by title, and no other source can"),
+        }) => {
+            assert_eq!(
+                why.message,
+                "fields can't search by title, and no other source can"
+            );
+            assert!(why.no_other_source);
+        }
         other => panic!("{:?}", other.map(|_| ())),
     }
     q.title = None;
     q.sort = Sort::Newest;
     assert_eq!(
         unsupported(engine.search(Some("fields"), &q).await),
-        "sorting newest first"
+        (
+            RefusalReason::Sort(Sort::Newest),
+            "fields can't sort newest first".to_owned()
+        )
     );
     assert!(mock.searches.lock().unwrap().is_empty());
 
@@ -599,7 +612,7 @@ async fn since_picks_the_first_source_that_can_and_is_never_ignored() {
         Err(EngineError::Provider {
             provider,
             error: Error::UnsupportedQuery(r),
-        }) => assert_eq!((provider.as_str(), r.as_str()), ("first", reason)),
+        }) => assert_eq!((provider.as_str(), r.message.as_str()), ("first", reason)),
         other => panic!("{:?}", other.map(|_| ())),
     }
     assert_eq!(
@@ -791,7 +804,7 @@ async fn trees_a_source_cant_say_fail_as_search_supports_says() {
         Err(EngineError::Provider {
             error: Error::UnsupportedQuery(r),
             ..
-        }) => assert_eq!(r, reason),
+        }) => assert_eq!(r.message, reason),
         other => panic!("{other:?}"),
     }
     let abstracts = QueryNode::term(TermField::Abstract, "x");

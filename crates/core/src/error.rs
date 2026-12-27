@@ -86,10 +86,10 @@ pub enum Error {
     Unsupported(&'static str),
 
     /// The provider can't say this query: its tree, or its date added
-    /// ([`SearchQuery::since`](crate::SearchQuery::since)). The reason is
-    /// in English.
+    /// ([`SearchQuery::since`](crate::SearchQuery::since)), or lacks a field
+    /// or the sort it asks for: why, in English and as data.
     #[error("unsupported: {0}")]
-    UnsupportedQuery(String),
+    UnsupportedQuery(crate::Refusal),
 
     /// The response arrived but couldn't be understood.
     #[error("could not decode response: {0}")]

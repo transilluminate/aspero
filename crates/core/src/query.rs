@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::http::escape_lucene;
 use crate::id::WorkId;
 use crate::provider::{Capabilities, Filter, YearRange};
+use crate::refusal::{Refusal, RefusalReason};
 use crate::work::{StudyKind, WorkType};
 
 /// A search as a tree. Groups hold any number of nodes; leaves are terms
@@ -726,7 +727,7 @@ const LANGUAGES: &[(&str, &str, &str)] = &[
 /// [`Provider::express`](crate::Provider::express), then check what's
 /// particular to their syntax. `source` names the provider in reasons:
 /// "Crossref can't search by abstract".
-pub fn check_supported(tree: &QueryNode, caps: &Capabilities, source: &str) -> Result<(), String> {
+pub fn check_supported(tree: &QueryNode, caps: &Capabilities, source: &str) -> Result<(), Refusal> {
     check_node(tree, caps, source, 0)
 }
 
@@ -735,18 +736,24 @@ fn check_node(
     caps: &Capabilities,
     source: &str,
     depth: usize,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     let nodes = match node {
         QueryNode::All(nodes) => nodes,
         QueryNode::Any(nodes) => {
             if caps.search_any == BooleanSupport::No {
-                return Err(format!("{source} can't combine terms with any"));
+                return Err(Refusal::new(
+                    RefusalReason::CombineAny(node.parts()),
+                    format!("{source} can't combine terms with any"),
+                ));
             }
             nodes
         }
         QueryNode::None(nodes) => {
             if caps.search_none == BooleanSupport::No {
-                return Err(format!("{source} can't leave out terms with none"));
+                return Err(Refusal::new(
+                    RefusalReason::LeaveOut(node.parts()),
+                    format!("{source} can't leave out terms with none"),
+                ));
             }
             nodes
         }
@@ -754,14 +761,14 @@ fn check_node(
             return if caps.search_filters.contains(&t.field.filter()) {
                 Ok(())
             } else {
-                Err(format!("{source} can't search by {}", t.field.name()))
+                Err(Refusal::field(source, t.field))
             };
         }
         QueryNode::Filter(f) => {
             return if caps.search_filters.contains(&f.filter()) {
                 Ok(())
             } else {
-                Err(match f {
+                let why = match f {
                     FilterValue::Years(_) => format!("{source} can't filter by year"),
                     FilterValue::WorkType(_) => format!("{source} can't filter by work type"),
                     FilterValue::OpenAccess(_) => format!("{source} can't filter by open access"),
@@ -775,6 +782,10 @@ fn check_node(
                     FilterValue::StudyKind(_) => {
                         format!("{source} can't tell reviews or trials from other works")
                     }
+                };
+                Err(Refusal {
+                    message: why,
+                    ..Refusal::node(source, node)
                 })
             };
         }
@@ -782,15 +793,16 @@ fn check_node(
             return if caps.relations.contains(&r.relation) {
                 Ok(())
             } else {
-                Err(match r.relation {
+                let why = match r.relation {
                     Relation::Cites => format!("{source} can't find the works citing a work"),
                     Relation::CitedBy => format!("{source} can't find the works a work cites"),
-                })
+                };
+                Err(Refusal::new(RefusalReason::Relation(r.relation), why))
             };
         }
     };
     if depth > 0 && !caps.search_nesting {
-        return Err(format!("{source} can't put groups inside groups"));
+        return Err(format!("{source} can't put groups inside groups").into());
     }
     nodes
         .iter()
@@ -803,21 +815,21 @@ fn check_node(
 /// can't.
 pub fn render_lucene(
     tree: &QueryNode,
-    leaf: &mut dyn FnMut(&QueryNode) -> Result<String, String>,
-) -> Result<String, String> {
+    leaf: &mut dyn FnMut(&QueryNode) -> Result<String, Refusal>,
+) -> Result<String, Refusal> {
     render(tree, leaf, false)
 }
 
 fn render(
     node: &QueryNode,
-    leaf: &mut dyn FnMut(&QueryNode) -> Result<String, String>,
+    leaf: &mut dyn FnMut(&QueryNode) -> Result<String, Refusal>,
     nested: bool,
-) -> Result<String, String> {
+) -> Result<String, Refusal> {
     let join = |nodes: &[QueryNode], op: &str, leaf: &mut dyn FnMut(&QueryNode) -> _| {
         nodes
             .iter()
             .map(|n| render(n, leaf, true))
-            .collect::<Result<Vec<String>, String>>()
+            .collect::<Result<Vec<String>, Refusal>>()
             .map(|parts| parts.join(op))
     };
     let wrap = |s: String| if nested { format!("({s})") } else { s };
@@ -1116,23 +1128,33 @@ mod tests {
         let check = |tree: &QueryNode, caps: &Capabilities| check_supported(tree, caps, "Src");
         assert_eq!(check(&title("x"), &flat), Ok(()));
         assert_eq!(
-            check(&QueryNode::term(TermField::Abstract, "x"), &flat).unwrap_err(),
+            check(&QueryNode::term(TermField::Abstract, "x"), &flat)
+                .unwrap_err()
+                .message,
             "Src can't search by abstract"
         );
         assert_eq!(
-            check(&QueryNode::filter(FilterValue::NotRetracted), &flat).unwrap_err(),
+            check(&QueryNode::filter(FilterValue::NotRetracted), &flat)
+                .unwrap_err()
+                .message,
             "Src can't leave out retracted works"
         );
         assert_eq!(
-            check(&QueryNode::relation(Relation::Cites, "W1"), &flat).unwrap_err(),
+            check(&QueryNode::relation(Relation::Cites, "W1"), &flat)
+                .unwrap_err()
+                .message,
             "Src can't find the works citing a work"
         );
         assert_eq!(
-            check(&QueryNode::Any(vec![title("a"), title("b")]), &flat).unwrap_err(),
+            check(&QueryNode::Any(vec![title("a"), title("b")]), &flat)
+                .unwrap_err()
+                .message,
             "Src can't combine terms with any"
         );
         assert_eq!(
-            check(&QueryNode::None(vec![title("a")]), &flat).unwrap_err(),
+            check(&QueryNode::None(vec![title("a")]), &flat)
+                .unwrap_err()
+                .message,
             "Src can't leave out terms with none"
         );
         let shallow = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, false);
@@ -1141,7 +1163,7 @@ mod tests {
             QueryNode::Any(vec![title("b"), title("c")]),
         ]);
         assert_eq!(
-            check(&nested, &shallow).unwrap_err(),
+            check(&nested, &shallow).unwrap_err().message,
             "Src can't put groups inside groups"
         );
         let deep = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, true);
@@ -1165,7 +1187,7 @@ mod tests {
                 &t.value,
                 t.phrase,
             )),
-            _ => Err("no".to_owned()),
+            _ => Err(Refusal::from("no".to_owned())),
         };
         assert_eq!(
             render_lucene(&tree, &mut leaf).unwrap(),
@@ -1189,7 +1211,7 @@ mod tests {
             title("a"),
             QueryNode::filter(FilterValue::HasAbstract),
         ]);
-        assert_eq!(render_lucene(&bad, &mut leaf).unwrap_err(), "no");
+        assert_eq!(render_lucene(&bad, &mut leaf).unwrap_err().message, "no");
         assert_eq!(
             lucene_years(
                 "PUB_YEAR",

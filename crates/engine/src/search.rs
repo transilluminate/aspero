@@ -21,8 +21,8 @@
 use std::sync::Arc;
 
 use aspero_core::{
-    Error, FieldSet, Filter, FilterValue, IdKind, Page, Provider, ProviderId, QueryNode, Response,
-    SearchMode, SearchQuery, Sort, Usage, WorkId, YearRange,
+    Error, FieldSet, Filter, FilterValue, IdKind, Page, Provider, ProviderId, QueryNode, Refusal,
+    RefusalReason, Response, SearchMode, SearchQuery, Sort, TermField, Usage, WorkId, YearRange,
 };
 use jiff::civil::Date;
 
@@ -99,6 +99,21 @@ impl Engine {
         tree: &QueryNode,
         since: Option<Date>,
     ) -> Option<String> {
+        self.search_refusal(source, tree, since)
+            .map(|(_, refusal)| refusal.message)
+    }
+
+    /// [`search_supports_since`](Self::search_supports_since), with the
+    /// reason as data and the source whose it is (the first asked, when
+    /// none can). A tree that's no source's fault (nothing to search by,
+    /// an identifier that isn't one) is [`RefusalReason::Other`], without
+    /// a source.
+    pub fn search_refusal(
+        &self,
+        source: Option<&str>,
+        tree: &QueryNode,
+        since: Option<Date>,
+    ) -> Option<(Option<ProviderId>, Refusal)> {
         let can = |entry: &Entry| {
             check_since(entry, since)?;
             Self::prepare_tree(entry, tree.clone(), None)
@@ -109,12 +124,20 @@ impl Engine {
         };
         match result {
             Ok(Some(_)) => None,
-            Ok(None) => Some(EngineError::NothingToSearch.to_string()),
+            Ok(None) => Some((None, EngineError::NothingToSearch.to_string().into())),
             Err(EngineError::Provider {
-                error: Error::UnsupportedQuery(reason),
-                ..
-            }) => Some(reason),
-            Err(e) => Some(e.to_string()),
+                provider,
+                error: Error::UnsupportedQuery(refusal),
+            }) => Some((Some(provider), refusal)),
+            Err(e) => {
+                let whose = match &e {
+                    EngineError::Provider { provider, .. } | EngineError::Disabled(provider) => {
+                        Some(provider.clone())
+                    }
+                    _ => None,
+                };
+                Some((whose, e.to_string().into()))
+            }
         }
     }
 
@@ -324,7 +347,7 @@ impl Engine {
         citation: bool,
         can: impl Fn(&Entry) -> Result<T, EngineError>,
     ) -> Result<(&Entry, T), EngineError> {
-        let mut first: Option<(ProviderId, String)> = None;
+        let mut first: Option<(ProviderId, Refusal)> = None;
         let searching = self
             .searching()
             .into_iter()
@@ -334,23 +357,23 @@ impl Engine {
                 Ok(t) => return Ok((entry, t)),
                 Err(EngineError::Provider {
                     provider,
-                    error: Error::UnsupportedQuery(reason),
+                    error: Error::UnsupportedQuery(refusal),
                 }) => {
-                    first.get_or_insert((provider, reason));
+                    first.get_or_insert((provider, refusal));
                 }
                 Err(EngineError::Provider {
                     provider,
                     error: Error::Unsupported(what),
                 }) => {
-                    first.get_or_insert((provider, what.to_owned()));
+                    first.get_or_insert((provider, what.to_owned().into()));
                 }
                 Err(e) => return Err(e),
             }
         }
         match first {
-            Some((provider, reason)) => Err(EngineError::Provider {
+            Some((provider, refusal)) => Err(EngineError::Provider {
                 provider,
-                error: Error::UnsupportedQuery(format!("{reason}, and no other source can")),
+                error: Error::UnsupportedQuery(refusal.and_no_other_source()),
             }),
             None => Err(EngineError::NoCapableProvider(if citation {
                 "citation search"
@@ -372,15 +395,15 @@ impl Engine {
     ) -> Result<(SearchQuery, Vec<Filter>), EngineError> {
         let provider = entry.provider.id();
         let caps = entry.provider.capabilities();
-        let refuse = |what| EngineError::Provider {
+        let failed = |error| EngineError::Provider {
             provider: provider.clone(),
-            error: Error::Unsupported(what),
+            error,
         };
         if !caps.search {
-            return Err(refuse("search"));
+            return Err(failed(Error::Unsupported("search")));
         }
         if query.mode == SearchMode::Citation && !caps.citation_search {
-            return Err(refuse("citation search"));
+            return Err(failed(Error::Unsupported("citation search")));
         }
         // Never ignored: a watch would see old works as new.
         check_since(entry, query.since)?;
@@ -391,17 +414,24 @@ impl Engine {
             .filter(|f| !caps.search_filters.contains(f))
             .partition(|f| f.is_field());
         if let Some(field) = missing_fields.first() {
-            return Err(refuse(match field {
-                Filter::Author => "search by author",
-                Filter::Title => "search by title",
-                _ => "search by container",
-            }));
+            let field = match field {
+                Filter::Author => TermField::Author,
+                Filter::Title => TermField::Title,
+                _ => TermField::Container,
+            };
+            let refusal = Refusal::field(provider.as_str(), field);
+            return Err(failed(Error::UnsupportedQuery(refusal)));
         }
         if query.sort != Sort::Relevance && !caps.sorts.contains(&query.sort) {
-            return Err(refuse(match query.sort {
-                Sort::Newest => "sorting newest first",
-                _ => "sorting most cited first",
-            }));
+            let order = match query.sort {
+                Sort::Newest => "newest",
+                _ => "most cited",
+            };
+            let refusal = Refusal::new(
+                RefusalReason::Sort(query.sort),
+                format!("{provider} can't sort {order} first"),
+            );
+            return Err(failed(Error::UnsupportedQuery(refusal)));
         }
         let mut sent = query.clone();
         for filter in &ignored_filters {

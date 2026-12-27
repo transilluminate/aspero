@@ -25,8 +25,8 @@ use aspero_core::query::check_supported;
 use aspero_core::{
     AuthorId, Capabilities, Cursor, Doi, Error, Field, FieldSet, Filter, FilterValue, Hit,
     HttpClient, HttpRequest, HttpResponse, IdKind, Lookup, Page, Pii, Provider, ProviderId,
-    QueryNode, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort, SourceRecord,
-    Term, TermField, WorkId, YearRange,
+    QueryNode, QueryPart, Refusal, RefusalReason, ResiliencePolicy, Response, Result, SearchMode,
+    SearchQuery, Sort, SourceRecord, Term, TermField, WorkId, YearRange,
 };
 use async_trait::async_trait;
 
@@ -421,7 +421,7 @@ impl Provider for Crossref {
         Ok(Response::new(Page::new(hits, list.total_results, next)))
     }
 
-    fn express(&self, tree: &QueryNode) -> std::result::Result<(), String> {
+    fn express(&self, tree: &QueryNode) -> std::result::Result<(), Refusal> {
         express(tree, &self.capabilities).map(|_| ())
     }
 }
@@ -448,21 +448,28 @@ struct Tree {
 /// any: repeated `doi:` filters OR, joined with AND to the rest (checked live
 /// 2026-11-14). It holds no arXiv works (their DOIs are DataCite's), and
 /// its filters can't leave anything out.
-fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, String> {
+fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, Refusal> {
     const NAME: &str = "Crossref";
     let nodes = match tree {
         QueryNode::All(nodes) => nodes.iter().collect(),
         node => vec![node],
     };
+    let kind =
+        |id: &WorkId, why: String| Refusal::new(RefusalReason::IdentifierKind(id.kind()), why);
+    let twice = |part, why: &str| {
+        let why = format!("{NAME} can't require two {why}");
+        Refusal::new(RefusalReason::RequireTwo(part), why)
+    };
     let doi = |t: &Term| match t.work_id()? {
         WorkId::Doi(doi) if doi.as_str().contains(',') => {
-            Err(format!("{NAME} can't filter by a DOI holding a comma"))
+            Err(format!("{NAME} can't filter by a DOI holding a comma").into())
         }
         WorkId::Doi(doi) => Ok(doi.as_str().to_owned()),
-        WorkId::Arxiv(_) => Err(format!(
-            "{NAME} has no arXiv works: their DOIs are DataCite's"
+        id @ WorkId::Arxiv(_) => Err(kind(
+            &id,
+            format!("{NAME} has no arXiv works: their DOIs are DataCite's"),
         )),
-        _ => Err(format!("{NAME} finds works by DOI only")),
+        id => Err(kind(&id, format!("{NAME} finds works by DOI only"))),
     };
     let identifier = |node: &QueryNode| match node {
         QueryNode::Term(t) if t.field == TermField::Identifier => Some(t.clone()),
@@ -487,8 +494,9 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, S
             }
         };
         if dois.replace(found).is_some() {
-            return Err(format!(
-                "{NAME} can't require two DOIs at once, only any of them"
+            return Err(twice(
+                QueryPart::Field(TermField::Identifier),
+                "DOIs at once, only any of them",
             ));
         }
     }
@@ -500,16 +508,22 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, S
     for leaf in &rest {
         match leaf {
             QueryNode::Term(t) if t.phrase => {
-                return Err(format!("{NAME} can't search for phrases"));
+                return Err(Refusal::new(
+                    RefusalReason::Phrases,
+                    format!("{NAME} can't search for phrases"),
+                ));
             }
             QueryNode::Term(t) if t.field == TermField::AuthorId => {
                 let Some(AuthorId::Orcid(id)) = AuthorId::parse(&t.value) else {
-                    return Err(format!(
-                        "{NAME} finds authors by ORCID, not OpenAlex author ids"
-                    ));
+                    return Err(
+                        format!("{NAME} finds authors by ORCID, not OpenAlex author ids").into(),
+                    );
                 };
                 if orcid.replace(id).is_some() {
-                    return Err(format!("{NAME} can't require two ORCIDs at once"));
+                    return Err(twice(
+                        QueryPart::Field(TermField::AuthorId),
+                        "ORCIDs at once",
+                    ));
                 }
             }
             QueryNode::Term(t) => {
@@ -518,7 +532,7 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, S
                     TermField::Title => "query.title",
                     TermField::Author => "query.author",
                     TermField::Container => "query.container-title",
-                    _ => return Err(format!("{NAME} can't search by {}", t.field.name())),
+                    _ => return Err(Refusal::field(NAME, t.field)),
                 };
                 match out.params.iter_mut().find(|(p, _)| *p == param) {
                     Some((_, words)) => {
@@ -547,13 +561,16 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, S
                 let crossref = wire::crossref_type(t)
                     .ok_or_else(|| format!("{NAME} has no work type matching {:?}", t.as_csl()))?;
                 if work_type.replace(crossref).is_some() {
-                    return Err(format!("{NAME} can't require two work types at once"));
+                    return Err(twice(
+                        QueryPart::Filter(Filter::WorkType),
+                        "work types at once",
+                    ));
                 }
             }
             QueryNode::Filter(FilterValue::HasAbstract) => {
                 out.filters.push("has-abstract:true".into());
             }
-            other => return Err(format!("{NAME} can't search by {}", other.leaf_name())),
+            other => return Err(Refusal::node(NAME, other)),
         }
     }
     // The queries are scored together, so a journal's few words beside
@@ -568,7 +585,8 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<Tree, S
         return Err(format!(
             "{NAME} can't keep to a journal beside other terms: it ranks works by the \
              journal's name, without requiring it"
-        ));
+        )
+        .into());
     }
     if let Some(years) = years {
         out.filters

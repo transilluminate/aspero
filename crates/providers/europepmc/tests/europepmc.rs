@@ -436,17 +436,20 @@ fn orcids_are_author_ids_and_languages_medline_codes() {
     let (epmc, _) = provider([]);
     assert_eq!(
         epmc.express(&QueryNode::term(TermField::AuthorId, "A5023888391"))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "Europe PMC finds authors by ORCID, not OpenAlex author ids"
     );
     assert_eq!(
         epmc.express(&QueryNode::relation(aspero_core::Relation::Cites, "W1"))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "Europe PMC can't find the works citing a work"
     );
     assert_eq!(
         epmc.express(&QueryNode::filter(FilterValue::WorkType(WorkType::Book)))
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
         "Europe PMC can't filter by work type"
     );
 }
@@ -488,7 +491,7 @@ fn identifiers_are_lookup_clauses_with_full_boolean() {
         ("978-0-262-03561-3", "ISBN"),
     ] {
         assert_eq!(
-            express(id_term(other)).unwrap_err(),
+            express(id_term(other)).unwrap_err().message,
             format!("Europe PMC can't find works by {kind}")
         );
     }

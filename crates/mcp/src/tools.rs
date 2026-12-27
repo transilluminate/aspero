@@ -167,9 +167,9 @@ impl From<EngineError> for ToolError {
         let message = match &e {
             // As `search_supports` says it.
             EngineError::Provider {
-                error: aspero_core::Error::UnsupportedQuery(reason),
+                error: aspero_core::Error::UnsupportedQuery(refusal),
                 ..
-            } => reason.clone(),
+            } => refusal.message.clone(),
             _ if e.kind() == ErrorKind::BudgetSpent => format!(
                 "{e}; the provider's own budget is spent until it resets (OpenAlex's is daily)"
             ),

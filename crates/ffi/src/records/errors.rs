@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use aspero_engine as engine;
 
-use super::BudgetCap;
+use super::{BudgetCap, SearchRefusal};
 
 /// What went wrong, exactly; new kinds may be added (`Other`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -69,6 +69,10 @@ pub struct Failure {
     /// word ("Stopped at your $0.50 daily cap; resets at 01:00").
     #[uniffi(default = None)]
     pub budget_cap: Option<BudgetCap>,
+    /// For a search a source can't run (`unsupported`): what it can't do,
+    /// as `searchSupports` tells beforehand.
+    #[uniffi(default = None)]
+    pub refusal: Option<SearchRefusal>,
 }
 
 impl From<&engine::EngineError> for Failure {
@@ -86,11 +90,22 @@ impl From<&engine::EngineError> for Failure {
             ),
             _ => (None, None),
         };
+        let refusal = match e {
+            engine::EngineError::Provider {
+                provider,
+                error: aspero_core::Error::UnsupportedQuery(refusal),
+            } => Some(SearchRefusal::new(
+                Some(provider.to_string()),
+                refusal.clone(),
+            )),
+            _ => None,
+        };
         Failure {
             provider,
             kind: e.kind().into(),
             message: e.to_string(),
             budget_cap,
+            refusal,
         }
     }
 }

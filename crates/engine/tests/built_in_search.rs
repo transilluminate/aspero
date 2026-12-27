@@ -128,7 +128,7 @@ async fn newest_first_doesnt_change_what_a_source_can_search() {
         Err(EngineError::Provider {
             error: Error::UnsupportedQuery(r),
             ..
-        }) => assert_eq!(r, why),
+        }) => assert_eq!(r.message, why),
         other => panic!("{:?}", other.map(|r| r.provider)),
     }
     assert!(http.urls().is_empty());
@@ -257,7 +257,7 @@ fn reason(error: &EngineError) -> String {
         EngineError::Provider {
             error: Error::UnsupportedQuery(r),
             ..
-        } => r.clone(),
+        } => r.message.clone(),
         other => other.to_string(),
     }
 }

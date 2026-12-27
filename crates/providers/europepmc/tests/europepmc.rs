@@ -6,7 +6,7 @@ use std::sync::Arc;
 use aspero_core::testing::{ReplayClient, block_on, fixture, response};
 use aspero_core::{
     Cursor, Error, FieldSet, FilterValue, HttpResponse, NoticeKind, Provider, QueryNode,
-    SearchQuery, Sort, TermField, WorkId, WorkType, YearRange,
+    SearchQuery, Sort, StudyKind, TermField, WorkId, WorkType, YearRange,
 };
 use aspero_europepmc::{EuropePmc, EuropePmcConfig};
 
@@ -368,6 +368,50 @@ fn trees_are_lucene_queries_across_fields() {
                 .contains("review")
         );
         assert!(w.notices.iter().all(|u| u.kind != NoticeKind::Retraction));
+    }
+}
+
+#[test]
+fn reviews_and_trials_are_publication_types() {
+    use StudyKind::{RandomisedTrial, Review, SystematicReview, Trial};
+    let (epmc, http) = provider([recorded("search_tree_study_kinds")]);
+    let kind = |k| QueryNode::filter(FilterValue::StudyKind(k));
+    let tree = QueryNode::All(vec![
+        QueryNode::term(TermField::Title, "melasma"),
+        QueryNode::Any(vec![kind(Trial), kind(SystematicReview)]),
+        QueryNode::term(TermField::Abstract, "tranexamic"),
+        QueryNode::filter(FilterValue::Years(YearRange {
+            from: Some(2017),
+            to: Some(2022),
+        })),
+    ]);
+    let mut q = tree_query(tree);
+    q.page.limit = 4;
+    let page = block_on(epmc.search(&q)).unwrap().value;
+    assert_eq!(
+        query(&http, 0)[0],
+        pair(
+            "query",
+            r#"TITLE:(melasma) AND ((PUB_TYPE:"Trial" AND (NOT PUB_TYPE:"Clinical Trial Protocol")) OR PUB_TYPE:"Systematic Review") AND ABSTRACT:(tranexamic) AND PUB_YEAR:[2017 TO 2022]"#
+        )
+    );
+    let kinds: Vec<&[StudyKind]> = page
+        .hits
+        .iter()
+        .map(|h| h.record.work.study_kinds.as_slice())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            &[RandomisedTrial, Trial][..],
+            &[SystematicReview, Review],
+            &[SystematicReview, Review],
+            &[Trial],
+        ]
+    );
+    for k in StudyKind::ALL {
+        assert_eq!(epmc.express(&kind(*k)), Ok(()), "{k:?}");
+        assert_eq!(epmc.express(&QueryNode::None(vec![kind(*k)])), Ok(()));
     }
 }
 

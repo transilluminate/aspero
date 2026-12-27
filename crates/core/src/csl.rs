@@ -424,6 +424,7 @@ impl CslItem {
             open_access: None,
             accessed: self.accessed.as_ref().and_then(CslDate::to_partial),
             language: self.language.clone(),
+            study_kinds: Vec::new(),
         };
         work.type_as_notice();
         work

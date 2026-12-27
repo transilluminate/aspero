@@ -4,7 +4,7 @@
 use aspero_core::matching::{self, id_agreement, same_work_id};
 use aspero_core::{
     Agreement, Claim, IdKind, Notice, NoticeKind, OpenAccess, PartialDate, Person, ProviderId,
-    SourceRecord, Usage, WorkId, WorkType,
+    SourceRecord, StudyKind, Usage, WorkId, WorkType,
 };
 
 use super::rank::rank;
@@ -199,6 +199,7 @@ fn absorb(
 ///     shares no year with the other's ([`dates_another_work`]): the
 ///     other's, one version's own, stands.
 ///   - issued in print: the registry's ([`print_date`]).
+///   - study kinds: either's.
 ///   - authors and title: where OpenAlex's record merges two works, shares
 ///     no year with the other's and names other authors
 ///     ([`authored_by_another`]), the other's, one version's own.
@@ -257,6 +258,10 @@ fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool
     let print = print_date(a, b);
     a.work.issued_print = print;
     b.work.issued_print = print;
+    let kinds = [&a.work, &b.work].map(|w| w.study_kinds.iter().copied());
+    let kinds = StudyKind::with_broader(kinds.into_iter().flatten());
+    a.work.study_kinds.clone_from(&kinds);
+    b.work.study_kinds = kinds;
     share_author_ids(&mut a.work.authors, &b.work.authors);
     share_author_ids(&mut b.work.authors, &a.work.authors);
     (counted, counted)
@@ -1110,6 +1115,25 @@ mod tests {
         assert_eq!(article.work.cited_by_count, Some(10));
         assert_eq!(article.work.issued.unwrap().to_string(), "2021");
         assert!(article.work.open_access.as_ref().is_some_and(|oa| oa.is_oa));
+    }
+
+    #[test]
+    fn records_of_one_version_share_their_study_kinds() {
+        let mut a = plasticenta("openalex", &[DOI], "2021", None, None);
+        a.work.study_kinds = vec![StudyKind::Review];
+        let mut b = plasticenta("europepmc", &[DOI], "2021", None, None);
+        b.work.study_kinds = StudyKind::with_broader([StudyKind::MetaAnalysis]);
+        let mut crossref = plasticenta("crossref", &[DOI], "2021", None, None);
+        merged_values(&mut a, &mut b, (true, false));
+        merged_values(&mut crossref, &mut a, (false, true));
+        for r in [&a, &b, &crossref] {
+            assert_eq!(
+                r.work.study_kinds,
+                [StudyKind::MetaAnalysis, StudyKind::Review],
+                "{}",
+                r.source
+            );
+        }
     }
 
     #[test]

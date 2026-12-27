@@ -329,6 +329,7 @@ mod tests {
         w.other_years = vec![2016];
         w.accessed = Some("2026-11-18".parse().unwrap());
         w.language = Some("en".into());
+        w.study_kinds = vec![aspero_core::StudyKind::Review];
         let record = SourceRecord::new(
             ProviderId::from_static("openalex"),
             vec![
@@ -602,6 +603,11 @@ mod tests {
             Kind::NewVersion => "newVersion".to_owned(),
             Kind::Other { name } => format!("other(name: {name:?})"),
         };
+        // `randomisedTrial`, as the Swift case.
+        let kind_name = |k: super::super::StudyKind| {
+            let name = format!("{k:?}");
+            name[..1].to_lowercase() + &name[1..]
+        };
         let notices: Vec<String> = w.notices.iter().map(|n| kind(&n.kind)).collect();
         let notice_for: Vec<&str> = w.notice_for.iter().map(|n| n.work.as_str()).collect();
         json!({
@@ -613,12 +619,14 @@ mod tests {
             "container": w.container,
             "notices": notices,
             "notice_for": notice_for,
+            "study_kinds": w.study_kinds.iter().map(|k| kind_name(*k)).collect::<Vec<_>>(),
         })
     }
 
     /// The lines this version writes: every reason case, a work in full,
     /// the same work as stored before 0.35 (`updates`, `update_to`), and
-    /// as stored before 0.45 (no `issued_print`).
+    /// as stored before 0.45 (no `issued_print`) and 0.54 (no
+    /// `study_kinds`).
     fn stored_lines() -> String {
         let mut lines: Vec<Value> = every_case()
             .iter()
@@ -637,15 +645,19 @@ mod tests {
             "reads": work_meaning(&w),
             "note": "as stored before 0.35: notices as updates, notice_for as update_to",
         }));
-        let mut unprinted: Value = serde_json::from_str(&w.json).unwrap();
-        unprinted.as_object_mut().unwrap().remove("issued_print");
-        let mut reads = work_meaning(&w);
-        reads["issued_print"] = Value::Null;
-        lines.push(json!({
-            "work_json": unprinted.to_string(),
-            "reads": reads,
-            "note": "as stored before 0.45: no issued_print",
-        }));
+        let mut without = |field: &str, reads_as: Value, version: &str| {
+            let mut stored: Value = serde_json::from_str(&w.json).unwrap();
+            stored.as_object_mut().unwrap().remove(field);
+            let mut reads = work_meaning(&w);
+            reads[field] = reads_as;
+            lines.push(json!({
+                "work_json": stored.to_string(),
+                "reads": reads,
+                "note": format!("as stored before {version}: no {field}"),
+            }));
+        };
+        without("issued_print", Value::Null, "0.45");
+        without("study_kinds", json!([]), "0.54");
         lines.iter().map(|l| l.to_string() + "\n").collect()
     }
 
@@ -692,6 +704,14 @@ mod tests {
         printed.issued_print.clone_from(&w.issued_print);
         printed.json.clone_from(&w.json);
         assert_eq!(format!("{printed:?}"), format!("{w:?}"));
+        // Stored before 0.54, or by a later version whose kinds aren't known.
+        let mut other: Value = serde_json::from_str(&w.json).unwrap();
+        other["study_kinds"] = json!(["cohort_study"]);
+        let back = work_from_json(other.to_string()).unwrap();
+        assert!(back.study_kinds.is_empty());
+        other.as_object_mut().unwrap().remove("study_kinds");
+        let back = work_from_json(other.to_string()).unwrap();
+        assert!(back.study_kinds.is_empty());
         // The lean form has no `fetched_at`.
         assert!(work_from_json(r#"{"source": "crossref", "ids": []}"#.into()).is_none());
     }

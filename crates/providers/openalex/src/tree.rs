@@ -25,7 +25,8 @@
 
 use aspero_core::query::{AuthorId, check_supported, render_lucene};
 use aspero_core::{
-    Capabilities, FilterValue, OpenAlexId, QueryNode, Relation, Term, TermField, WorkId, WorkType,
+    Capabilities, FilterValue, OpenAlexId, QueryNode, Relation, StudyKind, Term, TermField, WorkId,
+    WorkType,
 };
 
 /// As reasons name it.
@@ -68,6 +69,15 @@ pub(crate) fn translate(tree: &QueryNode, caps: &Capabilities) -> Result<Plan, S
             Clause::Filter(f) => plan.filters.push(f),
             Clause::Container(c) => plan.containers.push(c),
         }
+    }
+    // OpenAlex has one type for a work, `review` for a review article: a
+    // journal article to aspero, that `type:article,type:review` never
+    // finds. So a review that's an article is asked for as a review.
+    if plan.filters.iter().any(|f| f == "type:review") {
+        plan.filters.retain(|f| {
+            f.strip_prefix("type:")
+                .is_none_or(|types| !types.split('|').any(|t| t == "article"))
+        });
     }
     plan.search = match searches.len() {
         0 => None,
@@ -215,6 +225,9 @@ fn any_of_values(node: &QueryNode, nodes: &[QueryNode]) -> Result<Clause, String
 fn orable(node: &QueryNode) -> Option<Result<(&'static str, String), String>> {
     Some(match node {
         QueryNode::Filter(FilterValue::WorkType(t)) => work_type(t).map(|v| ("type", v.to_owned())),
+        QueryNode::Filter(FilterValue::StudyKind(k)) => {
+            study_kind(*k).map(|v| ("type", v.to_owned()))
+        }
         QueryNode::Filter(FilterValue::Language(code)) => Ok(("language", code.clone())),
         QueryNode::Term(t) if t.field == TermField::AuthorId => Ok(author_id(&t.value)),
         QueryNode::Term(t) if t.field == TermField::Identifier => identifier(t),
@@ -313,6 +326,7 @@ fn leaf_clauses(leaf: &QueryNode, negated: bool) -> Result<Vec<Clause>, String> 
             FilterValue::HasAbstract => {
                 Ok(vec![Clause::Filter(format!("has_abstract:{}", !negated))])
             }
+            FilterValue::StudyKind(k) => filter("type", study_kind(*k)?),
             _ => Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
         },
         QueryNode::Relation(r) => filter(relation_key(r.relation)?, &work_id(&r.id)),
@@ -344,6 +358,19 @@ fn author_id(value: &str) -> (&'static str, String) {
         Some(AuthorId::OpenAlex(a)) => ("authorships.author.id", a),
         Some(AuthorId::Orcid(o)) => ("authorships.author.orcid", o),
         _ => ("authorships.author.orcid", value.replace([',', '|'], "")),
+    }
+}
+
+/// OpenAlex's type for the works of a kind: it knows reviews, not which
+/// kind, and has no type for trials (checked live 2026-12-27).
+fn study_kind(kind: StudyKind) -> Result<&'static str, String> {
+    match kind {
+        StudyKind::Review => Ok("review"),
+        StudyKind::SystematicReview | StudyKind::MetaAnalysis => Err(format!(
+            "{NAME} can't tell a {} from other reviews",
+            kind.label()
+        )),
+        _ => Err(format!("{NAME} can't tell trials from other works")),
     }
 }
 

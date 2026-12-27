@@ -28,6 +28,10 @@ pub fn work(record: &SourceRecord, full: bool) -> Value {
     // The print issue's date, beside `issued` (the earliest, often online).
     put("issued_print", w.issued_print.map(|d| json!(d.to_string())));
     put("type", w.work_type.as_ref().map(|t| json!(t.as_csl())));
+    put(
+        "study_kinds",
+        (!w.study_kinds.is_empty()).then(|| json!(w.study_kinds)),
+    );
     put("container", w.container_title.as_ref().map(|c| json!(c)));
     // Often what tells near-identical hits apart.
     put("cited_by_count", w.cited_by_count.map(|c| json!(c)));

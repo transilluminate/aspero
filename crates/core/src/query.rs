@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::http::escape_lucene;
 use crate::id::WorkId;
 use crate::provider::{Capabilities, Filter, YearRange};
-use crate::work::WorkType;
+use crate::work::{StudyKind, WorkType};
 
 /// A search as a tree. Groups hold any number of nodes; leaves are terms
 /// in a field, filters and relations.
@@ -132,6 +132,9 @@ pub enum FilterValue {
     Language(String),
     /// Has an abstract.
     HasAbstract,
+    /// Is a review or a trial of this kind: works whose
+    /// [`Work::study_kinds`](crate::Work::study_kinds) list it.
+    StudyKind(StudyKind),
 }
 
 impl FilterValue {
@@ -147,6 +150,7 @@ impl FilterValue {
         FilterValue::NotRetracted,
         FilterValue::Language(String::new()),
         FilterValue::HasAbstract,
+        FilterValue::StudyKind(StudyKind::Review),
     ];
 
     /// The capability a source declares to apply this filter.
@@ -158,6 +162,7 @@ impl FilterValue {
             FilterValue::NotRetracted => Filter::NotRetracted,
             FilterValue::Language(_) => Filter::Language,
             FilterValue::HasAbstract => Filter::HasAbstract,
+            FilterValue::StudyKind(_) => Filter::StudyKind,
         }
     }
 }
@@ -372,6 +377,7 @@ impl QueryNode {
                 FilterValue::NotRetracted => "retraction",
                 FilterValue::Language(_) => "language",
                 FilterValue::HasAbstract => "having an abstract",
+                FilterValue::StudyKind(_) => "study kind",
             },
             QueryNode::Relation(r) => match r.relation {
                 Relation::Cites => "citing a work",
@@ -765,6 +771,9 @@ fn check_node(
                     FilterValue::Language(_) => format!("{source} can't filter by language"),
                     FilterValue::HasAbstract => {
                         format!("{source} can't filter by whether a work has an abstract")
+                    }
+                    FilterValue::StudyKind(_) => {
+                        format!("{source} can't tell reviews or trials from other works")
                     }
                 })
             };
@@ -1216,11 +1225,12 @@ mod tests {
             FilterValue::NotRetracted => 3,
             FilterValue::Language(_) => 4,
             FilterValue::HasAbstract => 5,
+            FilterValue::StudyKind(_) => 6,
         };
         for (i, f) in FilterValue::ALL.iter().enumerate() {
             assert_eq!(position(f), i);
         }
-        assert_eq!(FilterValue::ALL.len(), 6);
+        assert_eq!(FilterValue::ALL.len(), 7);
         let position = |f: TermField| match f {
             TermField::Keywords => 0,
             TermField::Title => 1,

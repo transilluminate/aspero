@@ -136,6 +136,7 @@ pub fn work_text(record: &SourceRecord, indent: &str) -> String {
     if w.authors.len() > TABLE_AUTHORS {
         names.push("et al.".into());
     }
+    let kinds = aspero_core::StudyKind::most_particular(&w.study_kinds);
     let details: Vec<String> = [
         (!names.is_empty()).then(|| names.join(", ")),
         w.issued.map(|d| d.year().to_string()),
@@ -144,6 +145,7 @@ pub fn work_text(record: &SourceRecord, indent: &str) -> String {
     ]
     .into_iter()
     .flatten()
+    .chain(kinds.iter().map(|k| k.label().to_owned()))
     .collect();
     if !details.is_empty() {
         lines.push(format!("{indent}{}", details.join(" · ")));

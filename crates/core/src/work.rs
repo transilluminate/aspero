@@ -84,6 +84,24 @@ pub struct Work {
     /// The work's language, as a language tag (`en`, `en-GB`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Which kinds of review or trial the source says it is, the most
+    /// particular first, each with the broader ones it's one of
+    /// ([`StudyKind::with_broader`]). Empty where the source says
+    /// nothing, not only for a work that's neither: Europe PMC's are
+    /// mostly PubMed's indexers', who come to a paper weeks after it's out.
+    #[serde(
+        default,
+        deserialize_with = "known_study_kinds",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub study_kinds: Vec<StudyKind>,
+}
+
+/// The kinds this version knows: a later one's are passed over, not an
+/// error that loses the work.
+fn known_study_kinds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<StudyKind>, D::Error> {
+    let names = Vec::<String>::deserialize(d)?;
+    Ok(names.iter().filter_map(|n| StudyKind::parse(n)).collect())
 }
 
 /// An editorial notice about a work: retraction, correction, expression of
@@ -844,6 +862,98 @@ impl WorkType {
     }
 }
 
+/// What kind of review or trial a work reports, beside its [`WorkType`]: a
+/// systematic review is a journal article too, or a preprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum StudyKind {
+    /// Pools the results of several studies. A review too.
+    MetaAnalysis,
+    /// A review too.
+    SystematicReview,
+    /// A review of the literature, of any kind: not of a book or a product
+    /// (CSL's `review`, [`WorkType::Review`]).
+    Review,
+    /// A trial that gave its treatments at random. A trial too.
+    RandomisedTrial,
+    /// Reports a clinical trial, of any kind or phase. A protocol, for a
+    /// trial yet to report, isn't one.
+    Trial,
+}
+
+impl StudyKind {
+    /// Every kind, the more particular before the broader.
+    pub const ALL: &[StudyKind] = &[
+        StudyKind::MetaAnalysis,
+        StudyKind::SystematicReview,
+        StudyKind::Review,
+        StudyKind::RandomisedTrial,
+        StudyKind::Trial,
+    ];
+
+    /// As serialized: `meta_analysis`, `systematic_review`, ….
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StudyKind::MetaAnalysis => "meta_analysis",
+            StudyKind::SystematicReview => "systematic_review",
+            StudyKind::Review => "review",
+            StudyKind::RandomisedTrial => "randomised_trial",
+            StudyKind::Trial => "trial",
+        }
+    }
+
+    /// In words, for people: "meta-analysis", "systematic review".
+    pub fn label(self) -> &'static str {
+        match self {
+            StudyKind::MetaAnalysis => "meta-analysis",
+            StudyKind::SystematicReview => "systematic review",
+            StudyKind::Review => "review",
+            StudyKind::RandomisedTrial => "randomised trial",
+            StudyKind::Trial => "trial",
+        }
+    }
+
+    /// A kind by its name ([`StudyKind::as_str`]) in any case, with spaces
+    /// or hyphens, and `randomized` spelled either way.
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['-', ' '], "_")
+            .replace("randomized", "randomised");
+        Self::ALL.iter().copied().find(|k| k.as_str() == name)
+    }
+
+    /// The broader kind it's one of.
+    pub fn broader(self) -> Option<Self> {
+        match self {
+            StudyKind::MetaAnalysis | StudyKind::SystematicReview => Some(StudyKind::Review),
+            StudyKind::RandomisedTrial => Some(StudyKind::Trial),
+            StudyKind::Review | StudyKind::Trial => None,
+        }
+    }
+
+    /// `kinds` as a work lists them: each once, with the broader ones, in
+    /// [`StudyKind::ALL`]'s order.
+    pub fn with_broader(kinds: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut all: Vec<Self> = kinds
+            .into_iter()
+            .flat_map(|k| std::iter::once(k).chain(k.broader()))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Of a work's `kinds`, those that say the most, for people: not
+    /// "review" beside "systematic review".
+    pub fn most_particular(kinds: &[Self]) -> Vec<Self> {
+        let within = |k: Self| kinds.iter().any(|o| o.broader() == Some(k));
+        kinds.iter().copied().filter(|&k| !within(k)).collect()
+    }
+}
+
 impl Serialize for WorkType {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(self.as_csl())
@@ -1097,6 +1207,41 @@ mod tests {
         );
         let other = WorkType::from_csl("musical-score");
         assert_eq!(other.as_csl(), "musical-score");
+    }
+
+    #[test]
+    fn study_kinds_come_with_the_broader_ones() {
+        use StudyKind::{MetaAnalysis, RandomisedTrial, Review, SystematicReview, Trial};
+        for (i, k) in StudyKind::ALL.iter().enumerate() {
+            assert_eq!(*k as usize, i);
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
+            assert_eq!(StudyKind::parse(k.as_str()), Some(*k));
+            assert_eq!(StudyKind::parse(k.label()), Some(*k));
+        }
+        assert_eq!(StudyKind::ALL.len(), Trial as usize + 1);
+        assert_eq!(
+            StudyKind::parse(" Randomized-Trial "),
+            Some(RandomisedTrial)
+        );
+        assert_eq!(StudyKind::parse("reviews"), None);
+
+        let all = StudyKind::with_broader([Trial, SystematicReview, MetaAnalysis, Review]);
+        assert_eq!(all, [MetaAnalysis, SystematicReview, Review, Trial]);
+        assert_eq!(
+            StudyKind::most_particular(&all),
+            [MetaAnalysis, SystematicReview, Trial]
+        );
+        assert_eq!(StudyKind::most_particular(&[Review]), [Review]);
+    }
+
+    #[test]
+    fn a_later_versions_study_kinds_are_passed_over() {
+        let read = |json: &str| serde_json::from_str::<Work>(json).unwrap().study_kinds;
+        assert_eq!(
+            read(r#"{"study_kinds":["cohort_study","review"]}"#),
+            [StudyKind::Review]
+        );
+        assert!(read("{}").is_empty());
     }
 
     #[test]

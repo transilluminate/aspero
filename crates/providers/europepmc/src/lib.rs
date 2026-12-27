@@ -26,8 +26,8 @@ use aspero_core::{
     BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, FilterValue, Hit,
     HttpClient, HttpRequest, HttpResponse, IdKind, Lookup, Nbk, Notice, NoticeKind, OpenAccess,
     Page, PartialDate, Person, Pmcid, Pmid, Provider, ProviderId, QueryNode, Raw, ResiliencePolicy,
-    Response, Result, SearchMode, SearchQuery, Sort, SourceRecord, TermField, Work, WorkId,
-    WorkType, tidy_abstract,
+    Response, Result, SearchMode, SearchQuery, Sort, SourceRecord, StudyKind, TermField, Work,
+    WorkId, WorkType, tidy_abstract,
 };
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -90,6 +90,7 @@ impl EuropePmc {
             Filter::NotRetracted,
             Filter::Language,
             Filter::HasAbstract,
+            Filter::StudyKind,
             Filter::Since,
             Filter::Identifier,
         ];
@@ -450,6 +451,7 @@ fn to_record(value: &serde_json::Value, at: Timestamp) -> serde_json::Result<Sou
     } else {
         None
     };
+    work.study_kinds = study_kinds(types);
     work.issued_print = issued_print;
     // First publication (often online) vs the journal issue's year.
     let issued_year = work.issued.map(|d| d.year());
@@ -636,6 +638,55 @@ impl Provider for EuropePmc {
     }
 }
 
+/// The works [`study_kinds`] gives `kind` for. `PUB_TYPE` matches words
+/// anywhere in a type, in any case (counted live 2026-12-27): "Review" is
+/// also in `systematic-review` and "Scoping Review", but in "Book Review"
+/// too, and "Trial" in "Randomized Controlled Trial" and "Clinical Trial,
+/// Phase III", but in "Clinical Trial Protocol" too. No type has "Review"
+/// in it for a quarter of the meta-analyses.
+fn study_kind_clause(kind: StudyKind) -> Option<&'static str> {
+    Some(match kind {
+        StudyKind::Review => {
+            "((PUB_TYPE:\"Review\" OR PUB_TYPE:\"Meta-Analysis\") AND \
+             (NOT PUB_TYPE:\"Book Review\") AND (NOT PUB_TYPE:\"Product Review\"))"
+        }
+        StudyKind::SystematicReview => "PUB_TYPE:\"Systematic Review\"",
+        StudyKind::MetaAnalysis => "PUB_TYPE:\"Meta-Analysis\"",
+        StudyKind::Trial => "(PUB_TYPE:\"Trial\" AND (NOT PUB_TYPE:\"Clinical Trial Protocol\"))",
+        StudyKind::RandomisedTrial => "PUB_TYPE:\"Randomized Controlled Trial\"",
+        _ => return None,
+    })
+}
+
+/// The kinds of review and trial a record's publication types say it is:
+/// PubMed's ("Randomized Controlled Trial, Veterinary") and, for full
+/// texts, JATS's (`review-article`), read as [`study_kind_clause`] finds
+/// them.
+fn study_kinds(types: &[String]) -> Vec<StudyKind> {
+    let types: Vec<String> = types
+        .iter()
+        .map(|t| format!(" {} ", t.to_ascii_lowercase().replace(['-', ','], " ")))
+        .collect();
+    let has = |words: &str| types.iter().any(|t| t.contains(&format!(" {words} ")));
+    let mut kinds = Vec::new();
+    if has("meta analysis") {
+        kinds.push(StudyKind::MetaAnalysis);
+    }
+    if has("systematic review") {
+        kinds.push(StudyKind::SystematicReview);
+    }
+    if has("review") && !has("book review") && !has("product review") {
+        kinds.push(StudyKind::Review);
+    }
+    if has("randomized controlled trial") {
+        kinds.push(StudyKind::RandomisedTrial);
+    }
+    if has("trial") && !has("clinical trial protocol") {
+        kinds.push(StudyKind::Trial);
+    }
+    StudyKind::with_broader(kinds)
+}
+
 /// A query tree in Europe PMC's syntax (Lucene, checked live 2026-11-13):
 /// fields `TITLE`, `AUTH`, `JOURNAL`, `ABSTRACT` and `AUTHORID` (a bare
 /// ORCID; the URL form finds nothing), `LANG` with MEDLINE's
@@ -686,6 +737,9 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
                 format!("LANG:{medline}")
             }
             FilterValue::HasAbstract => "HAS_ABSTRACT:Y".to_owned(),
+            FilterValue::StudyKind(kind) => study_kind_clause(*kind)
+                .ok_or_else(|| format!("{NAME} can't find a {}", kind.label()))?
+                .to_owned(),
             _ => return Err(format!("{NAME} can't filter by {}", leaf.leaf_name())),
         }),
         other => Err(format!("{NAME} can't search by {}", other.leaf_name())),
@@ -695,6 +749,36 @@ fn express(tree: &QueryNode, caps: &Capabilities) -> std::result::Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_types_say_the_kinds_of_study() {
+        use StudyKind::{MetaAnalysis, RandomisedTrial, Review, SystematicReview, Trial};
+        let kinds = |types: &[&str]| {
+            study_kinds(&types.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>())
+        };
+        // As records list them (2026-12-27).
+        assert_eq!(kinds(&["Journal Article"]), []);
+        assert_eq!(kinds(&["Scoping Review", "Journal Article"]), [Review]);
+        assert_eq!(kinds(&["review-article", "Journal Article"]), [Review]);
+        assert_eq!(
+            kinds(&["systematic-review", "Review"]),
+            [SystematicReview, Review]
+        );
+        assert_eq!(
+            kinds(&["Network Meta-Analysis", "Journal Article"]),
+            [MetaAnalysis, Review]
+        );
+        assert_eq!(kinds(&["Clinical Trial, Phase III"]), [Trial]);
+        assert_eq!(kinds(&["Equivalence Trial"]), [Trial]);
+        assert_eq!(
+            kinds(&["Randomized Controlled Trial, Veterinary"]),
+            [RandomisedTrial, Trial]
+        );
+        // Neither a review of the literature nor a trial that reports.
+        assert_eq!(kinds(&["Book Review", "book-review"]), []);
+        assert_eq!(kinds(&["product-review"]), []);
+        assert_eq!(kinds(&["Clinical Trial Protocol", "Journal Article"]), []);
+    }
 
     fn print_date(info: serde_json::Value) -> Option<String> {
         let info: JournalInfo = serde_json::from_value(info).unwrap();

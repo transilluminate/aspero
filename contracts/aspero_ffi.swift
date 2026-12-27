@@ -10431,6 +10431,14 @@ public struct Work: Equatable, Hashable {
      * one citing nothing.
      */
     public var referencesCount: UInt64?
+    /**
+     * Which kinds of review or trial the source says it is, the most
+     * particular first, each with the broader ones it's one of: a
+     * meta-analysis has `metaAnalysis` and `review`. Empty where the
+     * source says nothing, not only for a work that's neither: most come
+     * from PubMed's indexers, weeks after a paper is out.
+     */
+    public var studyKinds: [StudyKind]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10486,7 +10494,14 @@ public struct Work: Equatable, Hashable {
          * Crossref's count of its references). `nil` where no source says, or
          * says 0: a work whose references weren't deposited reads the same as
          * one citing nothing.
-         */referencesCount: UInt64? = nil) {
+         */referencesCount: UInt64? = nil, 
+        /**
+         * Which kinds of review or trial the source says it is, the most
+         * particular first, each with the broader ones it's one of: a
+         * meta-analysis has `metaAnalysis` and `review`. Empty where the
+         * source says nothing, not only for a work that's neither: most come
+         * from PubMed's indexers, weeks after a paper is out.
+         */studyKinds: [StudyKind] = []) {
         self.source = source
         self.ids = ids
         self.canonicalId = canonicalId
@@ -10512,6 +10527,7 @@ public struct Work: Equatable, Hashable {
         self.language = language
         self.issuedPrint = issuedPrint
         self.referencesCount = referencesCount
+        self.studyKinds = studyKinds
     }
 
     
@@ -10554,7 +10570,8 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
                 accessed: FfiConverterOptionString.read(from: &buf), 
                 language: FfiConverterOptionString.read(from: &buf), 
                 issuedPrint: FfiConverterOptionString.read(from: &buf), 
-                referencesCount: FfiConverterOptionUInt64.read(from: &buf)
+                referencesCount: FfiConverterOptionUInt64.read(from: &buf), 
+                studyKinds: FfiConverterSequenceTypeStudyKind.read(from: &buf)
         )
     }
 
@@ -10584,6 +10601,7 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.language, into: &buf)
         FfiConverterOptionString.write(value.issuedPrint, into: &buf)
         FfiConverterOptionUInt64.write(value.referencesCount, into: &buf)
+        FfiConverterSequenceTypeStudyKind.write(value.studyKinds, into: &buf)
     }
 }
 
@@ -14096,6 +14114,11 @@ public enum SearchFilter: Equatable, Hashable {
     case language
     case hasAbstract
     /**
+     * Not every source with it takes every kind: `searchSupports`
+     * says.
+     */
+    case studyKind
+    /**
      * `since`, never in a query tree. A source without it fails
      * (`unsupported`) rather than ignoring it.
      */
@@ -14133,7 +14156,9 @@ public struct FfiConverterTypeSearchFilter: FfiConverterRustBuffer {
         
         case 6: return .hasAbstract
         
-        case 7: return .since
+        case 7: return .studyKind
+        
+        case 8: return .since
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14167,8 +14192,12 @@ public struct FfiConverterTypeSearchFilter: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
         
         
-        case .since:
+        case .studyKind:
             writeInt(&buf, Int32(7))
+        
+        
+        case .since:
+            writeInt(&buf, Int32(8))
         
         }
     }
@@ -14225,6 +14254,12 @@ public enum SearchFilterValue: Equatable, Hashable {
      * Only works with an abstract.
      */
     case hasAbstract
+    /**
+     * Only reviews or trials of this kind: works whose `studyKinds` list
+     * it. Europe PMC takes every kind, OpenAlex `review` alone.
+     */
+    case studyKind(kind: StudyKind
+    )
 
 
 
@@ -14262,6 +14297,9 @@ public struct FfiConverterTypeSearchFilterValue: FfiConverterRustBuffer {
         
         case 6: return .hasAbstract
         
+        case 7: return .studyKind(kind: try FfiConverterTypeStudyKind.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14298,6 +14336,11 @@ public struct FfiConverterTypeSearchFilterValue: FfiConverterRustBuffer {
         case .hasAbstract:
             writeInt(&buf, Int32(6))
         
+        
+        case let .studyKind(kind):
+            writeInt(&buf, Int32(7))
+            FfiConverterTypeStudyKind.write(kind, into: &buf)
+            
         }
     }
 }
@@ -14823,6 +14866,111 @@ public func FfiConverterTypeSourceState_lift(_ buf: RustBuffer) throws -> Source
 #endif
 public func FfiConverterTypeSourceState_lower(_ value: SourceState) -> RustBuffer {
     return FfiConverterTypeSourceState.lower(value)
+}
+
+
+
+/**
+ * What kind of review or trial a work reports, beside its `workType`.
+ */
+
+public enum StudyKind: Equatable, Hashable {
+    
+    /**
+     * Pools the results of several studies. A review too.
+     */
+    case metaAnalysis
+    /**
+     * A review too.
+     */
+    case systematicReview
+    /**
+     * A review of the literature, of any kind: not of a book or a product.
+     */
+    case review
+    /**
+     * A trial that gave its treatments at random. A trial too.
+     */
+    case randomisedTrial
+    /**
+     * Reports a clinical trial, of any kind or phase; not a protocol.
+     */
+    case trial
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension StudyKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStudyKind: FfiConverterRustBuffer {
+    typealias SwiftType = StudyKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StudyKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .metaAnalysis
+        
+        case 2: return .systematicReview
+        
+        case 3: return .review
+        
+        case 4: return .randomisedTrial
+        
+        case 5: return .trial
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: StudyKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .metaAnalysis:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .systematicReview:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .review:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .randomisedTrial:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .trial:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStudyKind_lift(_ buf: RustBuffer) throws -> StudyKind {
+    return try FfiConverterTypeStudyKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStudyKind_lower(_ value: StudyKind) -> RustBuffer {
+    return FfiConverterTypeStudyKind.lower(value)
 }
 
 
@@ -17426,6 +17574,31 @@ fileprivate struct FfiConverterSequenceTypeSearchSort: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeSearchSort.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeStudyKind: FfiConverterRustBuffer {
+    typealias SwiftType = [StudyKind]
+
+    public static func write(_ value: [StudyKind], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeStudyKind.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StudyKind] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [StudyKind]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeStudyKind.read(from: &buf))
         }
         return seq
     }

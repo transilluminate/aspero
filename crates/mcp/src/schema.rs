@@ -37,10 +37,10 @@ fn work_with(authors: &str) -> Value {
         "type": "object",
         "description": format!("a work: source (the provider), ids (doi:…, pmid:…, …), \
             canonical_id (dedupe on it), title, authors {authors}, authors_more (how many \
-            more), issued, issued_print, type (CSL), container (the journal, or a \
-            chapter's book), \
-            cited_by_count, url, notices (retraction, correction, …), notice_for \
-            (for a notice, the works it updates), open_access"),
+            more), issued, issued_print, type (CSL), study_kinds, container (the \
+            journal, or a chapter's book), cited_by_count, url, notices \
+            (retraction, correction, …), notice_for (for a notice, the works it \
+            updates), open_access"),
         "required": ["source", "ids"],
     })
 }

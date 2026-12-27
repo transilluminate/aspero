@@ -90,6 +90,54 @@ pub struct Work {
     /// one citing nothing.
     #[uniffi(default = None)]
     pub references_count: Option<u64>,
+    /// Which kinds of review or trial the source says it is, the most
+    /// particular first, each with the broader ones it's one of: a
+    /// meta-analysis has `metaAnalysis` and `review`. Empty where the
+    /// source says nothing, not only for a work that's neither: most come
+    /// from PubMed's indexers, weeks after a paper is out.
+    #[uniffi(default = [])]
+    pub study_kinds: Vec<StudyKind>,
+}
+
+/// What kind of review or trial a work reports, beside its `workType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StudyKind {
+    /// Pools the results of several studies. A review too.
+    MetaAnalysis,
+    /// A review too.
+    SystematicReview,
+    /// A review of the literature, of any kind: not of a book or a product.
+    Review,
+    /// A trial that gave its treatments at random. A trial too.
+    RandomisedTrial,
+    /// Reports a clinical trial, of any kind or phase; not a protocol.
+    Trial,
+}
+
+impl StudyKind {
+    pub(crate) fn from_core(kind: aspero_core::StudyKind) -> Option<Self> {
+        use aspero_core::StudyKind as Core;
+        Some(match kind {
+            Core::MetaAnalysis => StudyKind::MetaAnalysis,
+            Core::SystematicReview => StudyKind::SystematicReview,
+            Core::Review => StudyKind::Review,
+            Core::RandomisedTrial => StudyKind::RandomisedTrial,
+            Core::Trial => StudyKind::Trial,
+            _ => return None,
+        })
+    }
+}
+
+impl From<StudyKind> for aspero_core::StudyKind {
+    fn from(kind: StudyKind) -> Self {
+        match kind {
+            StudyKind::MetaAnalysis => Self::MetaAnalysis,
+            StudyKind::SystematicReview => Self::SystematicReview,
+            StudyKind::Review => Self::Review,
+            StudyKind::RandomisedTrial => Self::RandomisedTrial,
+            StudyKind::Trial => Self::Trial,
+        }
+    }
 }
 
 impl Work {
@@ -136,6 +184,11 @@ impl Work {
             language: w.language.clone(),
             issued_print: w.issued_print.map(|d| d.to_string()),
             references_count: w.references_count,
+            study_kinds: w
+                .study_kinds
+                .iter()
+                .filter_map(|k| StudyKind::from_core(*k))
+                .collect(),
         }
     }
 
@@ -354,6 +407,7 @@ impl Work {
         w.accessed = self.accessed.as_deref().and_then(|d| d.parse().ok());
         w.language.clone_from(&self.language);
         w.issued_print = self.issued_print.as_deref().and_then(|d| d.parse().ok());
+        w.study_kinds = self.study_kinds.iter().map(|k| (*k).into()).collect();
         let ids = self.ids.iter().filter_map(|id| id.parse().ok()).collect();
         (w, ids)
     }

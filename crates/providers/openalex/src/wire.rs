@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use aspero_core::csl::{null_default, plain_text};
 use aspero_core::{
     ArxivId, AuthorId, Doi, FieldSet, Notice, NoticeKind, OpenAccess, OpenAlexId, PartialDate,
-    Person, Pmcid, Pmid, Raw, SourceRecord, Work, WorkId, WorkType, another_versions_copy, orcid,
-    tidy_abstract,
+    Person, Pmcid, Pmid, Raw, SourceRecord, StudyKind, Work, WorkId, WorkType,
+    another_versions_copy, orcid, tidy_abstract,
 };
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -255,6 +255,9 @@ impl WireWork {
             .work_type
             .as_deref()
             .map(|t| work_type(t, source.and_then(|s| s.source_type.as_deref())));
+        if self.work_type.as_deref() == Some("review") {
+            work.study_kinds = vec![StudyKind::Review];
+        }
         work.container_title = source.and_then(|s| s.display_name.clone()).map(plain_text);
         work.publisher = source.and_then(|s| s.host_organization_name.clone());
         work.volume.clone_from(&self.biblio.volume);

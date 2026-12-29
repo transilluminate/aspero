@@ -17,6 +17,8 @@ use aspero_core::{
     WorkId,
 };
 
+use crate::enrich::timed_out;
+use crate::limit::Limit;
 use crate::{Attempt, Engine, Entry, LookupReport, LookupResult};
 
 /// Whether `record`, found by `asked`, looks like two works an aggregator
@@ -534,7 +536,10 @@ impl Engine {
     /// (PubMed links SNAP's trial to an erratum for a 2016 comment) is
     /// dropped: not the work itself, nor one it updates in turn (a revised
     /// statement and its correction both name the original).
-    pub(crate) async fn date_notices(&self, report: &mut LookupReport) {
+    ///
+    /// Not answered by the `limit`, a source has timed out: the notices
+    /// keep the dates they came with.
+    pub(crate) async fn date_notices(&self, report: &mut LookupReport, limit: &Limit) {
         let Some(registry) = self.registry() else {
             return;
         };
@@ -557,9 +562,13 @@ impl Engine {
         if notices.is_empty() {
             return;
         }
-        let registered = self
-            .lookup_at(registry, &notices, FieldSet::ALL, &mut report.usage)
-            .await;
+        let registered = limit
+            .within(self.lookup_at(registry, &notices, FieldSet::ALL, &mut report.usage))
+            .await
+            .unwrap_or_else(|| {
+                let late = timed_out(&registry.provider.id());
+                vec![(late, None); notices.len()]
+            });
         // What each notice's record says it updates.
         let updates: Vec<Vec<WorkId>> = registered
             .iter()
@@ -570,7 +579,12 @@ impl Engine {
                     .collect()
             })
             .collect();
-        let first = self.lookup(&notices, FieldSet::DEFAULT).await;
+        // Not begun, it's out nowhere.
+        let begun = !limit.is_over();
+        let first = limit
+            .within(self.lookup(&notices, FieldSet::DEFAULT))
+            .await
+            .unwrap_or_else(|| self.first_timed_out(&notices, begun));
         for (p, u) in first.usage {
             crate::add_usage(&mut report.usage, &p, u);
         }
@@ -643,6 +657,28 @@ impl Engine {
                     u.date = Some(first);
                 }
             }
+        }
+    }
+}
+
+impl Engine {
+    /// A lookup of `ids` that a limit cut off: once `begun`, at the first
+    /// provider, which is asked, and waited for, before any other.
+    fn first_timed_out(&self, ids: &[WorkId], begun: bool) -> LookupReport {
+        let attempts: Vec<Attempt> = (self.entries.first())
+            .filter(|_| begun)
+            .map(|e| timed_out(&e.provider.id()))
+            .into_iter()
+            .collect();
+        let late = |id: &WorkId| LookupResult {
+            id: id.clone(),
+            record: None,
+            attempts: attempts.clone(),
+            errors: Vec::new(),
+        };
+        LookupReport {
+            results: ids.iter().map(late).collect(),
+            usage: Vec::new(),
         }
     }
 }

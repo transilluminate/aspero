@@ -28,11 +28,14 @@ pub(crate) fn cited_in(_: usize, _: &SourceRecord) -> Vec<(usize, CitedNotice)> 
 mod resolve {
     use aspero_core::matching::{WorkKind, derivative_work_kind, normalise};
     use aspero_core::publication::{first_page, same_journal, same_page};
-    use aspero_core::{FieldSet, IdKind, PageReq, SearchQuery, SourceRecord, WorkId, YearRange};
+    use aspero_core::{
+        Error, FieldSet, IdKind, PageReq, SearchQuery, SourceRecord, WorkId, YearRange,
+    };
 
     use super::CitedNotice;
+    use crate::limit::Limit;
     use crate::registry::earlier;
-    use crate::{Engine, LookupReport, add_usage};
+    use crate::{Engine, EngineError, LookupReport, add_usage};
 
     /// Hits asked for per notice: a page can carry several notices (the
     /// Lancet's "Department of Error").
@@ -43,11 +46,13 @@ mod resolve {
         /// one search, cached, per notice, by its reference, in its
         /// journal (by ISSN, when the work's own) and year or the year
         /// before (online first), its hit told as [`pick`] tells. It is
-        /// dated by the hit when that is earlier, as notices are.
+        /// dated by the hit when that is earlier, as notices are. A search
+        /// still out at the `limit` has timed out.
         pub(crate) async fn resolve_cited(
             &self,
             report: &mut LookupReport,
             cited: Vec<(usize, CitedNotice)>,
+            limit: &Limit,
         ) {
             let Some(registry) = self.registry() else {
                 return;
@@ -66,7 +71,13 @@ mod resolve {
                 query.fields = FieldSet::DEFAULT;
                 query.page = PageReq::first(ROWS);
                 let provider = provider.clone();
-                async move { self.search_renewed(Some(provider.as_str()), &query).await }
+                async move {
+                    let search = self.search_renewed(Some(provider.as_str()), &query);
+                    limit.within(search).await.unwrap_or_else(|| {
+                        let error = Error::Timeout;
+                        Err(EngineError::Provider { provider, error })
+                    })
+                }
             });
             let answers = futures::future::join_all(searches).await;
             for ((i, c), answer) in cited.into_iter().zip(answers) {
@@ -282,6 +293,7 @@ impl crate::Engine {
         &self,
         _: &mut crate::LookupReport,
         _: Vec<(usize, CitedNotice)>,
+        _: &crate::limit::Limit,
     ) {
     }
 }

@@ -8,11 +8,12 @@ use std::task::{Context, Poll};
 
 use std::time::Duration;
 
-use aspero_core::{Claim, Error, Notice, OpenAccess, ProviderId, SourceRecord, Usage, WorkId};
+use aspero_core::{Claim, Notice, OpenAccess, ProviderId, SourceRecord, Usage, WorkId};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, FuturesUnordered, Stream, StreamExt};
 
+use crate::limit::{End, Limit};
 use crate::observe::{self, CallScope};
 use crate::resolve::WorksNotices;
 use crate::{Engine, EngineError, Progress, Verification, add_usage, push_new};
@@ -47,6 +48,9 @@ pub struct Batch<'a> {
     /// Answered, to give at the end.
     late: Vec<LateNotices>,
     chunks: usize,
+    /// Ends the wait for the notices still out, `limit`.
+    end: End,
+    limit: Limit,
     usage: Vec<(ProviderId, Usage)>,
     /// More than one claim, the batch's id not yet taken: it is at the
     /// first poll.
@@ -154,6 +158,7 @@ impl Engine {
         let verified = self
             .verify_many_with(claims, limit, progress)
             .map(|(i, v)| Step::Verified(i, v));
+        let (end, limit) = Limit::new();
         Batch {
             engine: self,
             pending: Vec::new(),
@@ -161,6 +166,8 @@ impl Engine {
             inflight: FuturesUnordered::new(),
             late: Vec::new(),
             chunks: 0,
+            end,
+            limit,
             steps: stream::once(prefetch)
                 .map(Step::Prefetched)
                 .chain(verified)
@@ -193,44 +200,37 @@ impl Batch<'_> {
     /// [`NOTICES_WAIT`]. One per claim whose notices, identifiers, open access or
     /// errors changed; a
     /// source that failed, or was still out at the limit, is in `errors`
-    /// of each claim it was asked about. Answers once: called again, it
+    /// of each claim it failed or was out for; what had arrived by then is
+    /// given. Answers once: called again, it
     /// answers nothing. A batch dropped before the end gives nothing.
     pub async fn late_notices(&mut self) -> Vec<LateNotices> {
         self.ask();
-        let scope = self.scope.clone();
-        let inflight = &mut self.inflight;
-        let mut answered = Vec::new();
-        let drain = std::future::poll_fn(|cx| {
-            observe::within(scope.clone(), || {
-                loop {
-                    match inflight.poll_next_unpin(cx) {
-                        Poll::Ready(Some(chunk)) => answered.push(chunk),
-                        Poll::Ready(None) => return Poll::Ready(()),
-                        Poll::Pending => return Poll::Pending,
-                    }
-                }
-            })
-        });
-        let finished = crate::rt::timeout(NOTICES_WAIT, drain).await.is_ok();
-        for chunk in answered {
-            self.take(chunk);
-        }
-        if !finished {
-            // Still out at the limit: those claims name the sources asked.
-            let sources = self.engine.notice_sources();
-            for (_, asked) in std::mem::take(&mut self.asking) {
-                for a in asked {
-                    let work = a.work.clone();
-                    let timed_out = sources.iter().map(|provider| EngineError::Provider {
-                        provider: provider.clone(),
-                        error: Error::Timeout,
-                    });
-                    self.late.extend(a.answered(work, timed_out.collect()));
-                }
-            }
-            observe::drop_for(observe::Why::Deadline, std::mem::take(&mut self.inflight));
+        if crate::rt::timeout(NOTICES_WAIT, self.drain())
+            .await
+            .is_err()
+        {
+            // Everything still out is given up on, and each chunk answers
+            // with what it has: nothing is left to wait for.
+            self.end.now();
+            self.drain().await;
         }
         std::mem::take(&mut self.late)
+    }
+
+    /// Takes in every chunk's answer, as each comes.
+    async fn drain(&mut self) {
+        let scope = self.scope.clone();
+        std::future::poll_fn(|cx| {
+            loop {
+                let next = observe::within(scope.clone(), || self.inflight.poll_next_unpin(cx));
+                match next {
+                    Poll::Ready(Some(chunk)) => self.take(chunk),
+                    Poll::Ready(None) => return Poll::Ready(()),
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+        })
+        .await;
     }
 
     /// Asks about the pending claims' best matches, in the background, a
@@ -257,13 +257,13 @@ impl Batch<'_> {
             .iter()
             .map(|a| (a.work.clone(), a.registry_said))
             .collect();
-        let (number, engine) = (self.chunks, self.engine);
+        let (number, engine, limit) = (self.chunks, self.engine, self.limit.clone());
         self.chunks += 1;
         self.asking.push((number, asked));
         let n = works.len();
         let call = async move {
             let input = || format!("{n} best matches' notices");
-            let work = Box::pin(engine.notices_of(works));
+            let work = Box::pin(engine.notices_of(works, &limit));
             let asking = engine.observed(
                 crate::observe::op::LOOKUP,
                 n,

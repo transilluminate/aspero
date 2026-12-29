@@ -2931,8 +2931,8 @@ public protocol VerifyListener: AnyObject, Sendable {
      * failed asking for notices too: both replace what `on_result` gave.
      * The verdict, reason and best match never change. Asked for in
      * chunks while the other claims are verified, and waited for at most
-     * 10 s once all are: a claim still waiting then names the sources
-     * asked as timed out. Cancelled, no more are begun, though one being
+     * 10 s once all are: a claim still waiting then has what arrived, and
+     * names the sources still out for it as timed out. Cancelled, no more are begun, though one being
      * made as the call throws may still arrive, as may an `on_result`.
      * `ids` and `openAccess` replace the best match's too: with the PMID
      * and PMCID Europe PMC's record gives, asked for the notices, and its
@@ -3019,8 +3019,8 @@ open func onResult(result: Verification)  {try! rustCall() {
      * failed asking for notices too: both replace what `on_result` gave.
      * The verdict, reason and best match never change. Asked for in
      * chunks while the other claims are verified, and waited for at most
-     * 10 s once all are: a claim still waiting then names the sources
-     * asked as timed out. Cancelled, no more are begun, though one being
+     * 10 s once all are: a claim still waiting then has what arrived, and
+     * names the sources still out for it as timed out. Cancelled, no more are begun, though one being
      * made as the call throws may still arrive, as may an `on_result`.
      * `ids` and `openAccess` replace the best match's too: with the PMID
      * and PMCID Europe PMC's record gives, asked for the notices, and its
@@ -19128,7 +19128,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 4608) {
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 63071) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

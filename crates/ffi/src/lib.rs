@@ -62,8 +62,8 @@ pub trait VerifyListener: Send + Sync {
     /// failed asking for notices too: both replace what `on_result` gave.
     /// The verdict, reason and best match never change. Asked for in
     /// chunks while the other claims are verified, and waited for at most
-    /// 10 s once all are: a claim still waiting then names the sources
-    /// asked as timed out. Cancelled, no more are begun, though one being
+    /// 10 s once all are: a claim still waiting then has what arrived, and
+    /// names the sources still out for it as timed out. Cancelled, no more are begun, though one being
     /// made as the call throws may still arrive, as may an `on_result`.
     /// `ids` and `openAccess` replace the best match's too: with the PMID
     /// and PMCID Europe PMC's record gives, asked for the notices, and its

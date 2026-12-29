@@ -36,6 +36,7 @@ use aspero_core::{
 use futures::FutureExt as _;
 use futures::stream::{self, Stream, StreamExt};
 
+use crate::limit::Limit;
 use crate::verdict::{Verification, best_of, judge};
 use crate::{Engine, EngineError, LookupResult, Progress, progress};
 use std::sync::Arc;
@@ -343,7 +344,9 @@ impl Engine {
             return;
         };
         let said = self.registry_said(c);
-        let (mut asked, usage) = self.notices_of(vec![(c.merged_record(), said)]).await;
+        let (mut asked, usage) = self
+            .notices_of(vec![(c.merged_record(), said)], &Limit::default())
+            .await;
         for (p, u) in usage {
             crate::add_usage(&mut report.usage, &p, u);
         }
@@ -369,13 +372,15 @@ impl Engine {
     /// the DOI's registry's and Europe PMC's, in both directions, dated;
     /// with the sources that failed; the registry not asked about a work
     /// marked as one it found ([`registry_said`](Self::registry_said)).
-    /// Asked together, cached as lookups are. `None` for a work with no
+    /// Asked together, cached as lookups are, and waited for until the
+    /// `limit`, if one is set. `None` for a work with no
     /// identifier to ask by.
     ///
     /// [`add_notices`]: Self::add_notices
     pub(crate) async fn notices_of(
         &self,
         works: Vec<(SourceRecord, bool)>,
+        limit: &Limit,
     ) -> (WorksNotices, Vec<(ProviderId, Usage)>) {
         let asked: Vec<bool> = works.iter().map(|(r, _)| !r.ids.is_empty()).collect();
         let (works, said): (Vec<SourceRecord>, Vec<bool>) =
@@ -393,7 +398,7 @@ impl Engine {
             usage: Vec::new(),
         };
         if !lookups.results.is_empty() {
-            self.add_notices_besides(&mut lookups, &said).await;
+            self.add_notices_besides(&mut lookups, &said, limit).await;
         }
         let mut answered = lookups.results.into_iter();
         let out = asked

@@ -235,6 +235,45 @@ async fn a_slow_registry_holds_a_batch_no_longer_than_the_limit() {
     );
 }
 
+/// At the limit, a claim has what arrived for it, and names only the
+/// source still out for it: another claim's slow request loses it nothing
+/// (#342).
+#[tokio::test(start_paused = true)]
+async fn a_batch_keeps_what_arrived_by_the_limit() {
+    use futures::StreamExt as _;
+    let openalex =
+        Arc::new(Scripted::new("openalex").with(vec![deep_learning(), deep_learning_for_ai()]));
+    let mut crossref =
+        Scripted::new("crossref").with(vec![retracted_in_registry(), deep_learning_for_ai()]);
+    crossref.caps.notices = true;
+    // Slow about one work only.
+    crossref.slow_about = Some(deep_learning_for_ai().ids[0].clone());
+    // The index knows the slow one's PMID.
+    let mut indexed = deep_learning_for_ai();
+    indexed.ids.push("pmid:34212345".parse().unwrap());
+    let mut index = Scripted::new("europepmc").with(vec![indexed]);
+    index.caps.corrections = true;
+    let engine = engine(vec![openalex, Arc::new(crossref), Arc::new(index)]);
+    let claims = two_claims();
+
+    let mut batch = engine.verify_batch(&claims, 5);
+    while batch.next().await.is_some() {}
+    let start = tokio::time::Instant::now();
+    let mut late = batch.late_notices().await;
+    assert_eq!(start.elapsed(), aspero_engine::NOTICES_WAIT);
+    late.sort_by_key(|l| l.index);
+    let [first, second] = late.as_slice() else {
+        panic!("{late:?}")
+    };
+    assert_eq!(first.notices.len(), 1);
+    assert!(first.notices[0].kind.is_retraction());
+    assert!(second.ids.contains(&"pmid:34212345".parse().unwrap()));
+    assert_eq!(providers(&second.errors), ["crossref"]);
+    // The first's registry answered; at most its notice's date was cut off.
+    assert!(!providers(&first.errors).contains(&"europepmc".to_owned()));
+    assert!(!providers(&first.errors).contains(&"openalex".to_owned()));
+}
+
 /// Nothing is said not to exist while a source that might have it failed;
 /// but doi.org's "no" for a DOI is final, whoever else failed.
 #[tokio::test(start_paused = true)]

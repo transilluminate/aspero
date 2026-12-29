@@ -60,7 +60,8 @@ pub struct LookupResult {
     /// this kind of identifier.
     pub attempts: Vec<Attempt>,
     /// Providers that failed while the record found was filled in after
-    /// the lookup (its notices, open access, the DOI's registry's check):
+    /// the lookup (its notices, open access, abstract, the DOI's registry's
+    /// check):
     /// what they'd have added is unknown, and its absence is no evidence.
     /// Of a record not found, those that failed when no source whose "not
     /// found" is final ([`Capabilities::final_misses`]) said so: one of

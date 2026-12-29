@@ -776,6 +776,15 @@ public protocol AsperoProtocol: AnyObject, Sendable {
     func references(id: String, cursor: String?, limit: UInt32, patience: Patience, cancel: CallToken?) async throws  -> ReferencesPage
     
     /**
+     * Abstracts for works in hand, a search's results or an app's own: a
+     * work that has one keeps it, and the others are asked about at each
+     * source that has abstracts, by any of their identifiers, until one
+     * has it. Batched and cached like lookups, so give it the whole list
+     * at once.
+     */
+    func abstracts(works: [Work], patience: Patience, cancel: CallToken?) async throws  -> Abstracts
+    
+    /**
      * The work a document is, from its first page's text: not the works
      * it cites or links to. `title_hint` is the largest type at the top of
      * the page, `title` the file's title metadata (ignored when junk).
@@ -790,7 +799,9 @@ public protocol AsperoProtocol: AnyObject, Sendable {
     /**
      * Looks up identifiers as written (DOIs, URLs, PMIDs, arXiv IDs, …).
      * With `full`: notices in both directions, open access, disagreements
-     * with the DOI's registry, and the latest version.
+     * with the DOI's registry, the latest version, and the abstract from
+     * another source where the work's own has none
+     * (`Work.abstractSource` says whose).
      */
     func lookup(ids: [String], full: Bool, patience: Patience, cancel: CallToken?) async throws  -> Lookups
     
@@ -1207,6 +1218,29 @@ open func references(id: String, cursor: String? = nil, limit: UInt32, patience:
 }
     
     /**
+     * Abstracts for works in hand, a search's results or an app's own: a
+     * work that has one keeps it, and the others are asked about at each
+     * source that has abstracts, by any of their identifiers, until one
+     * has it. Batched and cached like lookups, so give it the whole list
+     * at once.
+     */
+open func abstracts(works: [Work], patience: Patience, cancel: CallToken? = nil)async throws  -> Abstracts  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aspero_ffi_fn_method_aspero_abstracts(
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypeWork.lower(works),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAbstracts_lift,
+            errorHandler: FfiConverterTypeAsperoError_lift
+        )
+}
+    
+    /**
      * The work a document is, from its first page's text: not the works
      * it cites or links to. `title_hint` is the largest type at the top of
      * the page, `title` the file's title metadata (ignored when junk).
@@ -1235,7 +1269,9 @@ open func identify(firstPage: String, title: String? = nil, titleHint: String? =
     /**
      * Looks up identifiers as written (DOIs, URLs, PMIDs, arXiv IDs, …).
      * With `full`: notices in both directions, open access, disagreements
-     * with the DOI's registry, and the latest version.
+     * with the DOI's registry, the latest version, and the abstract from
+     * another source where the work's own has none
+     * (`Work.abstractSource` says whose).
      */
 open func lookup(ids: [String], full: Bool, patience: Patience, cancel: CallToken? = nil)async throws  -> Lookups  {
     return
@@ -3484,6 +3520,146 @@ public func FfiConverterTypeVerifyProgress_lower(_ value: VerifyProgress) -> UIn
 }
 
 
+
+
+/**
+ * One work asked about for its abstract.
+ */
+public struct AbstractLookup: Equatable, Hashable {
+    /**
+     * The work as given, with `abstractText` and `abstractSource` (in its
+     * `json` too) where it had none and a source has one.
+     */
+    public var work: Work
+    /**
+     * Without an abstract, the sources that failed when asked: one of
+     * them may have it, so ask again later. Empty with no abstract:
+     * nobody has one. Asked `fresh`, also those whose old answer stood in
+     * for a new one. Empty when there is an abstract.
+     */
+    public var errors: [Failure]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The work as given, with `abstractText` and `abstractSource` (in its
+         * `json` too) where it had none and a source has one.
+         */work: Work, 
+        /**
+         * Without an abstract, the sources that failed when asked: one of
+         * them may have it, so ask again later. Empty with no abstract:
+         * nobody has one. Asked `fresh`, also those whose old answer stood in
+         * for a new one. Empty when there is an abstract.
+         */errors: [Failure]) {
+        self.work = work
+        self.errors = errors
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AbstractLookup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAbstractLookup: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AbstractLookup {
+        return
+            try AbstractLookup(
+                work: FfiConverterTypeWork.read(from: &buf), 
+                errors: FfiConverterSequenceTypeFailure.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AbstractLookup, into buf: inout [UInt8]) {
+        FfiConverterTypeWork.write(value.work, into: &buf)
+        FfiConverterSequenceTypeFailure.write(value.errors, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAbstractLookup_lift(_ buf: RustBuffer) throws -> AbstractLookup {
+    return try FfiConverterTypeAbstractLookup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAbstractLookup_lower(_ value: AbstractLookup) -> RustBuffer {
+    return FfiConverterTypeAbstractLookup.lower(value)
+}
+
+
+/**
+ * The works' abstracts ([`Aspero::abstracts`](crate::Aspero::abstracts)).
+ */
+public struct Abstracts: Equatable, Hashable {
+    /**
+     * One per work, in order.
+     */
+    public var results: [AbstractLookup]
+    public var usage: [ProviderUsage]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * One per work, in order.
+         */results: [AbstractLookup], usage: [ProviderUsage]) {
+        self.results = results
+        self.usage = usage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Abstracts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAbstracts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Abstracts {
+        return
+            try Abstracts(
+                results: FfiConverterSequenceTypeAbstractLookup.read(from: &buf), 
+                usage: FfiConverterSequenceTypeProviderUsage.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Abstracts, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeAbstractLookup.write(value.results, into: &buf)
+        FfiConverterSequenceTypeProviderUsage.write(value.usage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAbstracts_lift(_ buf: RustBuffer) throws -> Abstracts {
+    return try FfiConverterTypeAbstracts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAbstracts_lower(_ value: Abstracts) -> RustBuffer {
+    return FfiConverterTypeAbstracts.lower(value)
+}
 
 
 /**
@@ -6911,8 +7087,9 @@ public struct Lookup: Equatable, Hashable {
     public var disagreements: [Disagreement]
     /**
      * Sources that failed while the work found was filled in (with
-     * `full`: its notices, open access, the DOI's registry's check): what
-     * they'd have added is unknown, so no notices here isn't "none".
+     * `full`: its notices, open access, abstract, the DOI's registry's
+     * check): what they'd have added is unknown, so no notices here isn't
+     * "none", nor is no abstract.
      * Asked `fresh`, also those whose old answer stands in for a new one.
      */
     public var errors: [Failure]
@@ -6944,8 +7121,9 @@ public struct Lookup: Equatable, Hashable {
          */disagreements: [Disagreement], 
         /**
          * Sources that failed while the work found was filled in (with
-         * `full`: its notices, open access, the DOI's registry's check): what
-         * they'd have added is unknown, so no notices here isn't "none".
+         * `full`: its notices, open access, abstract, the DOI's registry's
+         * check): what they'd have added is unknown, so no notices here isn't
+         * "none", nor is no abstract.
          * Asked `fresh`, also those whose old answer stands in for a new one.
          */errors: [Failure] = []) {
         self.input = input
@@ -10678,6 +10856,12 @@ public struct Work: Equatable, Hashable {
      * from PubMed's indexers, weeks after a paper is out.
      */
     public var studyKinds: [StudyKind]
+    /**
+     * Whose `abstractText` is: the work's own `source`, or another that
+     * had one where it had none (`europepmc` for a work from `openalex`).
+     * `nil` without an abstract.
+     */
+    public var abstractSource: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10740,7 +10924,12 @@ public struct Work: Equatable, Hashable {
          * meta-analysis has `metaAnalysis` and `review`. Empty where the
          * source says nothing, not only for a work that's neither: most come
          * from PubMed's indexers, weeks after a paper is out.
-         */studyKinds: [StudyKind] = []) {
+         */studyKinds: [StudyKind] = [], 
+        /**
+         * Whose `abstractText` is: the work's own `source`, or another that
+         * had one where it had none (`europepmc` for a work from `openalex`).
+         * `nil` without an abstract.
+         */abstractSource: String? = nil) {
         self.source = source
         self.ids = ids
         self.canonicalId = canonicalId
@@ -10767,6 +10956,7 @@ public struct Work: Equatable, Hashable {
         self.issuedPrint = issuedPrint
         self.referencesCount = referencesCount
         self.studyKinds = studyKinds
+        self.abstractSource = abstractSource
     }
 
     
@@ -10810,7 +11000,8 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
                 language: FfiConverterOptionString.read(from: &buf), 
                 issuedPrint: FfiConverterOptionString.read(from: &buf), 
                 referencesCount: FfiConverterOptionUInt64.read(from: &buf), 
-                studyKinds: FfiConverterSequenceTypeStudyKind.read(from: &buf)
+                studyKinds: FfiConverterSequenceTypeStudyKind.read(from: &buf), 
+                abstractSource: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -10841,6 +11032,7 @@ public struct FfiConverterTypeWork: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.issuedPrint, into: &buf)
         FfiConverterOptionUInt64.write(value.referencesCount, into: &buf)
         FfiConverterSequenceTypeStudyKind.write(value.studyKinds, into: &buf)
+        FfiConverterOptionString.write(value.abstractSource, into: &buf)
     }
 }
 
@@ -17064,6 +17256,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAbstractLookup: FfiConverterRustBuffer {
+    typealias SwiftType = [AbstractLookup]
+
+    public static func write(_ value: [AbstractLookup], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAbstractLookup.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AbstractLookup] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AbstractLookup]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAbstractLookup.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeAttempt: FfiConverterRustBuffer {
     typealias SwiftType = [Attempt]
 
@@ -18602,10 +18819,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_references() != 55386) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aspero_ffi_checksum_method_aspero_abstracts() != 40785) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aspero_ffi_checksum_method_aspero_identify() != 59878) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_lookup() != 31567) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_lookup() != 60964) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_claim_from_page() != 25674) {

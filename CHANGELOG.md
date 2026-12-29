@@ -3,6 +3,20 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.56.0
+
+Added:
+
+- Every free copy known of a work, not only the best one, to try when
+  that can't be had: `open_access.copies`, the best first, each with its
+  host's name, whether that's the publisher's site or a repository, its
+  page, PDF, licence, version, who said so, and its own `free_copy` kind.
+  They're from OpenAlex, Europe PMC and PMC, from a search or a lookup,
+  and take no further request. Each is listed once, never another
+  version's, and 20 at most. In the JSON with `--full`; Swift:
+  `OpenAccess.copies`, of `OpenAccessCopy`. A work already in the cache
+  has none until it's fetched again (#334).
+
 ## 0.55.0
 
 Added:

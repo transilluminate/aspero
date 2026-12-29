@@ -867,6 +867,15 @@ know, or for broken JSON, never an error, so a stored reason always
 loads. `id_elsewhere`'s candidate is stored in full, its confidence
 unrounded, so a round trip is exact (a test per case).
 
+**Abstracts** (#337). A full lookup fills a missing abstract from another
+source, over the FFI and in the MCP `lookup`, and `abstracts(works:)`
+does for works in hand, so a search never waits for one.
+`Work.abstractSource` (`abstract_source`, kept in the work's JSON) says
+whose it is: the rest of the record stays its own source's. A source
+that failed is in `errors`, so "nobody has one" is no abstract and no
+errors. A full lookup has mostly asked the same sources for notices, and
+their answers are cached. The CLI asks with `--abstract`.
+
 **Free copies** (#204). `OpenAccess.freeCopy` says what kind of copy a
 work has (`FreeCopyKind`: `pdf`, a `pdfUrl` a program can fetch as far
 as is known; `browserOnly`, free but only as a page or a PDF link that
@@ -882,7 +891,11 @@ PMC's open data: for an app about to fetch the copy, not each lookup.
 `locations`, Europe PMC's free links by site, PMC's own. They cost no
 request. The best is first, then published before accepted and submitted
 versions and a PDF before a page; each page or PDF is listed once, none
-is another version's, and 20 at most. Merged records keep both lists. The
+is another version's, and 20 at most. An index's entry (RePEc, LA
+Referencia) that only links to the publisher's site is the publisher's
+copy, and gives it the PDF it lacks (#336): told by the sites of the
+work's own journal locations, or `site.rs`'s publishers by the DOI's
+prefix. Merged records keep both lists. The
 JSON has them only in full output. The cache's schema wasn't raised for
 them, so a work cached earlier has none until it's fetched again.
 

@@ -3,6 +3,30 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.57.0
+
+Added:
+
+- A work's abstract from another source where its own has none, over the
+  FFI and MCP: OpenAlex and Crossref lack many that Europe PMC has. A
+  lookup with `full` fills it in, and Swift's `abstracts(works:)` does for
+  works in hand, such as a search's results, in one batch.
+  `Work.abstractSource` (`abstract_source` in the JSON) says whose it is.
+  With no abstract, `errors` names the sources that didn't answer, so
+  worth asking again; with none there, nobody has one (#337).
+- Rust: `AbstractsReport::errors`, a list per work, and
+  `Work::abstract_source`.
+
+Fixed:
+
+- A free copy listed under a repository's name (RePEc, LA Referencia, a
+  university's archive) but only a link to the publisher's own site is
+  the publisher's copy: named so, listed once, and its PDF given to the
+  publisher's entry when that has none. So more best copies have a PDF
+  (#336).
+- A repository's own PDF whose page is only the DOI's link is no longer
+  joined with the publisher's page under the repository's name.
+
 ## 0.56.0
 
 Added:

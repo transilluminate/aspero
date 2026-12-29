@@ -359,6 +359,7 @@ impl Tools {
         }
         let mut extras = Extras::default();
         extras.full = a.full;
+        extras.abstracts = a.full;
         let report = self.engine.lookup_inputs(&a.ids, extras).await;
         let results: Vec<Value> = a
             .ids
@@ -519,8 +520,9 @@ impl Tools {
 const SEARCH_USD: f64 = 0.001;
 const LIST_USD: f64 = 0.0001;
 /// A lookup at most: a list call per kind of identifier (DOI, PMID,
-/// arXiv, …) and, with `full`, as many again for notices and versions.
-const LOOKUP_USD: f64 = 16.0 * LIST_USD;
+/// arXiv, …) and, with `full`, as many again for notices and versions, and
+/// for abstracts.
+const LOOKUP_USD: f64 = 24.0 * LIST_USD;
 /// A citation's verification at most: two title searches, and its
 /// identifiers' lookups.
 const CLAIM_USD: f64 = 2.0 * SEARCH_USD + LOOKUP_USD;
@@ -705,8 +707,9 @@ fn specs(sources: &[String]) -> Vec<ToolSpec> {
              pages included (nature.com, ScienceDirect, Cell, The Lancet). One result per identifier, in order, \
              with its `status` (found, not_found, invalid, …). Lookups by identifier are free at \
              OpenAlex. `full` adds notices \
-             (retractions, corrections), open access and the latest version of superseded \
-             works.",
+             (retractions, corrections), open access, superseded works' latest version, \
+             and the abstract from any source (`abstract_source`): with none, a source in \
+             `errors` may have it.",
             input_schema::<LookupArgs>(),
             schema::lookup(),
             true,

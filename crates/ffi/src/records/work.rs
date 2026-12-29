@@ -97,6 +97,11 @@ pub struct Work {
     /// from PubMed's indexers, weeks after a paper is out.
     #[uniffi(default = [])]
     pub study_kinds: Vec<StudyKind>,
+    /// Whose `abstractText` is: the work's own `source`, or another that
+    /// had one where it had none (`europepmc` for a work from `openalex`).
+    /// `nil` without an abstract.
+    #[uniffi(default = None)]
+    pub abstract_source: Option<String>,
 }
 
 /// What kind of review or trial a work reports, beside its `workType`.
@@ -189,7 +194,28 @@ impl Work {
                 .iter()
                 .filter_map(|k| StudyKind::from_core(*k))
                 .collect(),
+            abstract_source: w.abstract_text.as_ref().map(|_| {
+                w.abstract_source
+                    .clone()
+                    .unwrap_or_else(|| record.source.to_string())
+            }),
         }
+    }
+
+    /// Takes in the abstract found for it, in its `json` too: nothing else
+    /// of the work changes, so one an app has stored stays as it was.
+    pub(crate) fn fill_abstract(&mut self, found: &aspero_engine::Abstract) {
+        let source = found.source.to_string();
+        if self.abstract_text.as_ref() == Some(&found.text) && source == self.source {
+            return;
+        }
+        if let Ok(serde_json::Value::Object(mut json)) = serde_json::from_str(&self.json) {
+            json.insert("abstract".into(), found.text.clone().into());
+            json.insert("abstract_source".into(), source.clone().into());
+            self.json = serde_json::Value::Object(json).to_string();
+        }
+        self.abstract_text = Some(found.text.clone());
+        self.abstract_source = Some(source);
     }
 
     /// A candidate's work, with every identifier and notice its merged

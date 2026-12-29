@@ -398,6 +398,7 @@ impl CslItem {
             volume: self.volume.as_ref().map(Scalar::text),
             issue: self.issue.as_ref().map(Scalar::text),
             page: self.page.as_ref().map(Scalar::text),
+            abstract_source: None,
             abstract_text: self
                 .abstract_text
                 .as_deref()

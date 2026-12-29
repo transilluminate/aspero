@@ -47,6 +47,10 @@ pub struct Work {
     pub publisher: Option<String>,
     #[serde(default, rename = "abstract", skip_serializing_if = "Option::is_none")]
     pub abstract_text: Option<String>,
+    /// Whose the abstract is, when it isn't the record's own source's: one
+    /// filled in from another (`europepmc`, for a work from OpenAlex).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abstract_source: Option<String>,
     /// Landing page for the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,

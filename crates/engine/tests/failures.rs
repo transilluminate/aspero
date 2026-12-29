@@ -266,3 +266,34 @@ async fn an_identifier_is_missing_only_when_no_source_that_might_have_it_failed(
     assert_eq!(v.verdict, Verdict::NotFound, "{}", v.reason_text);
     assert_eq!(v.reason, Reason::IdMissing);
 }
+
+/// A work without an abstract because a source is down isn't one nobody
+/// has an abstract for (#337).
+#[tokio::test(start_paused = true)]
+async fn an_abstract_a_failed_source_may_have_is_told_from_none() {
+    let lacks = deep_learning();
+    for down in [true, false] {
+        let mut europepmc = Scripted::new("europepmc").with(vec![deep_learning()]);
+        europepmc.down = down;
+        let openalex = Arc::new(Scripted::new("openalex").with(vec![lacks.clone()]));
+        let engine = engine(vec![openalex, Arc::new(europepmc)]);
+        let failed: &[&str] = if down { &["europepmc"] } else { &[] };
+
+        let mut work = lacks.clone();
+        work.source = aspero_core::ProviderId::from_static("openalex");
+        let report = engine.abstracts(&[&work]).await;
+        assert_eq!(report.found, [None]);
+        assert_eq!(providers(&report.errors[0]), failed);
+
+        let mut extras = Extras::default();
+        extras.abstracts = true;
+        let report = engine
+            .lookup_inputs(&["10.1038/nature14539".into()], extras)
+            .await;
+        let InputLookup::Looked(looked) = &report.items[0] else {
+            panic!("{report:?}");
+        };
+        assert_eq!(looked.abstract_text, Some(None));
+        assert_eq!(providers(&looked.result.errors), failed);
+    }
+}

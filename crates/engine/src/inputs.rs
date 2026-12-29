@@ -15,6 +15,8 @@ pub struct Extras {
     /// provider knows; disagreements with the DOI's registry; and the
     /// latest version of superseded works.
     pub full: bool,
+    /// The abstract, another provider's where the work's own has none
+    /// ([`Engine::abstracts`]).
     pub abstracts: bool,
     /// A fetchable PDF for free copies found only as an article page
     /// ([`Engine::free_copy`]): asks PMC's open data about works with a
@@ -53,7 +55,8 @@ pub struct Looked {
     /// With `full`: the latest version, if the work was superseded.
     pub latest: Option<SourceRecord>,
     /// With `abstracts`, for works found: the abstract, if any provider
-    /// has one.
+    /// has one. A provider that failed, so might, is in the result's
+    /// `errors`.
     pub abstract_text: Option<Option<Abstract>>,
 }
 
@@ -126,8 +129,12 @@ impl Engine {
                 found_records(&report.results, |_| true).collect();
             let records: Vec<&SourceRecord> = found.iter().map(|(_, r)| *r).collect();
             let fetched = self.abstracts(&records).await;
-            for ((i, _), a) in found.iter().zip(fetched.found) {
-                abstracts[*i] = Some(a);
+            let positions: Vec<usize> = found.iter().map(|(i, _)| *i).collect();
+            for ((i, a), errors) in positions.into_iter().zip(fetched.found).zip(fetched.errors) {
+                abstracts[i] = Some(a);
+                for error in errors {
+                    crate::push_new(&mut report.results[i].errors, error);
+                }
             }
             for (p, u) in fetched.usage {
                 add_usage(&mut report.usage, &p, u);

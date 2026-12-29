@@ -123,8 +123,9 @@ pub struct Lookup {
     /// With `full`.
     pub disagreements: Vec<Disagreement>,
     /// Sources that failed while the work found was filled in (with
-    /// `full`: its notices, open access, the DOI's registry's check): what
-    /// they'd have added is unknown, so no notices here isn't "none".
+    /// `full`: its notices, open access, abstract, the DOI's registry's
+    /// check): what they'd have added is unknown, so no notices here isn't
+    /// "none", nor is no abstract.
     /// Asked `fresh`, also those whose old answer stands in for a new one.
     #[uniffi(default = [])]
     pub errors: Vec<Failure>,
@@ -152,6 +153,9 @@ impl Lookup {
         };
         let mut lookup = Lookup::from_result(input, &looked.result);
         lookup.found_with_trailing_punctuation = looked.found_with_trailing_punctuation;
+        if let (Some(work), Some(Some(found))) = (&mut lookup.work, &looked.abstract_text) {
+            work.fill_abstract(found);
+        }
         lookup.latest = looked.latest.as_ref().map(Work::from_record);
         lookup.disagreements = looked.disagreements.iter().map(Into::into).collect();
         lookup
@@ -190,6 +194,27 @@ pub struct Lookups {
     /// One per input, in order.
     pub results: Vec<Lookup>,
     pub usage: Vec<ProviderUsage>,
+}
+
+/// The works' abstracts ([`Aspero::abstracts`](crate::Aspero::abstracts)).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Abstracts {
+    /// One per work, in order.
+    pub results: Vec<AbstractLookup>,
+    pub usage: Vec<ProviderUsage>,
+}
+
+/// One work asked about for its abstract.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AbstractLookup {
+    /// The work as given, with `abstractText` and `abstractSource` (in its
+    /// `json` too) where it had none and a source has one.
+    pub work: Work,
+    /// Without an abstract, the sources that failed when asked: one of
+    /// them may have it, so ask again later. Empty with no abstract:
+    /// nobody has one. Asked `fresh`, also those whose old answer stood in
+    /// for a new one. Empty when there is an abstract.
+    pub errors: Vec<Failure>,
 }
 
 /// A work's free copy ([`Aspero::free_copy`](crate::Aspero::free_copy)).

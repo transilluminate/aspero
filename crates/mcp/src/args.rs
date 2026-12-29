@@ -83,7 +83,7 @@ pub struct LookupArgs {
     pub ids: Vec<String>,
     /// Every known field, plus notices (retractions, corrections) from the
     /// DOI's registry, open access from any source, disagreements with the
-    /// registry, and the latest version of superseded works.
+    /// registry, the latest version of superseded works, and the abstract.
     #[serde(default)]
     pub full: bool,
 }

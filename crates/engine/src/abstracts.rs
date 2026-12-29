@@ -18,7 +18,7 @@
 use aspero_core::matching::is_notice;
 use aspero_core::{Field, ProviderId, SourceRecord, Usage};
 
-use crate::Engine;
+use crate::{Engine, EngineError, Outcome, push_new};
 
 /// An abstract and the provider it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,8 +29,14 @@ pub struct Abstract {
 
 #[derive(Debug, Clone, Default)]
 pub struct AbstractsReport {
-    /// One per work, in order; `None` where no provider has an abstract.
+    /// One per work, in order; `None` where no provider has an abstract,
+    /// or none that answered: see `errors`.
     pub found: Vec<Option<Abstract>>,
+    /// One list per work, in order: for a work without an abstract, the
+    /// providers that failed when asked. One of them may have it, so it's
+    /// worth asking again; with none, nobody has it. Of a call past the
+    /// cache, also those whose old answer stood in for a new one.
+    pub errors: Vec<Vec<EngineError>>,
     pub usage: Vec<(ProviderId, Usage)>,
 }
 
@@ -45,15 +51,17 @@ impl Engine {
         let mut found: Vec<Option<Abstract>> = works
             .iter()
             .map(|r| {
+                // One filled in before is still another's.
+                let source = (r.work.abstract_source.as_deref())
+                    .and_then(ProviderId::parse)
+                    .unwrap_or_else(|| r.source.clone());
                 non_blank(r.work.abstract_text.clone())
-                    .filter(|_| self.abstract_stands(&r.source, r))
-                    .map(|text| Abstract {
-                        text,
-                        source: r.source.clone(),
-                    })
+                    .filter(|_| self.abstract_stands(&source, r))
+                    .map(|text| Abstract { text, source })
             })
             .collect();
         let mut usage = Vec::new();
+        let mut errors: Vec<Vec<EngineError>> = vec![Vec::new(); works.len()];
 
         for entry in &self.entries {
             if !entry
@@ -69,8 +77,19 @@ impl Engine {
                 .copied()
                 .enumerate()
                 .filter(|(i, _)| found[*i].is_none());
-            for (i, record) in self.ask_about(entry, missing, &mut usage).await.found {
-                let id = entry.provider.id();
+            let id = entry.provider.id();
+            let asked = self.ask_about(entry, missing, &mut usage).await;
+            let failed = asked
+                .failed
+                .into_iter()
+                .filter_map(|(i, a)| match a.outcome {
+                    Outcome::Failed(error) => Some((i, a.provider, error)),
+                    _ => None,
+                });
+            for (i, provider, error) in failed.chain(asked.unrenewed) {
+                push_new(&mut errors[i], EngineError::Provider { provider, error });
+            }
+            for (i, record) in asked.found {
                 if self.overruled(&record, works[i])
                     || !self.abstract_stands(&id, works[i])
                     || !self.abstract_stands(&id, &record)
@@ -78,11 +97,23 @@ impl Engine {
                     continue;
                 }
                 if let Some(text) = non_blank(record.work.abstract_text) {
-                    found[i] = Some(Abstract { text, source: id });
+                    found[i] = Some(Abstract {
+                        text,
+                        source: id.clone(),
+                    });
                 }
             }
         }
-        AbstractsReport { found, usage }
+        for (errors, found) in errors.iter_mut().zip(&found) {
+            if found.is_some() {
+                errors.clear();
+            }
+        }
+        AbstractsReport {
+            found,
+            errors,
+            usage,
+        }
     }
 }
 

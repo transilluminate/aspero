@@ -994,6 +994,10 @@ async fn a_key_has_sixteen_sessions_open_at_most() {
             .unwrap()
             .starts_with("this key has 16 MCP sessions open, the most it may"),
     );
+    // A request outside a session that opens none isn't, nor told of.
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let stray = Agent::new(port, FULL).post(&list).await;
+    assert_ne!(stray.status().as_u16(), 429);
     // Another key's are its own.
     Agent::new(port, READER).initialize().await;
     // One ended, another opens.
@@ -1009,6 +1013,13 @@ async fn a_key_has_sixteen_sessions_open_at_most() {
         .unwrap();
     assert!(deleted.status().is_success(), "{deleted:?}");
     Agent::new(port, FULL).initialize().await;
+    // The refused one ends on its own.
+    for _ in 0..200 {
+        if server.status().sessions == 17 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(server.status().sessions, 17);
     let limit = host.limited().await;
     assert_eq!(limit.limit, 16);
@@ -1029,8 +1040,9 @@ async fn a_key_at_its_limit_has_its_longest_idle_session_ended() {
     let (mut first, mut second) = (Agent::new(port, FULL), Agent::new(port, FULL));
     first.initialize().await;
     second.initialize().await;
-    // Used since the second was, so the second is the longest idle.
+    // The first is idle longer, but has called a tool.
     first.call("history_search", json!({"q": "a"})).await;
+    second.tools().await;
     tokio::time::sleep(Duration::from_millis(350)).await;
     // Outside a session, but opening none: ends none.
     let stray = Agent::new(port, FULL);

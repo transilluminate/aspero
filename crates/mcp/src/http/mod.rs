@@ -157,7 +157,8 @@ pub struct HttpConfig {
     /// How long a host tool may take before the call fails.
     pub host_timeout: Duration,
     /// Sessions a key may have open at once, at least 1. Opening one more
-    /// ends the key's longest idle one, or is refused (429) with none idle
+    /// ends the key's longest idle one (one that has called no tool before
+    /// any that has), or is refused (429) with none idle
     /// for [`session_min_idle`](Self::session_min_idle); the host hears of
     /// either ([`Host::session_limit`]).
     pub max_sessions_per_key: usize,
@@ -502,20 +503,12 @@ impl State {
             },
             None => None,
         };
-        // A request outside a session may open one: the key's place for it.
-        let opening = if session.is_none() && request.method() == Method::POST {
-            let place = self.sessions.place(&credential.key.id).await;
-            if place.is_none() {
-                self.limited(&credential, SessionLimitOutcome::Refused);
-                return self.sessions.too_many();
-            }
-            place
-        } else {
-            None
-        };
         self.used(&credential);
         let delete = request.method() == Method::DELETE;
         request.extensions_mut().insert(Authed(credential.clone()));
+        if let Some(in_flight) = &in_flight {
+            request.extensions_mut().insert(in_flight.session());
+        }
         let response = self.service.handle(request).await;
         let opened = response
             .headers()
@@ -524,7 +517,7 @@ impl State {
             .map(String::from);
         match (&session, opened) {
             (None, Some(id)) => {
-                match self.sessions.opened(&id, &credential, opening) {
+                match self.sessions.opened(&id, &credential) {
                     Fit::Room => {}
                     Fit::InPlaceOf(idle) => {
                         self.limited(&credential, SessionLimitOutcome::Ended { idle });
@@ -1008,7 +1001,7 @@ mod tests {
         {
             // A session opening or closing meanwhile.
             let _busy = server.state.manager.sessions.write().await;
-            server.state.sessions.opened("gone", &key, None);
+            server.state.sessions.opened("gone", &key);
             assert_eq!(server.status().sessions, 0);
         }
         server.stop().await;
@@ -1039,7 +1032,7 @@ mod tests {
         // goes.
         let (id, _transport) = state.manager.create_session().await.unwrap();
         server.set_keys(Vec::new());
-        state.sessions.opened(&id, &credential, None);
+        state.sessions.opened(&id, &credential);
         state.end_if_key_went(&id, &credential).await;
         assert!(!state.manager.sessions.read().await.contains_key(&id));
         server.stop().await;

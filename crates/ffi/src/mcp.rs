@@ -265,7 +265,8 @@ pub struct McpSessionLimit {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum McpSessionLimitOutcome {
-    /// The key's longest idle session was ended for the new one, after
+    /// The key's longest idle session (one that had called no tool, if
+    /// any) was ended for the new one, after
     /// `idle_seconds` without a request. Its agent, if it's still there, is
     /// told so (404) at its next request, and should open another.
     Ended { idle_seconds: u64 },

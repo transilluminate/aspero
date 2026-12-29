@@ -4,8 +4,9 @@
 //! A key at its limit ([`HttpConfig::max_sessions_per_key`]) opening
 //! another has the one it has left idle longest ended, if it's been idle
 //! for [`HttpConfig::session_min_idle`] with no request in flight: a client
-//! that went away without closing its session, usually. With none idle that
-//! long, the new one is refused (429). The host hears of both
+//! that went away without closing its session, usually. One that has called
+//! no tool goes before any that has: a client reconnecting may open several
+//! and keep one. With none idle that long, the new one is refused (429). The host hears of both
 //! ([`Host::session_limit`](super::Host::session_limit)).
 //!
 //! [`HttpConfig::max_sessions_per_key`]: super::HttpConfig::max_sessions_per_key
@@ -38,25 +39,53 @@ struct Owner {
     ending: bool,
 }
 
-/// A session's requests: how many are in flight, and when the last began
-/// or ended.
-struct Use(Mutex<(usize, Instant)>);
+/// A session's requests.
+struct Use(Mutex<Used>);
+
+struct Used {
+    in_flight: usize,
+    /// When the last began or ended.
+    last: Instant,
+    /// Whether any called a tool.
+    called: bool,
+}
 
 impl Use {
     fn new() -> Self {
-        Use(Mutex::new((0, Instant::now())))
+        Use(Mutex::new(Used {
+            in_flight: 0,
+            last: Instant::now(),
+            called: false,
+        }))
     }
 
     /// A request began or ended.
     fn change(&self, in_flight: impl FnOnce(usize) -> usize) {
         let mut used = lock(&self.0);
-        *used = (in_flight(used.0), Instant::now());
+        used.in_flight = in_flight(used.in_flight);
+        used.last = Instant::now();
+    }
+
+    fn called(&self) -> bool {
+        lock(&self.0).called
     }
 
     /// How long it's been idle at `now`; `None` with a request in flight.
     fn idle(&self, now: Instant) -> Option<Duration> {
-        let (in_flight, last) = *lock(&self.0);
-        (in_flight == 0).then(|| now.saturating_duration_since(last))
+        let used = lock(&self.0);
+        (used.in_flight == 0).then(|| now.saturating_duration_since(used.last))
+    }
+}
+
+/// The session a request is in, put in its HTTP extensions for the handler
+/// to say what it did there.
+#[derive(Clone)]
+pub(crate) struct InSession(Arc<Use>);
+
+impl InSession {
+    /// The request calls a tool.
+    pub(crate) fn calls_a_tool(&self) {
+        lock(&self.0.0).called = true;
     }
 }
 
@@ -67,6 +96,10 @@ impl InFlight {
     fn new(used: &Arc<Use>) -> Self {
         used.change(|in_flight| in_flight + 1);
         InFlight(used.clone())
+    }
+
+    pub(super) fn session(&self) -> InSession {
+        InSession(self.0.clone())
     }
 
     /// `body`, the request in flight until it ends: a tool's answer is
@@ -112,25 +145,6 @@ impl hyper::body::Body for Sending {
     }
 }
 
-/// A place held for a session a key is opening, until its owner is on
-/// record.
-pub(super) struct Opening<'a> {
-    sessions: &'a Sessions,
-    key_id: String,
-}
-
-impl Drop for Opening<'_> {
-    fn drop(&mut self) {
-        let mut opening = lock(&self.sessions.opening);
-        if let Some(n) = opening.get_mut(&self.key_id) {
-            *n -= 1;
-            if *n == 0 {
-                opening.remove(&self.key_id);
-            }
-        }
-    }
-}
-
 /// What came of a request naming a session.
 pub(super) enum Entry {
     /// The key's own.
@@ -147,8 +161,7 @@ pub(super) enum Fit {
     Room,
     /// In place of one idle this long, now ending.
     InPlaceOf(Duration),
-    /// The one that was idle when it asked no longer is: the new one is
-    /// ending instead.
+    /// None idle long enough: the new one is ending instead.
     Refused,
 }
 
@@ -159,9 +172,6 @@ pub(super) struct Sessions {
     min_idle: Duration,
     manager: Arc<LocalSessionManager>,
     owners: Mutex<HashMap<String, Owner>>,
-    /// Sessions each key (by id) is opening: not yet in `owners`. Locked
-    /// after `owners`, when both are.
-    opening: Mutex<HashMap<String, usize>>,
 }
 
 impl Sessions {
@@ -175,7 +185,6 @@ impl Sessions {
             min_idle,
             manager,
             owners: Mutex::default(),
-            opening: Mutex::default(),
         }
     }
 
@@ -192,43 +201,11 @@ impl Sessions {
         }
     }
 
-    /// Holds a place for a session the key `key_id` may open, unless it has
-    /// as many as it may open or opening, and too few idle to make room.
-    pub(super) async fn place(&self, key_id: &str) -> Option<Opening<'_>> {
-        let live = self.manager.sessions.read().await;
-        let mut owners = lock(&self.owners);
-        // Sessions that ended on their own (idle) don't count.
-        owners.retain(|id, _| live.contains_key(id.as_str()));
-        drop(live);
-        let now = Instant::now();
-        let open = owners.values().filter(|o| o.counts(key_id)).count();
-        let idle = owners
-            .values()
-            .filter(|o| o.counts(key_id) && o.used.idle(now).is_some_and(|t| t >= self.min_idle))
-            .count();
-        let mut opening = lock(&self.opening);
-        let n = opening.get(key_id).copied().unwrap_or(0);
-        // Each beyond the limit needs an idle one to end for it.
-        if open + n >= self.limit + idle {
-            return None;
-        }
-        opening.insert(key_id.to_owned(), n + 1);
-        Some(Opening {
-            sessions: self,
-            key_id: key_id.to_owned(),
-        })
-    }
-
-    /// Records that `credential`'s key opened the session `id`, in the
-    /// place held for it, and ends the key's longest idle one if that's one
-    /// too many. Only now, not when the place was held: a request outside a
-    /// session that opened none ends none.
-    pub(super) fn opened(
-        &self,
-        id: &str,
-        credential: &Credential,
-        opening: Option<Opening<'_>>,
-    ) -> Fit {
+    /// Records that `credential`'s key opened the session `id`, and if
+    /// that's one too many ends another for it, or it. Only once it's open:
+    /// any other request outside a session (`server/discover`) is answered
+    /// whatever the key has open, and ends none.
+    pub(super) fn opened(&self, id: &str, credential: &Credential) -> Fit {
         let key_id = &credential.key.id;
         let mut owners = lock(&self.owners);
         owners.insert(
@@ -240,9 +217,7 @@ impl Sessions {
                 ending: false,
             },
         );
-        // On record, so no longer opening: counted once.
-        drop(opening);
-        // Forget sessions that ended on their own (idle).
+        // Sessions that ended on their own (idle) don't count.
         if let Ok(live) = self.manager.sessions.try_read() {
             owners.retain(|id, _| live.contains_key(id.as_str()));
         }
@@ -253,11 +228,11 @@ impl Sessions {
         let longest = owners
             .iter()
             .filter(|(i, o)| i.as_str() != id && o.counts(key_id))
-            .filter_map(|(i, o)| Some((o.used.idle(now)?, i.clone())))
-            .filter(|(idle, _)| *idle >= self.min_idle)
+            .filter_map(|(i, o)| Some((!o.used.called(), o.used.idle(now)?, i.clone())))
+            .filter(|(_, idle, _)| *idle >= self.min_idle)
             .max();
         let (fit, ends) = match longest {
-            Some((idle, ends)) => (Fit::InPlaceOf(idle), ends),
+            Some((_, idle, ends)) => (Fit::InPlaceOf(idle), ends),
             None => (Fit::Refused, id.to_owned()),
         };
         // Its owner stays on record until it's gone, so no other key takes
@@ -340,18 +315,17 @@ mod tests {
     }
 
     /// A session of `key`'s, opened as a request does.
-    async fn open(sessions: &Sessions, key: &Credential) -> Option<(String, Fit)> {
-        let opening = sessions.place(&key.key.id).await?;
+    async fn open(sessions: &Sessions, key: &Credential) -> (String, Fit) {
         // Its transport isn't used: dropping it leaves the session listed.
         let (id, _transport) = sessions.manager.create_session().await.unwrap();
-        let fit = sessions.opened(&id, key, Some(opening));
-        Some((id.to_string(), fit))
+        let fit = sessions.opened(&id, key);
+        (id.to_string(), fit)
     }
 
     /// The session `id`, last used `secs` ago.
     fn leave_idle(sessions: &Sessions, id: &str, secs: u64) {
         let ago = Instant::now().checked_sub(Duration::from_secs(secs));
-        lock(&lock(&sessions.owners)[id].used.0).1 = ago.unwrap();
+        lock(&lock(&sessions.owners)[id].used.0).last = ago.unwrap();
     }
 
     async fn gone(sessions: &Sessions, id: &str) {
@@ -364,76 +338,75 @@ mod tests {
         panic!("{id} is still open");
     }
 
+    fn enter(sessions: &Sessions, id: &str, key: &Credential) -> InFlight {
+        match sessions.enter(id, key) {
+            Entry::Its(in_flight) => in_flight,
+            _ => panic!("{id} isn't open to it"),
+        }
+    }
+
     #[tokio::test]
     async fn the_longest_idle_session_makes_room() {
         let (sessions, key, other) = (sessions(3), credential("k"), credential("other"));
         let mut ids = Vec::new();
         for _ in 0..3 {
-            let (id, fit) = open(&sessions, &key).await.unwrap();
+            let (id, fit) = open(&sessions, &key).await;
             assert_eq!(fit, Fit::Room);
             ids.push(id);
         }
         // Another key's, idle longer than any, isn't touched.
-        let (theirs, _) = open(&sessions, &other).await.unwrap();
+        let (theirs, _) = open(&sessions, &other).await;
         leave_idle(&sessions, &theirs, 200);
-        // All used lately: refused, and nothing held.
+        // All used lately: the new one is refused.
         leave_idle(&sessions, &ids[0], 29);
-        assert!(open(&sessions, &key).await.is_none());
-        assert!(lock(&sessions.opening).is_empty());
+        let (refused, fit) = open(&sessions, &key).await;
+        assert_eq!(fit, Fit::Refused);
+        assert!(matches!(sessions.enter(&refused, &key), Entry::Closed));
+        gone(&sessions, &refused).await;
 
         leave_idle(&sessions, &ids[0], 40);
         leave_idle(&sessions, &ids[1], 90);
-        let (new, fit) = open(&sessions, &key).await.unwrap();
+        let (new, fit) = open(&sessions, &key).await;
         assert!(matches!(fit, Fit::InPlaceOf(idle) if idle.as_secs() == 90));
         gone(&sessions, &ids[1]).await;
         for id in [&ids[0], &ids[2], &new] {
-            assert!(matches!(sessions.enter(id, &key), Entry::Its(_)), "{id}");
+            enter(&sessions, id, &key);
         }
-        assert!(matches!(sessions.enter(&theirs, &other), Entry::Its(_)));
+        enter(&sessions, &theirs, &other);
         assert!(matches!(sessions.enter(&theirs, &key), Entry::Closed));
+    }
+
+    /// An agent reconnecting opens three and keeps one: its leftovers go
+    /// before another agent's session, however long that's been idle.
+    #[tokio::test]
+    async fn a_session_that_called_no_tool_goes_first() {
+        let (sessions, key) = (sessions(2), credential("k"));
+        let (working, _) = open(&sessions, &key).await;
+        let (leftover, _) = open(&sessions, &key).await;
+        enter(&sessions, &working, &key).session().calls_a_tool();
+        leave_idle(&sessions, &working, 200);
+        leave_idle(&sessions, &leftover, 31);
+        let (_, fit) = open(&sessions, &key).await;
+        assert!(matches!(fit, Fit::InPlaceOf(idle) if idle.as_secs() == 31));
+        // With no leftover idle long enough, the working one does.
+        let (_, fit) = open(&sessions, &key).await;
+        assert!(matches!(fit, Fit::InPlaceOf(idle) if idle.as_secs() == 200));
+        gone(&sessions, &working).await;
     }
 
     #[tokio::test]
     async fn a_session_with_a_request_in_flight_isnt_idle() {
         let (sessions, key) = (sessions(1), credential("k"));
-        let (id, _) = open(&sessions, &key).await.unwrap();
-        let Entry::Its(in_flight) = sessions.enter(&id, &key) else {
-            panic!("its own session");
-        };
+        let (id, _) = open(&sessions, &key).await;
+        let in_flight = enter(&sessions, &id, &key);
         let body = in_flight.until_sent(Full::new(Bytes::from("answer")).boxed());
         leave_idle(&sessions, &id, 90);
         // A tool running long, its answer not yet sent.
-        assert!(open(&sessions, &key).await.is_none());
+        assert_eq!(open(&sessions, &key).await.1, Fit::Refused);
         assert_eq!(body.collect().await.unwrap().to_bytes(), "answer");
         // Idle from when it was sent.
-        assert!(open(&sessions, &key).await.is_none());
+        assert_eq!(open(&sessions, &key).await.1, Fit::Refused);
         leave_idle(&sessions, &id, 31);
-        assert!(open(&sessions, &key).await.is_some());
-    }
-
-    #[tokio::test]
-    async fn a_place_not_taken_ends_no_session() {
-        let (sessions, key) = (sessions(1), credential("k"));
-        let (id, _) = open(&sessions, &key).await.unwrap();
-        leave_idle(&sessions, &id, 90);
-        // One idle makes room for one, not two at once.
-        let opening = sessions.place("k").await.unwrap();
-        assert!(sessions.place("k").await.is_none());
-        drop(opening);
-        assert!(matches!(sessions.enter(&id, &key), Entry::Its(_)));
-    }
-
-    #[tokio::test]
-    async fn a_session_used_again_while_another_opens_stays() {
-        let (sessions, key) = (sessions(1), credential("k"));
-        let (id, _) = open(&sessions, &key).await.unwrap();
-        leave_idle(&sessions, &id, 90);
-        let opening = sessions.place("k").await.unwrap();
-        drop(sessions.enter(&id, &key));
-        let (new, _transport) = sessions.manager.create_session().await.unwrap();
-        assert_eq!(sessions.opened(&new, &key, Some(opening)), Fit::Refused);
-        assert!(matches!(sessions.enter(&new, &key), Entry::Closed));
-        assert!(matches!(sessions.enter(&id, &key), Entry::Its(_)));
-        gone(&sessions, &new).await;
+        assert!(matches!(open(&sessions, &key).await.1, Fit::InPlaceOf(_)));
     }
 }

@@ -20,6 +20,7 @@ use super::host::{
     Activity, Host, HostError, HostOutput, MAX_INSTRUCTIONS_CHARS, content, image_bytes,
     image_problem,
 };
+use super::sessions::InSession;
 use super::{HELD_TIMEOUT, Shared, Told, prompts};
 use crate::scope::SOURCES;
 use crate::server::{
@@ -392,6 +393,9 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let key = authed(&context)?;
+        if let Some(session) = extension::<InSession>(&context) {
+            session.calls_a_tool();
+        }
         let started = tokio::time::Instant::now();
         let name = request.name.to_string();
         let Some(session) = self.session.get() else {
@@ -472,12 +476,15 @@ impl ServerHandler for Handler {
     }
 }
 
+/// What the server put in the request's HTTP extensions.
+fn extension<T: Send + Sync + 'static>(context: &RequestContext<RoleServer>) -> Option<&T> {
+    let parts = context.extensions.get::<http::request::Parts>()?;
+    parts.extensions.get::<T>()
+}
+
 /// The request's key, as the HTTP layer authenticated it.
 fn authed(context: &RequestContext<RoleServer>) -> Result<Arc<Credential>, ErrorData> {
-    context
-        .extensions
-        .get::<http::request::Parts>()
-        .and_then(|parts| parts.extensions.get::<Authed>())
+    extension::<Authed>(context)
         .map(|a| a.0.clone())
         .ok_or_else(|| ErrorData::internal_error("unauthenticated request", None))
 }

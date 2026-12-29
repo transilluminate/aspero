@@ -688,10 +688,12 @@ limit has its longest idle session ended for the new one, if that has
 been idle for 30 s with no request in flight (a tool running long is in
 flight until its answer is sent; the open GET stream isn't a request).
 The client whose session ended gets 404 at its next request, on which the
-protocol has it open another. With none idle that long, the new one is
+protocol has it open another. Claude Code then opens three and keeps one,
+so a session that has called no tool ends before any that has. With none idle that long, the new one is
 refused (429), which is what stops many live agents ending each other's
-sessions in turn. A session is ended only once the new one is open, so a
-stray request outside a session ends none. The host hears of both
+sessions in turn. The limit is checked once the new one is open, so other
+requests outside a session (`server/discover`) are answered as ever, and
+end none. The host hears of both
 (`Host::session_limit`; over FFI, `McpHost.sessionLimit`).
 
 **Images** (#223). A host tool's result may carry images

@@ -13962,7 +13962,8 @@ public func FfiConverterTypeMcpErrorKind_lower(_ value: McpErrorKind) -> RustBuf
 public enum McpSessionLimitOutcome: Equatable, Hashable {
     
     /**
-     * The key's longest idle session was ended for the new one, after
+     * The key's longest idle session (one that had called no tool, if
+     * any) was ended for the new one, after
      * `idle_seconds` without a request. Its agent, if it's still there, is
      * told so (404) at its next request, and should open another.
      */

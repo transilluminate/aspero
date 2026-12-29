@@ -15,9 +15,9 @@ Changed:
   must have it.
 - A key with as many MCP sessions open as it may has its longest idle one
   ended for a new one, if that's been idle for 30 s with no request in
-  flight. The new one was refused whenever the key was at its limit, and a
-  client that went away without closing its session held a place for five
-  minutes (#341).
+  flight (one that has called no tool before any that has). The new one was
+  refused whenever the key was at its limit, and a client that went away
+  without closing its session held a place for five minutes (#341).
 
 Added:
 

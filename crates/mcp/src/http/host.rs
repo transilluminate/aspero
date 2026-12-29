@@ -262,7 +262,8 @@ pub struct SessionLimit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionLimitOutcome {
-    /// The key's longest idle session was ended for the new one. Its
+    /// The key's longest idle session (one that had called no tool, if
+    /// any) was ended for the new one. Its
     /// client, if it's still there, is told so (404) at its next request,
     /// and should open another.
     Ended { idle: Duration },

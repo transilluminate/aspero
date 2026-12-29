@@ -1045,3 +1045,45 @@ async fn a_site_changes_nothing_beside_identifiers() {
     assert!(!v.chosen_by_site);
     assert!(prefix_searches(&crossref).is_empty());
 }
+
+/// The indexes are asked at once, and only one registry for a DOI it has:
+/// waiting for each in turn, `DataCite` and doi.org among them, took most of
+/// a minute.
+#[tokio::test(start_paused = true)]
+async fn abstracts_ask_the_indexes_at_once_and_other_registries_last() {
+    let wait = std::time::Duration::from_secs(5);
+    let registry = |id, works| {
+        let mut source = Scripted::new(id).slow_lookups(wait).with(works);
+        source.caps.registers_dois = true;
+        source
+    };
+    let dataset = || work("datacite", &["10.5281/zenodo.1"], "A dataset", &[], 2020);
+    let mut crossref = registry("crossref", vec![deep_learning()]);
+    crossref.caps.notices = true;
+    let datacite = registry("datacite", vec![with_abstract(dataset(), "What it holds")]);
+    let europepmc = Scripted::new("europepmc")
+        .slow_lookups(wait)
+        .with(vec![with_abstract(deep_learning(), "Deep learning allows")]);
+    let engine = engine(vec![
+        Arc::new(Scripted::new("openalex")),
+        Arc::new(crossref),
+        Arc::new(datacite),
+        Arc::new(europepmc),
+    ]);
+    let at_openalex = |mut record: aspero_core::SourceRecord| {
+        record.source = ProviderId::from_static("openalex");
+        record
+    };
+    let (article, dataset) = (at_openalex(deep_learning()), at_openalex(dataset()));
+
+    let source = |report: &aspero_engine::AbstractsReport, i: usize| {
+        report.found[i].as_ref().map(|a| a.source.to_string())
+    };
+    let started = tokio::time::Instant::now();
+    let report = engine.abstracts(&[&article]).await;
+    assert_eq!(source(&report, 0).as_deref(), Some("europepmc"));
+    assert!(started.elapsed() < wait * 2, "{:?}", started.elapsed());
+
+    let report = engine.abstracts(&[&dataset]).await;
+    assert_eq!(source(&report, 0).as_deref(), Some("datacite"));
+}

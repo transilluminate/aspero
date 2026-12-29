@@ -3,6 +3,16 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.57.1
+
+Fixed:
+
+- Finding abstracts at other sources is quicker: Europe PMC, OpenAlex and
+  Crossref are asked at once, not one after another, and DataCite and
+  doi.org only about works Crossref hasn't. They came before Europe PMC,
+  doi.org one DOI at a time, and had only Crossref's record again.
+- Rust: `Capabilities::registers_dois`.
+
 ## 0.57.0
 
 Added:

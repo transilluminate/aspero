@@ -75,6 +75,7 @@ impl Crossref {
         let mut capabilities = Capabilities::default();
         capabilities.lookup_kinds = vec![IdKind::Doi, IdKind::Pii];
         capabilities.max_batch = MAX_BATCH;
+        capabilities.registers_dois = true;
         // Records say nothing about free copies.
         capabilities.fields = FieldSet::ALL.difference(FieldSet::of(&[Field::OpenAccess]));
         capabilities.search = true;

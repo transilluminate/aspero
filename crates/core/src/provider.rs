@@ -139,6 +139,11 @@ pub struct Capabilities {
     /// can know them (doi.org for DOIs, Europe PMC for PMIDs), so lookups
     /// stop asking, and one that failed leaves no doubt.
     pub final_misses: Vec<IdKind>,
+    /// Its records of DOIs are their registry's own (Crossref's,
+    /// DataCite's, or either's through doi.org). A DOI is registered at
+    /// one, so once one has a work the others have nothing more of it, and
+    /// needn't be asked to fill it in.
+    pub registers_dois: bool,
     /// [`Provider::budget`] can say what's left without spending any
     /// (OpenAlex, with a key).
     pub budget_status: bool,

@@ -3,9 +3,11 @@
 //! Abstract coverage differs by provider and publisher: OpenAlex lacks them
 //! for some publishers, Crossref has them only when the publisher deposited
 //! one. So a work found at one provider without an abstract is looked up at
-//! the others (by any identifier they accept) until one has it. Lookups are
-//! batched per provider, cached, and free at OpenAlex (single works) and
-//! Crossref. The abstract keeps its provenance: it is never blended into
+//! the others (by any identifier they accept). Lookups are batched per
+//! provider, cached, and free at OpenAlex (single works) and Crossref.
+//! Those that may know any work are asked at once, so the wait is the
+//! slowest one's; the other registries (`DataCite`, doi.org one DOI at a
+//! time) only for works Crossref hasn't, as a DOI is registered at one. The abstract keeps its provenance: it is never blended into
 //! another provider's record.
 //!
 //! A notice (a correction, retraction or expression of concern) has no
@@ -16,9 +18,9 @@
 //! PMC's) is the notice's own text and stands.
 
 use aspero_core::matching::is_notice;
-use aspero_core::{Field, ProviderId, SourceRecord, Usage};
+use aspero_core::{Field, IdKind, ProviderId, SourceRecord, Usage};
 
-use crate::{Engine, EngineError, Outcome, push_new};
+use crate::{Engine, EngineError, Entry, Outcome, add_usage, push_new};
 
 /// An abstract and the provider it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,44 +65,70 @@ impl Engine {
         let mut usage = Vec::new();
         let mut errors: Vec<Vec<EngineError>> = vec![Vec::new(); works.len()];
 
-        for entry in &self.entries {
-            if !entry
-                .provider
-                .capabilities()
-                .fields
-                .contains(Field::Abstract)
-            {
-                continue;
-            }
-            let missing = works
-                .iter()
-                .copied()
-                .enumerate()
-                .filter(|(i, _)| found[*i].is_none());
-            let id = entry.provider.id();
-            let asked = self.ask_about(entry, missing, &mut usage).await;
-            let failed = asked
-                .failed
-                .into_iter()
-                .filter_map(|(i, a)| match a.outcome {
-                    Outcome::Failed(error) => Some((i, a.provider, error)),
-                    _ => None,
-                });
-            for (i, provider, error) in failed.chain(asked.unrenewed) {
-                push_new(&mut errors[i], EngineError::Provider { provider, error });
-            }
-            for (i, record) in asked.found {
-                if self.overruled(&record, works[i])
-                    || !self.abstract_stands(&id, works[i])
-                    || !self.abstract_stands(&id, &record)
-                {
-                    continue;
+        // The registry and the indexes at once, each asked for the whole
+        // list; then the other registries, for the works it hasn't.
+        let mut registered: Vec<bool> = works
+            .iter()
+            .map(|r| self.registers_dois(&r.source) && has_one_doi(r))
+            .collect();
+        let registry = self.registry().map(|e| e.provider.id());
+        let with_abstracts = self.entries.iter().filter(|e| {
+            let fields = e.provider.capabilities().fields;
+            fields.contains(Field::Abstract)
+        });
+        let (later, first): (Vec<&Entry>, Vec<&Entry>) = with_abstracts.partition(|e| {
+            e.provider.capabilities().registers_dois && Some(e.provider.id()) != registry
+        });
+        let rounds = std::iter::once(first).chain(later.into_iter().map(|e| vec![e]));
+        for round in rounds {
+            let asks = round.into_iter().map(|entry| {
+                let registers = entry.provider.capabilities().registers_dois;
+                let missing: Vec<(usize, &SourceRecord)> = works
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(i, _)| found[*i].is_none() && !(registers && registered[*i]))
+                    .collect();
+                async move {
+                    let mut usage = Vec::new();
+                    let asked = self.ask_about(entry, missing, &mut usage).await;
+                    (entry, asked, usage)
                 }
-                if let Some(text) = non_blank(record.work.abstract_text) {
-                    found[i] = Some(Abstract {
-                        text,
-                        source: id.clone(),
+            });
+            let answers = futures::future::join_all(asks.collect::<Vec<_>>()).await;
+            // In the sources' order, whichever answered first.
+            for (entry, asked, spent) in answers {
+                for (provider, u) in spent {
+                    add_usage(&mut usage, &provider, u);
+                }
+                let id = entry.provider.id();
+                let failed = asked
+                    .failed
+                    .into_iter()
+                    .filter_map(|(i, a)| match a.outcome {
+                        Outcome::Failed(error) => Some((i, a.provider, error)),
+                        _ => None,
                     });
+                for (i, provider, error) in failed.chain(asked.unrenewed) {
+                    push_new(&mut errors[i], EngineError::Provider { provider, error });
+                }
+                for (i, record) in asked.found {
+                    if entry.provider.capabilities().registers_dois && has_one_doi(works[i]) {
+                        registered[i] = true;
+                    }
+                    if found[i].is_some()
+                        || self.overruled(&record, works[i])
+                        || !self.abstract_stands(&id, works[i])
+                        || !self.abstract_stands(&id, &record)
+                    {
+                        continue;
+                    }
+                    if let Some(text) = non_blank(record.work.abstract_text) {
+                        found[i] = Some(Abstract {
+                            text,
+                            source: id.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -118,6 +146,14 @@ impl Engine {
 }
 
 impl Engine {
+    /// Whether `source`'s records of DOIs are their registry's
+    /// ([`Capabilities::registers_dois`](aspero_core::Capabilities::registers_dois)).
+    fn registers_dois(&self, source: &ProviderId) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.provider.id() == *source && e.provider.capabilities().registers_dois)
+    }
+
     /// Whether an abstract from `source` can stand for `record`: not when
     /// the record is a notice and `source` reads abstracts off pages.
     pub(crate) fn abstract_stands(&self, source: &ProviderId, record: &SourceRecord) -> bool {
@@ -142,6 +178,13 @@ impl Engine {
             }
         }
     }
+}
+
+/// Whether a work has one DOI, so one registry: one with an arXiv id
+/// beside its journal's DOI has another's record at `DataCite`.
+fn has_one_doi(record: &SourceRecord) -> bool {
+    let named = |id: &&aspero_core::WorkId| matches!(id.kind(), IdKind::Doi | IdKind::Arxiv);
+    record.ids.iter().filter(named).count() <= 1
 }
 
 /// Some deposits carry an empty abstract element; treat it as absent.

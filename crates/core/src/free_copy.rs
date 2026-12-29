@@ -11,7 +11,80 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::{Doi, WorkId};
-use crate::work::OpenAccess;
+
+/// Whether, and where, a work can be read free and legally (as with
+/// Unpaywall, whose data OpenAlex carries).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct OpenAccess {
+    /// Free to read somewhere.
+    pub is_oa: bool,
+    /// Unpaywall's classes: `gold`, `diamond`, `hybrid`, `bronze` (free on
+    /// the publisher's site without a licence), `green` (a repository
+    /// copy), `closed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// The best free copy as a PDF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_url: Option<String>,
+    /// The best free copy's page (HTML full text or a landing page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// That copy's licence, e.g. `cc-by`; none for bronze.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// `publishedVersion`, `acceptedVersion` or `submittedVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Who said so: "openalex", "europepmc", ….
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Every free copy known, each once, the best (the one above) first:
+    /// what to try when it can't be had. OpenAlex's, Europe PMC's and
+    /// PMC's, from a lookup or a search. Empty means none was listed, not
+    /// that there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<OpenAccessCopy>,
+}
+
+/// One free copy of a work ([`OpenAccess::copies`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct OpenAccessCopy {
+    /// Where it is, by name: a journal, or a repository ("PubMed
+    /// Central").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_type: Option<HostType>,
+    /// Its page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_url: Option<String>,
+    /// As [`OpenAccess::license`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// As [`OpenAccess::version`]. OpenAlex gives `submittedVersion` for
+    /// many repository copies whose version it doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Who said so, as [`OpenAccess::source`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Whose site a free copy is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HostType {
+    /// Where the work was published: a journal's, a conference's or a
+    /// book's.
+    Publisher,
+    /// An archive: a university's, PubMed Central, arXiv, ….
+    Repository,
+}
 
 /// What kind of free copy is known: a PDF a program can fetch, a copy to
 /// read only in a browser, or none.
@@ -69,9 +142,11 @@ impl OpenAccess {
     /// than the work with `ids` ([`another_versions_copy`]): those links
     /// dropped and, when no link is left, the work not known to be free
     /// (`is_oa` false, its status, licence and version, which were that
-    /// copy's, unknown). Unchanged when no link is another version's.
+    /// copy's, unknown), unless one of its other copies can stand in.
+    /// Unchanged when no link is another version's.
     #[must_use]
     pub fn without_other_versions(mut self, ids: &[WorkId]) -> Self {
+        self.copies.retain(|copy| !copy.is_another_versions(ids));
         let other = |url: &Option<String>| {
             url.as_deref()
                 .is_some_and(|u| another_versions_copy(u, ids))
@@ -91,9 +166,133 @@ impl OpenAccess {
             self.status = None;
             self.license = None;
             self.version = None;
+            if let Some(next) = self.copies.first().cloned() {
+                self.is_oa = true;
+                self.status =
+                    (next.host_type == Some(HostType::Repository)).then(|| "green".to_owned());
+                self.url = next.url;
+                self.pdf_url = next.pdf_url;
+                self.license = next.license;
+                self.version = next.version;
+            }
         }
         self
     }
+
+    /// The most [`copies`](Self::copies) kept. OpenAlex lists 203 for one
+    /// release of a software package, each another release's; a paper has
+    /// a handful.
+    pub const MAX_COPIES: usize = 20;
+
+    /// Adds free copies to [`copies`](Self::copies), each once and in the
+    /// order worth trying: the first there stays first, the rest by
+    /// version (published, accepted, submitted, unknown), then a PDF a
+    /// program can fetch, another PDF, a page alone; else as given. Of two
+    /// at one page the one with a PDF is kept, with what only the other
+    /// says, or both if their PDFs differ.
+    pub fn add_copies(&mut self, copies: impl IntoIterator<Item = OpenAccessCopy>) {
+        for copy in copies {
+            if copy.url.is_none() && copy.pdf_url.is_none() {
+                continue;
+            }
+            match self.copies.iter_mut().find(|known| known.same_as(&copy)) {
+                Some(known) => known.join(copy),
+                None => self.copies.push(copy),
+            }
+        }
+        if let [_, rest @ ..] = self.copies.as_mut_slice() {
+            rest.sort_by_key(OpenAccessCopy::rank);
+        }
+        self.copies.truncate(Self::MAX_COPIES);
+    }
+}
+
+impl OpenAccessCopy {
+    /// What kind of copy this is, as [`OpenAccess::free_copy`] says of the
+    /// best: a PDF a program can fetch, or one to read in a browser.
+    pub fn free_copy(&self) -> FreeCopyKind {
+        if self.pdf_url.as_deref().is_some_and(pdf_is_fetchable) {
+            FreeCopyKind::Pdf
+        } else {
+            FreeCopyKind::BrowserOnly
+        }
+    }
+
+    /// Whether either link is another version's than the work with `ids`
+    /// ([`another_versions_copy`]).
+    pub fn is_another_versions(&self, ids: &[WorkId]) -> bool {
+        [&self.url, &self.pdf_url]
+            .into_iter()
+            .flatten()
+            .any(|u| another_versions_copy(u, ids))
+    }
+
+    /// One PDF, or one page without two different PDFs.
+    fn same_as(&self, other: &Self) -> bool {
+        let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+            (Some(a), Some(b)) => Some(page_key(a) == page_key(b)),
+            _ => None,
+        };
+        match same(&self.pdf_url, &other.pdf_url) {
+            Some(same_pdf) => same_pdf,
+            None => same(&self.url, &other.url) == Some(true),
+        }
+    }
+
+    /// Takes in another account of the same copy: the one with a PDF
+    /// leads, and the other fills its gaps.
+    fn join(&mut self, mut other: Self) {
+        if self.pdf_url.is_none() && other.pdf_url.is_some() {
+            std::mem::swap(self, &mut other);
+        }
+        self.host = self.host.take().or(other.host);
+        self.host_type = self.host_type.or(other.host_type);
+        self.url = self.url.take().or(other.url);
+        self.license = self.license.take().or(other.license);
+        self.version = self.version.take().or(other.version);
+    }
+
+    /// Lower is better.
+    fn rank(&self) -> (u8, u8) {
+        let version = match self.version.as_deref() {
+            Some("publishedVersion") => 0,
+            Some("acceptedVersion") => 1,
+            Some("submittedVersion") => 2,
+            _ => 3,
+        };
+        let kind = match (self.free_copy(), &self.pdf_url) {
+            (FreeCopyKind::Pdf, _) => 0,
+            (_, Some(_)) => 1,
+            _ => 2,
+        };
+        (version, kind)
+    }
+}
+
+/// What tells two links to one page or file apart from two pages: the
+/// address without its scheme, `www.` and closing slash. PMC's pages have
+/// two addresses, and Europe PMC's links to them a `?tool=`.
+fn page_key(url: &str) -> String {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let pmc = [
+        "ncbi.nlm.nih.gov/pmc/articles/",
+        "pmc.ncbi.nlm.nih.gov/articles/",
+    ]
+    .iter()
+    .find_map(|site| rest.strip_prefix(site));
+    let key = match pmc {
+        Some(article) => {
+            let path = article.split(['?', '#']).next().unwrap_or(article);
+            format!("pmc:{}", path.strip_prefix("pmc").unwrap_or(path))
+        }
+        None => rest.to_owned(),
+    };
+    key.trim_end_matches('/').to_owned()
 }
 
 /// Whether `url` is the copy of another version of the work with `ids`:
@@ -211,6 +410,134 @@ pub fn pdf_is_fetchable(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copy(version: &str, url: &str, pdf: Option<&str>) -> OpenAccessCopy {
+        OpenAccessCopy {
+            url: Some(url.into()),
+            pdf_url: pdf.map(Into::into),
+            version: Some(version.into()),
+            ..OpenAccessCopy::default()
+        }
+    }
+
+    fn pages(oa: &OpenAccess) -> Vec<&str> {
+        oa.copies.iter().filter_map(|c| c.url.as_deref()).collect()
+    }
+
+    #[test]
+    fn copies_are_listed_once_the_best_first() {
+        let mut oa = OpenAccess::default();
+        oa.add_copies([
+            // The best stays first, whatever its version.
+            copy("submittedVersion", "https://best.org/1", None),
+            copy(
+                "submittedVersion",
+                "https://a.org/1",
+                Some("https://a.org/1.pdf"),
+            ),
+            copy("publishedVersion", "https://b.org/1", None),
+            copy(
+                "publishedVersion",
+                "https://www.nejm.org/1",
+                Some("https://www.nejm.org/1.pdf"),
+            ),
+            copy(
+                "publishedVersion",
+                "https://c.org/1",
+                Some("https://c.org/1.pdf"),
+            ),
+            copy("acceptedVersion", "https://d.org/1", None),
+            // The same pages again.
+            copy("submittedVersion", "http://www.b.org/1/", None),
+            copy(
+                "submittedVersion",
+                "https://d.org/1",
+                Some("https://d.org/file"),
+            ),
+            // Another file at one page.
+            copy(
+                "submittedVersion",
+                "https://a.org/1",
+                Some("https://a.org/2.pdf"),
+            ),
+            OpenAccessCopy::default(),
+        ]);
+        assert_eq!(
+            pages(&oa),
+            [
+                "https://best.org/1",
+                "https://c.org/1",
+                "https://www.nejm.org/1",
+                "https://b.org/1",
+                "https://a.org/1",
+                "https://d.org/1",
+                "https://a.org/1",
+            ]
+        );
+        assert_eq!(oa.copies[5].pdf_url.as_deref(), Some("https://d.org/file"));
+        assert_eq!(oa.copies[1].free_copy(), FreeCopyKind::Pdf);
+        assert_eq!(oa.copies[2].free_copy(), FreeCopyKind::BrowserOnly);
+        let before = oa.clone();
+        oa.add_copies(before.copies.clone());
+        assert_eq!(oa, before);
+    }
+
+    #[test]
+    fn a_pmc_page_is_one_copy_at_either_address() {
+        let mut oa = OpenAccess::default();
+        let bare = OpenAccessCopy {
+            url: Some("https://pmc.ncbi.nlm.nih.gov/articles/PMC123/".into()),
+            host: Some("PubMed Central".into()),
+            ..OpenAccessCopy::default()
+        };
+        oa.add_copies([
+            bare,
+            copy(
+                "acceptedVersion",
+                "https://www.ncbi.nlm.nih.gov/pmc/articles/123",
+                None,
+            ),
+            copy(
+                "",
+                "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC123/?tool=EBI",
+                None,
+            ),
+            copy("", "https://europepmc.org/articles/PMC123", None),
+        ]);
+        assert_eq!(oa.copies.len(), 2);
+        assert_eq!(oa.copies[0].host.as_deref(), Some("PubMed Central"));
+        assert_eq!(oa.copies[0].version.as_deref(), Some("acceptedVersion"));
+    }
+
+    #[test]
+    fn copies_are_capped() {
+        let mut oa = OpenAccess::default();
+        oa.add_copies((0..203).map(|n| copy("", &format!("https://x.org/{n}"), None)));
+        assert_eq!(oa.copies.len(), OpenAccess::MAX_COPIES);
+    }
+
+    /// Another version's copies go, and the next of the work's own stands
+    /// in for a best one that goes.
+    #[test]
+    fn another_versions_copies_go_and_the_next_stands_in() {
+        let ids = [WorkId::Doi(
+            "10.1002/14651858.cd001955.pub5".parse().unwrap(),
+        )];
+        let pub4 = "https://doi.org/10.1002/14651858.cd001955.pub4";
+        let mut oa = OpenAccess {
+            is_oa: true,
+            status: Some("bronze".into()),
+            url: Some(pub4.into()),
+            ..OpenAccess::default()
+        };
+        let mut pmc = copy("publishedVersion", "https://pmc.example/1", None);
+        pmc.host_type = Some(HostType::Repository);
+        oa.add_copies([copy("publishedVersion", pub4, None), pmc]);
+        let oa = oa.without_other_versions(&ids);
+        assert_eq!(pages(&oa), ["https://pmc.example/1"]);
+        assert_eq!(oa.url.as_deref(), Some("https://pmc.example/1"));
+        assert_eq!((oa.is_oa, oa.status.as_deref()), (true, Some("green")));
+    }
 
     #[test]
     fn pmc_and_europe_pmc_renders_are_browser_only() {

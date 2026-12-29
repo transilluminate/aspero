@@ -212,7 +212,14 @@ fn absorb(
 ///     wins: Crossref's record of a NEJM trial names no one, OpenAlex's
 ///     its authors, not those a made-up citation gives (holdout-1 #402).
 fn merged_values(a: &mut SourceRecord, b: &mut SourceRecord, counts: (bool, bool)) -> (bool, bool) {
-    let oa = best_open_access(a.work.open_access.as_ref(), b.work.open_access.as_ref()).cloned();
+    let (oa_a, oa_b) = (a.work.open_access.as_ref(), b.work.open_access.as_ref());
+    let mut oa = best_open_access(oa_a, oa_b).cloned();
+    // Both lists of copies, the taken one's best first.
+    if let Some(oa) = oa.as_mut().filter(|oa| oa.is_oa) {
+        for other in [oa_a, oa_b].into_iter().flatten() {
+            oa.add_copies(other.copies.iter().cloned());
+        }
+    }
     a.work.open_access.clone_from(&oa);
     b.work.open_access = oa;
 
@@ -939,6 +946,35 @@ mod tests {
     }
 
     const DOI: &str = "doi:10.1016/j.envint.2020.106274";
+
+    /// The best copy is one source's; the copies are both's, once each.
+    #[test]
+    fn a_merged_work_keeps_every_sources_free_copies() {
+        let with = |pdf: Option<&str>, pages: &[&str]| {
+            let mut oa = open_access(true, pdf, None);
+            oa.add_copies(pages.iter().map(|page| {
+                let mut copy = aspero_core::OpenAccessCopy::default();
+                copy.url = Some((*page).to_owned());
+                copy
+            }));
+            Some(oa)
+        };
+        let a = with(None, &["https://a.org/1", "https://b.org/1"]);
+        let b = with(
+            Some("https://c.org/1.pdf"),
+            &["https://c.org/1", "http://a.org/1/"],
+        );
+        let mut a = plasticenta("europepmc", &[DOI], "2021-01", None, a);
+        let mut b = plasticenta("openalex", &[DOI], "2021-01", None, b);
+        merged_values(&mut a, &mut b, (true, true));
+        let oa = a.work.open_access.unwrap();
+        assert_eq!(oa.pdf_url.as_deref(), Some("https://c.org/1.pdf"));
+        let pages: Vec<_> = oa.copies.iter().filter_map(|c| c.url.as_deref()).collect();
+        assert_eq!(
+            pages,
+            ["https://c.org/1", "http://a.org/1/", "https://b.org/1"]
+        );
+    }
 
     /// Sources answering in either order give one work the same values.
     #[test]

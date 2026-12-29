@@ -155,6 +155,12 @@ fn drop_pdf(oa: &mut OpenAccess, url: &str) {
     if oa.pdf_url.as_deref().map(str::trim) == Some(url.trim()) {
         oa.pdf_url = None;
     }
+    for copy in &mut oa.copies {
+        if copy.pdf_url.as_deref().map(str::trim) == Some(url.trim()) {
+            copy.pdf_url = None;
+        }
+    }
+    oa.copies.retain(|c| c.url.is_some() || c.pdf_url.is_some());
 }
 
 /// A record's open access without another version's copy
@@ -204,7 +210,8 @@ fn another_work(record: &SourceRecord, found: &SourceRecord) -> bool {
 /// (and that source named), its page where none was known, and the work
 /// free to read, as every PMC article is. Status and licence stay as they
 /// were, but for a `closed` status, which the copy disproves, and a
-/// licence or version not yet known.
+/// licence or version not yet known. Its copy leads the list when it has
+/// the PDF.
 fn with_copy(known: Option<OpenAccess>, copy: Option<OpenAccess>) -> Option<OpenAccess> {
     let Some(copy) = copy else {
         return known;
@@ -222,6 +229,11 @@ fn with_copy(known: Option<OpenAccess>, copy: Option<OpenAccess>) -> Option<Open
     if oa.url.is_none() {
         oa.url = copy.url;
     }
+    let mut copies = [std::mem::take(&mut oa.copies), copy.copies];
+    if copy.pdf_url.is_some() {
+        copies.reverse();
+    }
+    oa.add_copies(copies.into_iter().flatten());
     if copy.pdf_url.is_some() {
         oa.pdf_url = copy.pdf_url;
         oa.source = copy.source;
@@ -263,12 +275,26 @@ mod tests {
         );
         copy.license = Some("cc-by".into());
         copy.url = Some("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/".into());
+        let listed = |url: &str, pdf: Option<&str>| {
+            let mut c = aspero_core::OpenAccessCopy::default();
+            c.url = Some(url.into());
+            c.pdf_url = pdf.map(Into::into);
+            c
+        };
+        known.add_copies([listed("https://doi.org/10.1/x", None)]);
+        copy.add_copies([listed(
+            copy.url.as_deref().unwrap(),
+            copy.pdf_url.as_deref(),
+        )]);
         let got = with_copy(Some(known), Some(copy)).unwrap();
         assert_eq!(got.free_copy(), FreeCopyKind::Pdf);
         assert_eq!(got.source.as_deref(), Some("pmc"));
         assert_eq!(got.status.as_deref(), Some("green"));
         assert_eq!(got.license.as_deref(), Some("cc-by-nc"));
         assert!(got.url.is_some());
+        // PMC's copy, now the best, leads; the publisher's is kept.
+        assert_eq!(got.copies.len(), 2);
+        assert_eq!(got.copies[0].pdf_url, got.pdf_url);
     }
 
     #[test]

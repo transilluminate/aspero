@@ -67,6 +67,6 @@ pub use refusal::{QueryPart, Refusal, RefusalReason};
 pub use resilience::ResiliencePolicy;
 pub use webpage::{PageClaim, PageId, PageKind, PageSource, WebPage, claim_from_page};
 pub use work::{
-    Notice, NoticeFor, NoticeKind, OpenAccess, PartialDate, Person, StudyKind, Work, WorkType,
-    orcid, tidy_abstract,
+    HostType, Notice, NoticeFor, NoticeKind, OpenAccess, OpenAccessCopy, PartialDate, Person,
+    StudyKind, Work, WorkType, orcid, tidy_abstract,
 };

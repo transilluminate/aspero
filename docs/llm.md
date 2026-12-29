@@ -64,7 +64,9 @@ errors[], error_kinds[]   sources that failed (searching, looking up, asked for 
   `canonical_id` is the one to store.
 - **`open_access.free_copy`:** `pdf` means `pdf_url` is fetchable by a
   program. `browser_only` means free to read but scripts are turned away:
-  give the user `url`. `none` means no free copy is known.
+  give the user `url`. `none` means no free copy is known. With `full`,
+  `open_access.copies` lists every free copy known, the best first: try
+  the next when one can't be had.
 - **`notices[]`:** retractions, corrections and expressions of concern,
   each with its own id. A retracted work can still be `verified` (it
   exists), so always check `notices`. With `errors`, an empty

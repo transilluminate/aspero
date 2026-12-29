@@ -74,7 +74,9 @@ aspero resolve --abstract "Jumper J et al. Highly accurate protein structure pre
 program can fetch (`pdf`), readable only in a browser (`browser_only`:
 many publishers' and PubMed Central's PDF links turn scripts away), or
 unknown (`none`). `lookup --full` asks PMC's open data on AWS for the PDF
-of a free PMC copy that has only a page.
+of a free PMC copy that has only a page. `--full` also lists every free
+copy known in `open_access.copies`, the best first, each with its host,
+page, PDF, licence and version: try the next when one can't be had.
 
 ## Web pages and PDFs
 

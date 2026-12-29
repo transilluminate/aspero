@@ -57,6 +57,9 @@ fn an_open_access_article_gives_its_pdf() {
         oa.url.as_deref(),
         Some("https://pmc.ncbi.nlm.nih.gov/articles/PMC8114386/")
     );
+    assert_eq!(oa.copies.len(), 1);
+    assert_eq!(oa.copies[0].host.as_deref(), Some("PubMed Central"));
+    assert_eq!(oa.copies[0].pdf_url, oa.pdf_url);
 }
 
 #[test]

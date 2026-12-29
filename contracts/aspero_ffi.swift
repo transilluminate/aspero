@@ -8157,6 +8157,16 @@ public struct OpenAccess: Equatable, Hashable {
      * by aspero; optional only so records made in Swift needn't give it.
      */
     public var freeCopy: FreeCopyKind?
+    /**
+     * Every free copy known, each once, the best (the one above) first,
+     * then in the order worth trying: published versions before accepted
+     * and submitted ones, and a PDF before a page. For when the best
+     * can't be had. From a search as from a lookup, 20 at most, by
+     * OpenAlex, Europe PMC and PMC: empty means none was listed, not
+     * that there's none. A work cached before 0.56 has none until it's
+     * fetched again.
+     */
+    public var copies: [OpenAccessCopy]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8168,13 +8178,23 @@ public struct OpenAccess: Equatable, Hashable {
          * What kind of copy this is: whether `pdf_url` can be fetched by a
          * program, or the work is free to read in a browser only. Always set
          * by aspero; optional only so records made in Swift needn't give it.
-         */freeCopy: FreeCopyKind? = nil) {
+         */freeCopy: FreeCopyKind? = nil, 
+        /**
+         * Every free copy known, each once, the best (the one above) first,
+         * then in the order worth trying: published versions before accepted
+         * and submitted ones, and a PDF before a page. For when the best
+         * can't be had. From a search as from a lookup, 20 at most, by
+         * OpenAlex, Europe PMC and PMC: empty means none was listed, not
+         * that there's none. A work cached before 0.56 has none until it's
+         * fetched again.
+         */copies: [OpenAccessCopy] = []) {
         self.isOa = isOa
         self.status = status
         self.pdfUrl = pdfUrl
         self.url = url
         self.license = license
         self.freeCopy = freeCopy
+        self.copies = copies
     }
 
     
@@ -8198,7 +8218,8 @@ public struct FfiConverterTypeOpenAccess: FfiConverterRustBuffer {
                 pdfUrl: FfiConverterOptionString.read(from: &buf), 
                 url: FfiConverterOptionString.read(from: &buf), 
                 license: FfiConverterOptionString.read(from: &buf), 
-                freeCopy: FfiConverterOptionTypeFreeCopyKind.read(from: &buf)
+                freeCopy: FfiConverterOptionTypeFreeCopyKind.read(from: &buf), 
+                copies: FfiConverterSequenceTypeOpenAccessCopy.read(from: &buf)
         )
     }
 
@@ -8209,6 +8230,7 @@ public struct FfiConverterTypeOpenAccess: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.url, into: &buf)
         FfiConverterOptionString.write(value.license, into: &buf)
         FfiConverterOptionTypeFreeCopyKind.write(value.freeCopy, into: &buf)
+        FfiConverterSequenceTypeOpenAccessCopy.write(value.copies, into: &buf)
     }
 }
 
@@ -8225,6 +8247,121 @@ public func FfiConverterTypeOpenAccess_lift(_ buf: RustBuffer) throws -> OpenAcc
 #endif
 public func FfiConverterTypeOpenAccess_lower(_ value: OpenAccess) -> RustBuffer {
     return FfiConverterTypeOpenAccess.lower(value)
+}
+
+
+/**
+ * One free copy of a work.
+ */
+public struct OpenAccessCopy: Equatable, Hashable {
+    /**
+     * Where it is, by name: a journal, or a repository ("PubMed
+     * Central").
+     */
+    public var host: String?
+    public var hostType: HostType?
+    /**
+     * Its page. A copy has this, `pdfUrl` or both.
+     */
+    public var url: String?
+    public var pdfUrl: String?
+    public var license: String?
+    /**
+     * `publishedVersion`, `acceptedVersion` or `submittedVersion`; the
+     * last also for many repository copies whose version isn't known.
+     */
+    public var version: String?
+    /**
+     * Who said so: `openalex`, `europepmc` or `pmc`.
+     */
+    public var source: String?
+    /**
+     * Whether a program can fetch its PDF, or it's to read in a browser.
+     */
+    public var freeCopy: FreeCopyKind
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Where it is, by name: a journal, or a repository ("PubMed
+         * Central").
+         */host: String?, hostType: HostType?, 
+        /**
+         * Its page. A copy has this, `pdfUrl` or both.
+         */url: String?, pdfUrl: String?, license: String?, 
+        /**
+         * `publishedVersion`, `acceptedVersion` or `submittedVersion`; the
+         * last also for many repository copies whose version isn't known.
+         */version: String?, 
+        /**
+         * Who said so: `openalex`, `europepmc` or `pmc`.
+         */source: String?, 
+        /**
+         * Whether a program can fetch its PDF, or it's to read in a browser.
+         */freeCopy: FreeCopyKind) {
+        self.host = host
+        self.hostType = hostType
+        self.url = url
+        self.pdfUrl = pdfUrl
+        self.license = license
+        self.version = version
+        self.source = source
+        self.freeCopy = freeCopy
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpenAccessCopy: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpenAccessCopy: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpenAccessCopy {
+        return
+            try OpenAccessCopy(
+                host: FfiConverterOptionString.read(from: &buf), 
+                hostType: FfiConverterOptionTypeHostType.read(from: &buf), 
+                url: FfiConverterOptionString.read(from: &buf), 
+                pdfUrl: FfiConverterOptionString.read(from: &buf), 
+                license: FfiConverterOptionString.read(from: &buf), 
+                version: FfiConverterOptionString.read(from: &buf), 
+                source: FfiConverterOptionString.read(from: &buf), 
+                freeCopy: FfiConverterTypeFreeCopyKind.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpenAccessCopy, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.host, into: &buf)
+        FfiConverterOptionTypeHostType.write(value.hostType, into: &buf)
+        FfiConverterOptionString.write(value.url, into: &buf)
+        FfiConverterOptionString.write(value.pdfUrl, into: &buf)
+        FfiConverterOptionString.write(value.license, into: &buf)
+        FfiConverterOptionString.write(value.version, into: &buf)
+        FfiConverterOptionString.write(value.source, into: &buf)
+        FfiConverterTypeFreeCopyKind.write(value.freeCopy, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccessCopy_lift(_ buf: RustBuffer) throws -> OpenAccessCopy {
+    return try FfiConverterTypeOpenAccessCopy.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccessCopy_lower(_ value: OpenAccessCopy) -> RustBuffer {
+    return FfiConverterTypeOpenAccessCopy.lower(value)
 }
 
 
@@ -12426,6 +12563,82 @@ public func FfiConverterTypeHostToolError_lower(_ value: HostToolError) -> RustB
 
 
 /**
+ * Whose site a free copy is on.
+ */
+
+public enum HostType: Equatable, Hashable {
+    
+    /**
+     * Where the work was published: a journal's, a conference's or a
+     * book's.
+     */
+    case publisher
+    /**
+     * An archive: a university's, PubMed Central, arXiv, ….
+     */
+    case repository
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HostType: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHostType: FfiConverterRustBuffer {
+    typealias SwiftType = HostType
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostType {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .publisher
+        
+        case 2: return .repository
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: HostType, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .publisher:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .repository:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostType_lift(_ buf: RustBuffer) throws -> HostType {
+    return try FfiConverterTypeHostType.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHostType_lower(_ value: HostType) -> RustBuffer {
+    return FfiConverterTypeHostType.lower(value)
+}
+
+
+
+/**
  * What decided which work a document is, surest first.
  */
 
@@ -16584,6 +16797,30 @@ fileprivate struct FfiConverterOptionTypeFreshness: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeHostType: FfiConverterRustBuffer {
+    typealias SwiftType = HostType?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHostType.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHostType.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeMcpErrorKind: FfiConverterRustBuffer {
     typealias SwiftType = McpErrorKind?
 
@@ -17594,6 +17831,31 @@ fileprivate struct FfiConverterSequenceTypeOddOne: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeOddOne.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOpenAccessCopy: FfiConverterRustBuffer {
+    typealias SwiftType = [OpenAccessCopy]
+
+    public static func write(_ value: [OpenAccessCopy], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOpenAccessCopy.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OpenAccessCopy] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OpenAccessCopy]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOpenAccessCopy.read(from: &buf))
         }
         return seq
     }

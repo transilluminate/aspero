@@ -282,6 +282,81 @@ pub struct OpenAccess {
     /// by aspero; optional only so records made in Swift needn't give it.
     #[uniffi(default = None)]
     pub free_copy: Option<FreeCopyKind>,
+    /// Every free copy known, each once, the best (the one above) first,
+    /// then in the order worth trying: published versions before accepted
+    /// and submitted ones, and a PDF before a page. For when the best
+    /// can't be had. From a search as from a lookup, 20 at most, by
+    /// OpenAlex, Europe PMC and PMC: empty means none was listed, not
+    /// that there's none. A work cached before 0.56 has none until it's
+    /// fetched again.
+    #[uniffi(default = [])]
+    pub copies: Vec<OpenAccessCopy>,
+}
+
+/// One free copy of a work.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenAccessCopy {
+    /// Where it is, by name: a journal, or a repository ("PubMed
+    /// Central").
+    pub host: Option<String>,
+    pub host_type: Option<HostType>,
+    /// Its page. A copy has this, `pdfUrl` or both.
+    pub url: Option<String>,
+    pub pdf_url: Option<String>,
+    pub license: Option<String>,
+    /// `publishedVersion`, `acceptedVersion` or `submittedVersion`; the
+    /// last also for many repository copies whose version isn't known.
+    pub version: Option<String>,
+    /// Who said so: `openalex`, `europepmc` or `pmc`.
+    pub source: Option<String>,
+    /// Whether a program can fetch its PDF, or it's to read in a browser.
+    pub free_copy: FreeCopyKind,
+}
+
+/// Whose site a free copy is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HostType {
+    /// Where the work was published: a journal's, a conference's or a
+    /// book's.
+    Publisher,
+    /// An archive: a university's, PubMed Central, arXiv, ….
+    Repository,
+}
+
+impl From<&aspero_core::OpenAccessCopy> for OpenAccessCopy {
+    fn from(copy: &aspero_core::OpenAccessCopy) -> Self {
+        OpenAccessCopy {
+            host: copy.host.clone(),
+            host_type: copy.host_type.and_then(|t| match t {
+                aspero_core::HostType::Publisher => Some(HostType::Publisher),
+                aspero_core::HostType::Repository => Some(HostType::Repository),
+                _ => None,
+            }),
+            url: copy.url.clone(),
+            pdf_url: copy.pdf_url.clone(),
+            license: copy.license.clone(),
+            version: copy.version.clone(),
+            source: copy.source.clone(),
+            free_copy: copy.free_copy().into(),
+        }
+    }
+}
+
+impl From<&OpenAccessCopy> for aspero_core::OpenAccessCopy {
+    fn from(copy: &OpenAccessCopy) -> Self {
+        let mut out = aspero_core::OpenAccessCopy::default();
+        out.host.clone_from(&copy.host);
+        out.host_type = copy.host_type.map(|t| match t {
+            HostType::Publisher => aspero_core::HostType::Publisher,
+            HostType::Repository => aspero_core::HostType::Repository,
+        });
+        out.url.clone_from(&copy.url);
+        out.pdf_url.clone_from(&copy.pdf_url);
+        out.license.clone_from(&copy.license);
+        out.version.clone_from(&copy.version);
+        out.source.clone_from(&copy.source);
+        out
+    }
 }
 
 impl From<&aspero_core::OpenAccess> for OpenAccess {
@@ -293,6 +368,7 @@ impl From<&aspero_core::OpenAccess> for OpenAccess {
             url: oa.url.clone(),
             license: oa.license.clone(),
             free_copy: Some(oa.free_copy().into()),
+            copies: oa.copies.iter().map(OpenAccessCopy::from).collect(),
         }
     }
 }
@@ -359,6 +435,7 @@ impl Work {
         oa.pdf_url.clone_from(&here.pdf_url);
         oa.url.clone_from(&here.url);
         oa.license.clone_from(&here.license);
+        oa.copies = here.copies.iter().map(Into::into).collect();
         Some(oa)
     }
 

@@ -363,7 +363,10 @@ JSON works:
                \"browser_only\" (free, but only a page, or a PDF link that
                turns programs away: PubMed Central's, Europe PMC's and
                many publishers', NEJM's, JAMA's, the Lancet's, Wiley's), or
-               \"none\"
+               \"none\". With --full, `copies` lists every free copy known,
+               the best first: [{\"host\", \"host_type\": publisher|repository,
+               \"url\", \"pdf_url\", \"license\", \"version\", \"source\",
+               \"free_copy\"}], for when the best can't be had
   `lookup --full` also asks Crossref for notices in both directions,
   Europe PMC for PubMed's (a work with a PMID or PMCID), and other
   providers for open access when the first didn't say. A free copy

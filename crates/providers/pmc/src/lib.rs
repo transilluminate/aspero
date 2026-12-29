@@ -32,9 +32,9 @@ use std::time::Duration;
 
 use aspero_core::http::status_error;
 use aspero_core::{
-    Capabilities, Doi, Error, Field, FieldSet, HttpClient, HttpRequest, HttpResponse, IdKind,
-    Lookup, OpenAccess, Pmcid, Pmid, ProviderId, Raw, ResiliencePolicy, Response, Result,
-    SourceRecord, Work, WorkId,
+    Capabilities, Doi, Error, Field, FieldSet, HostType, HttpClient, HttpRequest, HttpResponse,
+    IdKind, Lookup, OpenAccess, OpenAccessCopy, Pmcid, Pmid, ProviderId, Raw, ResiliencePolicy,
+    Response, Result, SourceRecord, Work, WorkId,
 };
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -193,6 +193,15 @@ impl Metadata {
             .into(),
         );
         oa.source = Some(ID.to_string());
+        let mut copy = OpenAccessCopy::default();
+        copy.host = Some("PubMed Central".into());
+        copy.host_type = Some(HostType::Repository);
+        copy.url.clone_from(&oa.url);
+        copy.pdf_url.clone_from(&oa.pdf_url);
+        copy.license.clone_from(&oa.license);
+        copy.version.clone_from(&oa.version);
+        copy.source.clone_from(&oa.source);
+        oa.add_copies([copy]);
         oa
     }
 }

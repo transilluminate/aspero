@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use aspero_core::csl::{null_default, plain_text};
 use aspero_core::{
-    ArxivId, AuthorId, Doi, FieldSet, Notice, NoticeKind, OpenAccess, OpenAlexId, PartialDate,
-    Person, Pmcid, Pmid, Raw, SourceRecord, StudyKind, Work, WorkId, WorkType,
-    another_versions_copy, orcid, tidy_abstract,
+    ArxivId, AuthorId, Doi, FieldSet, HostType, Notice, NoticeKind, OpenAccess, OpenAccessCopy,
+    OpenAlexId, PartialDate, Person, Pmcid, Pmid, Raw, SourceRecord, StudyKind, Work, WorkId,
+    WorkType, another_versions_copy, orcid, tidy_abstract,
 };
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -296,7 +296,8 @@ impl WireWork {
     /// [`another_versions_copy`]), then the next free location that isn't.
     /// A location chosen so has its own status: `green` in a repository,
     /// else unknown. With no such location, the work isn't known to be
-    /// free.
+    /// free. Then every free location that isn't another version's, that
+    /// one first.
     fn open_access(&self) -> Option<OpenAccess> {
         let oa = self.open_access.as_ref()?;
         let ids = self.ids();
@@ -328,7 +329,35 @@ impl WireWork {
         out.license = best.and_then(|l| l.license.clone());
         out.version = best.and_then(|l| l.version.clone());
         out.source = Some("openalex".into());
+        if oa.is_oa {
+            let free = self.locations.iter().filter(|l| l.is_oa);
+            let copies = best.into_iter().chain(free).filter(|l| !theirs(l));
+            out.add_copies(copies.map(WireLocation::copy));
+        }
         Some(out.without_other_versions(&ids))
+    }
+}
+
+impl WireLocation {
+    fn copy(&self) -> OpenAccessCopy {
+        let mut out = OpenAccessCopy::default();
+        out.host = self.source.as_ref().and_then(|s| s.display_name.clone());
+        out.host_type = self
+            .source
+            .as_ref()
+            .and_then(|s| match s.source_type.as_deref()? {
+                "repository" => Some(HostType::Repository),
+                "journal" | "conference" | "book series" | "ebook platform" => {
+                    Some(HostType::Publisher)
+                }
+                _ => None,
+            });
+        out.url.clone_from(&self.landing_page_url);
+        out.pdf_url.clone_from(&self.pdf_url);
+        out.license.clone_from(&self.license);
+        out.version.clone_from(&self.version);
+        out.source = Some("openalex".into());
+        out
     }
 }
 
@@ -672,10 +701,17 @@ mod tests {
         );
         assert_eq!(oa.status.as_deref(), Some("green"));
         assert_eq!(oa.free_copy(), aspero_core::FreeCopyKind::BrowserOnly);
+        let [copy] = oa.copies.as_slice() else {
+            panic!("{:?}", oa.copies)
+        };
+        assert_eq!(copy.host.as_deref(), Some("PubMed Central"));
+        assert_eq!(copy.host_type, Some(HostType::Repository));
+        assert_eq!((&copy.url, &copy.pdf_url), (&oa.url, &oa.pdf_url));
         // With no copy of its own, the work isn't known to be free.
         let oa = croup(&serde_json::json!([])).open_access.unwrap();
         assert!(!oa.is_oa);
         assert_eq!((oa.url, oa.pdf_url, oa.status), (None, None, None));
+        assert!(oa.copies.is_empty());
     }
 
     /// An article whose primary location is a repository holding a copy.

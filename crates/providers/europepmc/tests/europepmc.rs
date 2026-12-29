@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aspero_core::testing::{ReplayClient, block_on, fixture, response};
 use aspero_core::{
-    Cursor, Error, FieldSet, FilterValue, HttpResponse, NoticeKind, Provider, QueryNode,
+    Cursor, Error, FieldSet, FilterValue, HostType, HttpResponse, NoticeKind, Provider, QueryNode,
     SearchQuery, Sort, StudyKind, TermField, WorkId, WorkType, YearRange,
 };
 use aspero_europepmc::{EuropePmc, EuropePmcConfig};
@@ -94,6 +94,18 @@ fn batch_lookup_of_pmids_pmcids_and_dois() {
         "Europe PMC's own copy first"
     );
     assert_eq!(oa.license.as_deref(), Some("cc-by"));
+    // Its own, then the publisher's, which Unpaywall found (not a host).
+    let [own, other] = oa.copies.as_slice() else {
+        panic!("{:?}", oa.copies)
+    };
+    assert_eq!(own.host.as_deref(), Some("Europe PMC"));
+    assert_eq!(own.host_type, Some(HostType::Repository));
+    assert_eq!((&own.url, &own.pdf_url), (&oa.url, &oa.pdf_url));
+    assert_eq!((&other.host, other.host_type), (&None, None));
+    assert_eq!(
+        other.pdf_url.as_deref(),
+        Some("https://www.frontiersin.org/articles/10.3389/fphys.2019.01083/pdf")
+    );
 
     let r = wakefield.record.as_ref().unwrap();
     let retraction = r.work.retraction().expect("Retracted Publication flag");

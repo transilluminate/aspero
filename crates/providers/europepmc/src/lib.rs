@@ -23,11 +23,11 @@ use aspero_core::query::{
     render_lucene,
 };
 use aspero_core::{
-    BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, FilterValue, Hit,
+    BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, FilterValue, Hit, HostType,
     HttpClient, HttpRequest, HttpResponse, IdKind, Lookup, Nbk, Notice, NoticeKind, OpenAccess,
-    Page, PartialDate, Person, Pmcid, Pmid, Provider, ProviderId, QueryNode, Raw, Refusal,
-    RefusalReason, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort, SourceRecord,
-    StudyKind, TermField, Work, WorkId, WorkType, tidy_abstract,
+    OpenAccessCopy, Page, PartialDate, Person, Pmcid, Pmid, Provider, ProviderId, QueryNode, Raw,
+    Refusal, RefusalReason, ResiliencePolicy, Response, Result, SearchMode, SearchQuery, Sort,
+    SourceRecord, StudyKind, TermField, Work, WorkId, WorkType, tidy_abstract,
 };
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -233,19 +233,21 @@ impl WireRecord {
         if self.is_open_access.is_none() && links.is_empty() {
             return None;
         }
-        let free = |style: &str| {
-            let mut free: Vec<&FullTextUrl> = links
-                .iter()
-                .filter(|l| matches!(l.availability_code.as_deref(), Some("OA" | "F")))
+        let mut open: Vec<&FullTextUrl> = links
+            .iter()
+            .filter(|l| matches!(l.availability_code.as_deref(), Some("OA" | "F")))
+            .collect();
+        // Europe PMC's own copies first: stable, and the PDF renders.
+        open.sort_by_key(|l| l.site.as_deref() != Some("Europe_PMC"));
+        let first = |style: &str, site: Option<&str>| {
+            open.iter()
                 .filter(|l| l.document_style.as_deref() == Some(style))
-                .collect();
-            // Europe PMC's own copies first: stable, and the PDF renders.
-            free.sort_by_key(|l| l.site.as_deref() != Some("Europe_PMC"));
-            free.first().and_then(|l| l.url.clone())
+                .find(|l| site.is_none() || l.site.as_deref() == site)
+                .and_then(|l| l.url.clone())
         };
         let mut oa = OpenAccess::default();
-        oa.pdf_url = free("pdf");
-        oa.url = free("html");
+        oa.pdf_url = first("pdf", None);
+        oa.url = first("html", None);
         oa.is_oa =
             self.is_open_access.as_deref() == Some("Y") || oa.pdf_url.is_some() || oa.url.is_some();
         oa.license = self
@@ -253,6 +255,23 @@ impl WireRecord {
             .as_deref()
             .map(|l| l.trim().to_lowercase().replace(' ', "-"));
         oa.source = Some("europepmc".into());
+        // A copy a site: its page and its PDF.
+        let mut sites: Vec<&str> = open.iter().filter_map(|l| l.site.as_deref()).collect();
+        sites.dedup();
+        oa.add_copies(sites.into_iter().map(|site| {
+            let mut copy = OpenAccessCopy::default();
+            (copy.host, copy.host_type) = match site {
+                "Europe_PMC" => (Some("Europe PMC".into()), Some(HostType::Repository)),
+                "PubMedCentral" => (Some("PubMed Central".into()), Some(HostType::Repository)),
+                "DOI" => (None, Some(HostType::Publisher)),
+                // Who found it (Unpaywall), not where it is.
+                _ => (None, None),
+            };
+            copy.url = first("html", Some(site));
+            copy.pdf_url = first("pdf", Some(site));
+            copy.source = Some("europepmc".into());
+            copy
+        }));
         Some(oa)
     }
 }

@@ -13,6 +13,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::free_copy::{HostType, OpenAccess, OpenAccessCopy};
 use crate::id::is_digits;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,35 +136,6 @@ impl Notice {
             deposited: None,
         }
     }
-}
-
-/// Whether, and where, a work can be read free and legally (as with
-/// Unpaywall, whose data OpenAlex carries).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct OpenAccess {
-    /// Free to read somewhere.
-    pub is_oa: bool,
-    /// Unpaywall's classes: `gold`, `diamond`, `hybrid`, `bronze` (free on
-    /// the publisher's site without a licence), `green` (a repository
-    /// copy), `closed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    /// The best free copy as a PDF.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pdf_url: Option<String>,
-    /// The best free copy's page (HTML full text or a landing page).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// That copy's licence, e.g. `cc-by`; none for bronze.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub license: Option<String>,
-    /// `publishedVersion`, `acceptedVersion` or `submittedVersion`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    /// Who said so: "openalex", "europepmc", ….
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
 }
 
 /// A notice's link to the work it updates (Crossref's `update-to`): the

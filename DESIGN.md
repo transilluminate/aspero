@@ -878,6 +878,13 @@ an `OpenAccess` still compiles (UniFFI gives no enum default); aspero
 always sets it. The JSON has it as `open_access.free_copy` (`pdf`,
 `browser_only`, `none`). `freeCopy(work:)` is the one call that asks
 PMC's open data: for an app about to fetch the copy, not each lookup.
+`copies` lists every free copy the sources gave (#334): OpenAlex's free
+`locations`, Europe PMC's free links by site, PMC's own. They cost no
+request. The best is first, then published before accepted and submitted
+versions and a PDF before a page; each page or PDF is listed once, none
+is another version's, and 20 at most. Merged records keep both lists. The
+JSON has them only in full output. The cache's schema wasn't raised for
+them, so a work cached earlier has none until it's fetched again.
 
 Not until needed: priority lanes in the pacer, a daemon, a SQLite
 connection pool, and CLI keys anywhere but the environment (agents run

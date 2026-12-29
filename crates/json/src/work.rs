@@ -43,7 +43,10 @@ pub fn work(record: &SourceRecord, full: bool) -> Value {
         (!w.notice_for.is_empty()).then(|| json!(w.notice_for)),
     );
     // Whether a free copy can be fetched instead of asking a human.
-    put("open_access", w.open_access.as_ref().map(open_access));
+    put(
+        "open_access",
+        w.open_access.as_ref().map(|oa| open_access(oa, full)),
+    );
     if full {
         // Everything else, in the core `Work` shape (structured authors).
         if let Ok(Value::Object(mut all)) = serde_json::to_value(w) {
@@ -61,10 +64,19 @@ pub fn work(record: &SourceRecord, full: bool) -> Value {
 }
 
 /// Where a work can be read free: the core shape, then `free_copy`, what
-/// kind of copy that is (`pdf`, `browser_only` or `none`; #204).
-fn open_access(oa: &OpenAccess) -> Value {
+/// kind of copy that is (`pdf`, `browser_only` or `none`; #204). With
+/// `full`, every copy known too (`copies`), each with its own `free_copy`.
+fn open_access(oa: &OpenAccess, full: bool) -> Value {
     let mut value = json!(oa);
     if let Value::Object(map) = &mut value {
+        if !full {
+            map.remove("copies");
+        }
+        if let Some(Value::Array(copies)) = map.get_mut("copies") {
+            for (shown, copy) in copies.iter_mut().zip(&oa.copies) {
+                shown["free_copy"] = json!(copy.free_copy());
+            }
+        }
         map.insert("free_copy".into(), json!(oa.free_copy()));
     }
     value
@@ -321,7 +333,25 @@ mod tests {
         }
         let mut closed = OpenAccess::default();
         closed.status = Some("closed".into());
-        assert_eq!(open_access(&closed)["free_copy"], "none");
+        assert_eq!(open_access(&closed, true)["free_copy"], "none");
+    }
+
+    /// Every free copy is in full output only, each with its kind (#334).
+    #[test]
+    fn full_output_lists_every_free_copy() {
+        let mut copy = aspero_core::OpenAccessCopy::default();
+        copy.host = Some("arXiv".into());
+        copy.host_type = Some(aspero_core::HostType::Repository);
+        copy.pdf_url = Some("https://arxiv.org/pdf/1706.03762".into());
+        let mut oa = OpenAccess::default();
+        oa.is_oa = true;
+        oa.add_copies([copy]);
+        assert_eq!(
+            open_access(&oa, true)["copies"],
+            json!([{"host": "arXiv", "host_type": "repository",
+                "pdf_url": "https://arxiv.org/pdf/1706.03762", "free_copy": "pdf"}])
+        );
+        assert!(open_access(&oa, false).get("copies").is_none());
     }
 
     #[test]

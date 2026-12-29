@@ -20,7 +20,7 @@ use super::host::{
     Activity, Host, HostError, HostOutput, MAX_INSTRUCTIONS_CHARS, content, image_bytes,
     image_problem,
 };
-use super::{HELD_TIMEOUT, Shared, prompts};
+use super::{HELD_TIMEOUT, Shared, Told, prompts};
 use crate::scope::SOURCES;
 use crate::server::{
     INSTRUCTIONS, engine_result, error_text, server_info, tool_event, tool_input, with_call_id,
@@ -466,7 +466,7 @@ impl ServerHandler for Handler {
             images,
         );
         if let Some(activity) = activity {
-            self.shared.report(activity);
+            self.shared.tell(Told::Activity(activity));
         }
         Ok(result?.into())
     }

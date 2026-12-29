@@ -251,6 +251,44 @@ pub struct McpActivity {
     pub estimate_only: bool,
 }
 
+/// A key opening one session more than it may have open: for the app to say
+/// so.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct McpSessionLimit {
+    pub key_id: String,
+    pub key_name: String,
+    /// The most sessions a key may have open:
+    /// `McpServerConfig.maxSessionsPerKey`.
+    pub limit: u32,
+    pub outcome: McpSessionLimitOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum McpSessionLimitOutcome {
+    /// The key's longest idle session was ended for the new one, after
+    /// `idle_seconds` without a request. Its agent, if it's still there, is
+    /// told so (404) at its next request, and should open another.
+    Ended { idle_seconds: u64 },
+    /// The new one was refused (429): none had been idle long enough.
+    Refused,
+}
+
+impl From<http::SessionLimit> for McpSessionLimit {
+    fn from(l: http::SessionLimit) -> Self {
+        McpSessionLimit {
+            key_id: l.key_id,
+            key_name: l.key_name,
+            limit: u32::try_from(l.limit).unwrap_or(u32::MAX),
+            outcome: match l.outcome {
+                http::SessionLimitOutcome::Ended { idle } => McpSessionLimitOutcome::Ended {
+                    idle_seconds: idle.as_secs(),
+                },
+                http::SessionLimitOutcome::Refused => McpSessionLimitOutcome::Refused,
+            },
+        }
+    }
+}
+
 /// The app, to the MCP server: its tools, and what agents did.
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
@@ -280,6 +318,11 @@ pub trait McpHost: Send + Sync {
     /// After every tool call, the engine's or the app's, success or
     /// error: on a background thread, in order. Return quickly.
     fn activity(&self, activity: McpActivity);
+
+    /// A key opened one session more than `McpServerConfig` lets it have:
+    /// its longest idle one was ended for it, or it was refused. From the
+    /// same thread as `activity`, in order.
+    fn session_limit(&self, event: McpSessionLimit);
 
     /// The app's prompts: asked at start and on `hostPromptsChanged()`.
     /// Empty: the server declares no prompts.
@@ -365,6 +408,13 @@ pub struct McpServerConfig {
     /// Whether the engine's tools are served, or only the app's.
     #[uniffi(default = true)]
     pub engine_tools: bool,
+    /// Sessions a key may have open at once, at least 1. Opening one more
+    /// ends the one the key has left idle longest, if that's been for 30
+    /// seconds with no request in flight; with none, the new one is refused
+    /// (429). `McpHost.sessionLimit` hears of either. A session idle for
+    /// five minutes ends anyway.
+    #[uniffi(default = 16)]
+    pub max_sessions_per_key: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -543,6 +593,12 @@ impl http::Host for ForeignHost {
         });
     }
 
+    fn session_limit(&self, event: http::SessionLimit) {
+        if let Some(host) = &self.host {
+            host.session_limit(event.into());
+        }
+    }
+
     async fn held(&self, works: Vec<Vec<String>>) -> Option<Vec<bool>> {
         Some(self.holdings.as_ref()?.held(works).await)
     }
@@ -583,6 +639,8 @@ impl McpServer {
         http_config.keys = config.keys.into_iter().map(Into::into).collect();
         http_config.session_budget_usd = config.session_budget_usd;
         http_config.engine_tools = config.engine_tools;
+        http_config.max_sessions_per_key =
+            usize::try_from(config.max_sessions_per_key).unwrap_or(usize::MAX);
         let started = aspero
             .run(
                 async move { HttpServer::start(tools, http_config, host, ledger).await },
@@ -687,6 +745,10 @@ mod tests {
                 "session_budget_usd: f64",
             ),
             (http::DEFAULT_PORT.to_string(), "port: u16"),
+            (
+                http::MAX_SESSIONS_PER_KEY.to_string(),
+                "max_sessions_per_key: u32",
+            ),
         ] {
             let attribute = format!("#[uniffi(default = {default})]\n    pub {field},");
             assert!(source.contains(&attribute), "{attribute}");
@@ -698,6 +760,11 @@ mod tests {
             http::HELD_TIMEOUT.as_secs()
         );
         assert!(source.contains(&held), "{held}");
+        let idle = format!(
+            "if that's been for {}\n    /// seconds",
+            http::SESSION_MIN_IDLE.as_secs()
+        );
+        assert!(source.contains(&idle), "{idle}");
     }
 
     /// A result has no images unless given, last: an app's existing

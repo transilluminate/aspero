@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use std::time::Duration;
 
-use aspero_core::{Claim, Notice, OpenAccess, ProviderId, SourceRecord, Usage, WorkId};
+use aspero_core::{Claim, ProviderId, SourceRecord, Usage};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, FuturesUnordered, Stream, StreamExt};
@@ -86,9 +86,7 @@ impl Asked {
             || errors.len() > before;
         changed.then_some(LateNotices {
             index: self.index,
-            notices: work.work.notices,
-            ids: work.ids,
-            open_access: work.work.open_access,
+            work,
             errors,
         })
     }
@@ -103,15 +101,12 @@ impl Asked {
 pub struct LateNotices {
     /// The claim's index in the batch's claims.
     pub index: usize,
-    /// Every notice of the best match: to replace those its verification
-    /// gave.
-    pub notices: Vec<Notice>,
-    /// Every identifier of the best match, to replace its own: with the
-    /// PMID and PMCID Europe PMC's record gave, asked for its notices.
-    pub ids: Vec<WorkId>,
-    /// The best match's open access, to replace its own: Europe PMC's
-    /// where it had none.
-    pub open_access: Option<OpenAccess>,
+    /// The best match, to replace what its verification gave
+    /// ([`Candidate::merged_record`](crate::Candidate::merged_record)): with
+    /// every notice of it, the PMID and PMCID it lacked from Europe PMC's
+    /// record, asked for the notices, and Europe PMC's open access where it
+    /// had none. The rest as it was.
+    pub work: SourceRecord,
     /// Every source that failed for the claim, once each: those its
     /// verification gave and any that failed asking for notices.
     pub errors: Vec<EngineError>,

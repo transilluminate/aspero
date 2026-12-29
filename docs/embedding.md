@@ -45,4 +45,8 @@ claude mcp add --transport http aspero http://127.0.0.1:23130/mcp \
   for the app's tools the scopes the app declares (reading or adding to
   its history, say).
 - **Budgets.** Each key has a daily budget, and each session its own.
+- **Sessions.** A key may have so many open at once (16, unless the app
+  says). Past that, the one it has left idle longest ends for the new one;
+  with none idle for 30 seconds, the new one is refused. The app hears of
+  either.
 - **Events.** The app hears of every tool call as it happens.

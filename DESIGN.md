@@ -127,7 +127,8 @@ Front ends:
   `exit.rs`, `report.rs` (`verify --report`).
 - MCP `crates/mcp/src/`: `tools.rs` (`Tools`), `args.rs`, `schema.rs`,
   `session.rs`, `server.rs`, `http/` (`mod.rs`; `auth.rs`: bearer keys,
-  `authenticate`; `handler.rs`; `host.rs`).
+  `authenticate`; `handler.rs`; `host.rs`; `sessions.rs`: a key's sessions
+  and their limit).
 - FFI `crates/ffi/src/`: `lib.rs` (`Aspero`), `config.rs`, `calls/` and
   `records/` (a file per domain; `records/verify.rs`: `Verification`),
   `mcp.rs` (`McpServer`, `McpHost`), `system_log/` (`enable_system_log`:
@@ -678,6 +679,21 @@ characters it would crowd the client's context, so `initialize` answers
 an error naming the limit and no session opens, as a host tool breaking
 the rules fails the start.
 
+**A key's sessions** (#341, `crates/mcp/src/http/sessions.rs`). A key may
+have so many open at once (`HttpConfig::max_sessions_per_key`, 16 unless
+the app says; a coordinator starting many agents with one key wants
+more). A client often goes away without closing its session, which held
+its place until rmcp ended it, idle for five minutes. So a key at its
+limit has its longest idle session ended for the new one, if that has
+been idle for 30 s with no request in flight (a tool running long is in
+flight until its answer is sent; the open GET stream isn't a request).
+The client whose session ended gets 404 at its next request, on which the
+protocol has it open another. With none idle that long, the new one is
+refused (429), which is what stops many live agents ending each other's
+sessions in turn. A session is ended only once the new one is open, so a
+stray request outside a session ends none. The host hears of both
+(`Host::session_limit`; over FFI, `McpHost.sessionLimit`).
+
 **Images** (#223). A host tool's result may carry images
 (`HostOutput.images`; over FFI `HostToolResult.images`, PNG or JPEG by an
 enum, so the types allowed are the contract): a page as it's drawn, a
@@ -1056,7 +1072,8 @@ Also at info and above: warnings (`record_undecodable`, `budget_unread`,
 `activity_thread_missing`, `accept_failed`, a store or ledger unwritten),
 notes that a daily cap stopped a step (`daily_cap_stop`,
 `citing_capped`, `retraction_check_capped`), and the MCP server's
-`mcp_listening` (`host`, `port`) and `mcp_stopped`. All have kinds in
+`mcp_listening` (`host`, `port`), `mcp_stopped` and `session_limit`
+(`key`, `limit`, `refused`). All have kinds in
 `error`, never text: an error's text is in a `*_detail` debug companion.
 **Every event, contract or not, is its name and then fields**: the
 message is a snake_case name, never a sentence, so a log reader takes the

@@ -14,7 +14,8 @@ use aspero_core::testing::{Events, ReplayClient};
 use aspero_engine::Engine;
 use aspero_mcp::http::{
     ACTIVITY_QUEUE, Activity, Host, HostError, HostImage, HostOutput, HostTool, HttpConfig,
-    HttpServer, ImageType, Key, Ledger, MemoryLedger, StartError, sha256_hex,
+    HttpServer, ImageType, Key, Ledger, MemoryLedger, SessionLimit, SessionLimitOutcome,
+    StartError, sha256_hex,
 };
 use aspero_mcp::{Caller, ToolErrorKind, Tools};
 use aspero_openalex::{OpenAlex, OpenAlexConfig};
@@ -87,6 +88,7 @@ struct FakeHost {
     tools: Mutex<Vec<HostTool>>,
     calls: Mutex<Vec<(String, Value, Caller)>>,
     activity: Mutex<Vec<Activity>>,
+    limits: Mutex<Vec<SessionLimit>>,
     /// Its own instructions, and the scopes of each session asking.
     instructions: Mutex<Option<String>>,
     asked: Mutex<Vec<Vec<String>>>,
@@ -107,6 +109,17 @@ impl FakeHost {
 
     fn calls(&self) -> Vec<(String, Value, Caller)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// The one time a key was at its limit, once the host has heard.
+    async fn limited(&self) -> SessionLimit {
+        for _ in 0..200 {
+            if let [limit] = self.limits.lock().unwrap().as_slice() {
+                return limit.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{:?}", self.limits.lock().unwrap());
     }
 
     /// The activity so far, once there's at least `n` (it comes from a
@@ -169,6 +182,10 @@ impl Host for FakeHost {
 
     fn activity(&self, activity: Activity) {
         self.activity.lock().unwrap().push(activity);
+    }
+
+    fn session_limit(&self, event: SessionLimit) {
+        self.limits.lock().unwrap().push(event);
     }
 }
 
@@ -993,7 +1010,59 @@ async fn a_key_has_sixteen_sessions_open_at_most() {
     assert!(deleted.status().is_success(), "{deleted:?}");
     Agent::new(port, FULL).initialize().await;
     assert_eq!(server.status().sessions, 17);
+    let limit = host.limited().await;
+    assert_eq!(limit.limit, 16);
+    assert_eq!(limit.outcome, SessionLimitOutcome::Refused);
     server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_at_its_limit_has_its_longest_idle_session_ended() {
+    let host = FakeHost::new();
+    let mut config = config(free_port());
+    config.max_sessions_per_key = 2;
+    config.session_min_idle = Duration::from_millis(300);
+    let ledger = Arc::new(MemoryLedger::default());
+    let server = start_with(config, Some(host.clone()), ledger).await;
+    let server = server.unwrap();
+    let port = server.port();
+    let (mut first, mut second) = (Agent::new(port, FULL), Agent::new(port, FULL));
+    first.initialize().await;
+    second.initialize().await;
+    // Used since the second was, so the second is the longest idle.
+    first.call("history_search", json!({"q": "a"})).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    // Outside a session, but opening none: ends none.
+    let stray = Agent::new(port, FULL);
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let refused = stray.post(&list).await;
+    assert!(refused.status().is_client_error(), "{refused:?}");
+    let mut third = Agent::new(port, FULL);
+    third.initialize().await;
+    let (status, _) = second.request("tools/list", json!({})).await;
+    assert_eq!(status, 404);
+    for agent in [&mut first, &mut third] {
+        assert!(!agent.tools().await.is_empty());
+    }
+    let limit = host.limited().await;
+    assert_eq!(limit.limit, 2);
+    assert!(
+        matches!(limit.outcome, SessionLimitOutcome::Ended { idle } if idle.as_millis() >= 300),
+        "{limit:?}"
+    );
+    // The client whose session ended opens another.
+    second.session = None;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    second.initialize().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_must_be_allowed_a_session() {
+    let mut config = config(free_port());
+    config.max_sessions_per_key = 0;
+    let started = start_with(config, None, Arc::new(MemoryLedger::default())).await;
+    assert!(matches!(started.err(), Some(StartError::Setup(_))));
 }
 
 #[tokio::test(flavor = "multi_thread")]

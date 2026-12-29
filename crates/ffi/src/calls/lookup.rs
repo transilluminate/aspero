@@ -114,6 +114,7 @@ impl Aspero {
                         work.fill_open_access(found);
                         OpenAccessLookup {
                             work,
+                            asked: found.asked.iter().map(ToString::to_string).collect(),
                             errors: found.errors.iter().map(Failure::from).collect(),
                         }
                     })
@@ -254,6 +255,7 @@ mod tests {
             caps.lookup_kinds = vec![IdKind::Doi];
             caps.max_batch = 10;
             caps.fields = FieldSet::ALL;
+            caps.corrections = id == "europepmc";
             Arc::new(Source {
                 id,
                 caps,
@@ -320,6 +322,7 @@ mod tests {
         let asked = block_on(aspero.open_access(vec![lean.clone()], Patience::Batch, None));
         let asked = asked.unwrap().results.remove(0);
         assert!(asked.errors.is_empty());
+        assert_eq!(asked.asked, ["europepmc"]);
         let work = asked.work;
         assert_eq!(work.title, lean.title);
         assert_eq!(work.source, "openalex");
@@ -337,6 +340,50 @@ mod tests {
         let again = block_on(aspero.open_access(vec![work.clone()], Patience::Batch, None));
         let again = again.unwrap().results.remove(0).work;
         assert_eq!(format!("{again:?}"), format!("{work:?}"));
+    }
+
+    /// Keeps each result's best match, and the work its notices gave.
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<(Option<Work>, Option<Work>)>);
+
+    impl crate::VerifyListener for Kept {
+        fn on_result(&self, result: records::Verification) {
+            self.0.lock().unwrap().0 = result.best_match.map(|c| c.work);
+        }
+
+        fn on_notices(&self, index: u32, work: Work, errors: Vec<Failure>) {
+            assert_eq!((index, errors.len()), (0, 0));
+            self.0.lock().unwrap().1 = Some(work);
+        }
+    }
+
+    /// What's learnt with the notices comes in the whole work, its JSON
+    /// too, the rest as it was (#342).
+    #[test]
+    fn late_notices_give_the_best_match_again_with_its_json() {
+        let kept = Arc::new(Kept::default());
+        let claim = records::Claim {
+            text: Some(format!("A randomised trial. doi:{TRIAL}")),
+            ..records::Claim::default()
+        };
+        let aspero = aspero(None, false);
+        let verified = aspero.verify_each(
+            vec![claim],
+            false,
+            Patience::Batch,
+            kept.clone(),
+            None,
+            None,
+        );
+        block_on(verified).unwrap();
+        let (was, is) = std::mem::take(&mut *kept.0.lock().unwrap());
+        let (was, is) = (was.unwrap(), is.unwrap());
+        assert_eq!(was.ids, ["doi:10.5664/jcsm.11324"]);
+        assert_eq!(is.ids, ["doi:10.5664/jcsm.11324", "pmcid:PMC1234567"]);
+        assert_eq!((&is.source, &is.title), (&was.source, &was.title));
+        let back = records::work_from_json(is.json.clone()).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{is:?}"));
+        assert!(is.open_access.unwrap().is_oa);
     }
 
     #[test]

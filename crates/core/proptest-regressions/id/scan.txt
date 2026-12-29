@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 4d5b825794cd07da674d815dd7b81704152e1d13fb299a3565c0c65c9578d3ea # shrinks to parts = ["doi", " ", ":", "\u{85}", "10.1056/NEJMoa1302097"]
+cc ce0c2ba84a2c45e43c3b0016cedff65e569bed8b848b4f05f8d8d733fbe30635 # shrinks to parts = ["ISBN", "\u{85}", "ISBN", ":", "978-0-262-03561-3"]

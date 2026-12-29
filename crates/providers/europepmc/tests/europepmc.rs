@@ -578,3 +578,31 @@ fn an_expert_query_bounds_all_of_a_tree() {
         pair("query", "(TITLE:(a) OR TITLE:(b)) AND (SRC:MED)")
     );
 }
+
+/// Without the text, Europe PMC gives an article under a Creative Commons
+/// licence as closed: it's left unsaid. Closed with none stays closed.
+#[test]
+fn an_article_with_a_cc_licence_isnt_said_to_be_closed() {
+    let body = |license: &str| {
+        format!(
+            r#"{{"hitCount":1,"resultList":{{"result":[{{"id":"1","source":"MED","pmid":"1",
+                "title":"A trial","isOpenAccess":"N"{license}}}]}}}}"#
+        )
+    };
+    let (epmc, _) = provider([
+        response(200, &[], &body(r#","license":"cc by-nc""#)),
+        response(200, &[], &body("")),
+    ]);
+    let open_access = || {
+        let found = block_on(epmc.lookup(&[id("pmid:1")], FieldSet::DEFAULT)).unwrap();
+        found.value[0]
+            .record
+            .as_ref()
+            .unwrap()
+            .work
+            .open_access
+            .clone()
+    };
+    assert_eq!(open_access(), None);
+    assert!(!open_access().unwrap().is_oa);
+}

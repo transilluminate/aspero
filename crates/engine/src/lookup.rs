@@ -372,13 +372,19 @@ impl Engine {
                 answers[i] = Some(answer);
             }
             size = 1;
-        } else if free > 0 && led.len() > free && self.check_cap(entry).await.is_err() {
+        } else if free > 0
+            && led.len() > free
+            && (self.health.only_free(&provider, (self.clock)())
+                || self.check_cap(entry).await.is_err())
+        {
             // Batches cost where single lookups don't (OpenAlex): past a
-            // daily cap, IDs go as many at a time as is free.
+            // daily cap or a spent quota, IDs go as many at a time as is
+            // free.
             size = size.min(free);
         }
-        let mut chunks = led.chunks(size);
-        while let Some(chunk) = chunks.next() {
+        let mut rest = &led[..];
+        while !rest.is_empty() {
+            let (chunk, after) = rest.split_at(size.min(rest.len()));
             leads.publish(&answers);
             let batch: Vec<WorkId> = chunk.iter().map(|&i| ids[i].clone()).collect();
             let error = match self.ask_batch(entry, batch, fields).await {
@@ -390,9 +396,19 @@ impl Engine {
                         for (&i, answer) in chunk.iter().zip(answered) {
                             answers[i] = Some(answer);
                         }
+                        rest = after;
                         continue;
                     }
                     Error::decode(ContractViolation)
+                }
+                // The batch that spent the quota: what's free goes on.
+                Err(Error::QuotaExhausted { .. })
+                    if free > 0
+                        && chunk.len() > free
+                        && self.health.only_free(&provider, (self.clock)()) =>
+                {
+                    size = free;
+                    continue;
                 }
                 Err(error) => error,
             };
@@ -403,16 +419,9 @@ impl Engine {
                 error.category(),
                 ErrorCategory::Throttled | ErrorCategory::Auth
             );
-            let affected: Vec<usize> = if give_up {
-                chunk
-                    .iter()
-                    .chain(chunks.by_ref().flatten())
-                    .copied()
-                    .collect()
-            } else {
-                chunk.to_vec()
-            };
-            self.fall_back(&provider, ids, &affected, &error, &mut answers);
+            let affected = if give_up { rest } else { chunk };
+            self.fall_back(&provider, ids, affected, &error, &mut answers);
+            rest = if give_up { &[] } else { after };
         }
         leads.publish(&answers);
         drop(leads);
@@ -576,7 +585,7 @@ impl Engine {
             let answer = if batch.len() > free {
                 engine.call_paid(entry, op::LOOKUP, ask).await
             } else {
-                engine.call(entry, op::LOOKUP, ask).await
+                engine.call(entry, op::LOOKUP, true, ask).await
             };
             answer.map(|resp| {
                 let answered = engine.answered(&entry.provider.id(), &batch, resp.value);

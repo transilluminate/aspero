@@ -806,6 +806,17 @@ public protocol AsperoProtocol: AnyObject, Sendable {
     func lookup(ids: [String], full: Bool, patience: Patience, cancel: CallToken?) async throws  -> Lookups
     
     /**
+     * Where works in hand can be read free, a search's results or an app's
+     * own: a work with a PDF a program can fetch is given back as it is,
+     * and the others are asked about, by any of their identifiers, at
+     * every source that knows (OpenAlex and Europe PMC), at once. Each
+     * gets the best free copy, every other in `copies`, and the PMID and
+     * PMCID it lacked, so `freeCopy` can look in PMC's open data. Batched
+     * and cached like lookups, so give it the whole list at once.
+     */
+    func openAccess(works: [Work], patience: Patience, cancel: CallToken?) async throws  -> OpenAccesses
+    
+    /**
      * The work a publisher's article page shows, from its rendered markup
      * (`html`: its `<head>` and JSON-LD scripts, or `nil` when the page
      * wasn't loaded), its address, and the title the drag gave it (link
@@ -1285,6 +1296,31 @@ open func lookup(ids: [String], full: Bool, patience: Patience, cancel: CallToke
             completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeLookups_lift,
+            errorHandler: FfiConverterTypeAsperoError_lift
+        )
+}
+    
+    /**
+     * Where works in hand can be read free, a search's results or an app's
+     * own: a work with a PDF a program can fetch is given back as it is,
+     * and the others are asked about, by any of their identifiers, at
+     * every source that knows (OpenAlex and Europe PMC), at once. Each
+     * gets the best free copy, every other in `copies`, and the PMID and
+     * PMCID it lacked, so `freeCopy` can look in PMC's open data. Batched
+     * and cached like lookups, so give it the whole list at once.
+     */
+open func openAccess(works: [Work], patience: Patience, cancel: CallToken? = nil)async throws  -> OpenAccesses  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aspero_ffi_fn_method_aspero_open_access(
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypeWork.lower(works),FfiConverterTypePatience_lower(patience),FfiConverterOptionTypeCallToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_aspero_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aspero_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aspero_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeOpenAccesses_lift,
             errorHandler: FfiConverterTypeAsperoError_lift
         )
 }
@@ -2889,7 +2925,7 @@ public protocol VerifyListener: AnyObject, Sendable {
     /**
      * The best match's notices for the claim at `index`, at most once,
      * after its `on_result` and before `verify_each` returns; only where
-     * they or the errors changed. `notices` is the work's complete set
+     * any of these changed. `notices` is the work's complete set
      * (retractions, corrections, concerns, newer versions), and `errors`
      * every source that failed for the claim, once each, those that
      * failed asking for notices too: both replace what `on_result` gave.
@@ -2898,8 +2934,11 @@ public protocol VerifyListener: AnyObject, Sendable {
      * 10 s once all are: a claim still waiting then names the sources
      * asked as timed out. Cancelled, no more are begun, though one being
      * made as the call throws may still arrive, as may an `on_result`.
+     * `ids` and `openAccess` replace the best match's too: with the PMID
+     * and PMCID Europe PMC's record gives, asked for the notices, and its
+     * open access where the work had none.
      */
-    func onNotices(index: UInt32, notices: [Notice], errors: [Failure]) 
+    func onNotices(index: UInt32, notices: [Notice], ids: [String], openAccess: OpenAccess?, errors: [Failure]) 
     
 }
 /**
@@ -2974,7 +3013,7 @@ open func onResult(result: Verification)  {try! rustCall() {
     /**
      * The best match's notices for the claim at `index`, at most once,
      * after its `on_result` and before `verify_each` returns; only where
-     * they or the errors changed. `notices` is the work's complete set
+     * any of these changed. `notices` is the work's complete set
      * (retractions, corrections, concerns, newer versions), and `errors`
      * every source that failed for the claim, once each, those that
      * failed asking for notices too: both replace what `on_result` gave.
@@ -2983,13 +3022,18 @@ open func onResult(result: Verification)  {try! rustCall() {
      * 10 s once all are: a claim still waiting then names the sources
      * asked as timed out. Cancelled, no more are begun, though one being
      * made as the call throws may still arrive, as may an `on_result`.
+     * `ids` and `openAccess` replace the best match's too: with the PMID
+     * and PMCID Europe PMC's record gives, asked for the notices, and its
+     * open access where the work had none.
      */
-open func onNotices(index: UInt32, notices: [Notice], errors: [Failure])  {try! rustCall() {
+open func onNotices(index: UInt32, notices: [Notice], ids: [String], openAccess: OpenAccess?, errors: [Failure])  {try! rustCall() {
         uniffiCallStatus in
     uniffi_aspero_ffi_fn_method_verifylistener_on_notices(
             self.uniffiCloneHandle(),
         FfiConverterUInt32.lower(index),
         FfiConverterSequenceTypeNotice.lower(notices),
+        FfiConverterSequenceString.lower(ids),
+        FfiConverterOptionTypeOpenAccess.lower(openAccess),
         FfiConverterSequenceTypeFailure.lower(errors),uniffiCallStatus
     )
 }
@@ -3051,6 +3095,8 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
             uniffiHandle: UInt64,
             index: UInt32,
             notices: RustBuffer,
+            ids: RustBuffer,
+            openAccess: RustBuffer,
             errors: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
@@ -3063,6 +3109,8 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
                 return uniffiObj.onNotices(
                      index: try FfiConverterUInt32.lift(index),
                      notices: try FfiConverterSequenceTypeNotice.lift(notices),
+                     ids: try FfiConverterSequenceString.lift(ids),
+                     openAccess: try FfiConverterOptionTypeOpenAccess.lift(openAccess),
                      errors: try FfiConverterSequenceTypeFailure.lift(errors)
                 )
             }
@@ -8345,6 +8393,11 @@ public struct OpenAccess: Equatable, Hashable {
      * fetched again.
      */
     public var copies: [OpenAccessCopy]
+    /**
+     * Who said so: `openalex`, `europepmc` or `pmc`, often not the work's
+     * own `source`.
+     */
+    public var source: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8365,7 +8418,11 @@ public struct OpenAccess: Equatable, Hashable {
          * OpenAlex, Europe PMC and PMC: empty means none was listed, not
          * that there's none. A work cached before 0.56 has none until it's
          * fetched again.
-         */copies: [OpenAccessCopy] = []) {
+         */copies: [OpenAccessCopy] = [], 
+        /**
+         * Who said so: `openalex`, `europepmc` or `pmc`, often not the work's
+         * own `source`.
+         */source: String? = nil) {
         self.isOa = isOa
         self.status = status
         self.pdfUrl = pdfUrl
@@ -8373,6 +8430,7 @@ public struct OpenAccess: Equatable, Hashable {
         self.license = license
         self.freeCopy = freeCopy
         self.copies = copies
+        self.source = source
     }
 
     
@@ -8397,7 +8455,8 @@ public struct FfiConverterTypeOpenAccess: FfiConverterRustBuffer {
                 url: FfiConverterOptionString.read(from: &buf), 
                 license: FfiConverterOptionString.read(from: &buf), 
                 freeCopy: FfiConverterOptionTypeFreeCopyKind.read(from: &buf), 
-                copies: FfiConverterSequenceTypeOpenAccessCopy.read(from: &buf)
+                copies: FfiConverterSequenceTypeOpenAccessCopy.read(from: &buf), 
+                source: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -8409,6 +8468,7 @@ public struct FfiConverterTypeOpenAccess: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.license, into: &buf)
         FfiConverterOptionTypeFreeCopyKind.write(value.freeCopy, into: &buf)
         FfiConverterSequenceTypeOpenAccessCopy.write(value.copies, into: &buf)
+        FfiConverterOptionString.write(value.source, into: &buf)
     }
 }
 
@@ -8540,6 +8600,149 @@ public func FfiConverterTypeOpenAccessCopy_lift(_ buf: RustBuffer) throws -> Ope
 #endif
 public func FfiConverterTypeOpenAccessCopy_lower(_ value: OpenAccessCopy) -> RustBuffer {
     return FfiConverterTypeOpenAccessCopy.lower(value)
+}
+
+
+/**
+ * One work asked about for where it can be read free.
+ */
+public struct OpenAccessLookup: Equatable, Hashable {
+    /**
+     * The work as given, with the best `openAccess` known and every copy
+     * in its `copies`, and the PMID and PMCID it lacked in `ids` (in its
+     * `json` too).
+     */
+    public var work: Work
+    /**
+     * The sources that failed when asked: one of them may know of a copy,
+     * so ask again later. Empty with no free copy: nobody knows of one.
+     * Asked `fresh`, also those whose old answer stood in for a new one.
+     * Empty when there's a PDF a program can fetch.
+     */
+    public var errors: [Failure]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The work as given, with the best `openAccess` known and every copy
+         * in its `copies`, and the PMID and PMCID it lacked in `ids` (in its
+         * `json` too).
+         */work: Work, 
+        /**
+         * The sources that failed when asked: one of them may know of a copy,
+         * so ask again later. Empty with no free copy: nobody knows of one.
+         * Asked `fresh`, also those whose old answer stood in for a new one.
+         * Empty when there's a PDF a program can fetch.
+         */errors: [Failure]) {
+        self.work = work
+        self.errors = errors
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpenAccessLookup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpenAccessLookup: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpenAccessLookup {
+        return
+            try OpenAccessLookup(
+                work: FfiConverterTypeWork.read(from: &buf), 
+                errors: FfiConverterSequenceTypeFailure.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpenAccessLookup, into buf: inout [UInt8]) {
+        FfiConverterTypeWork.write(value.work, into: &buf)
+        FfiConverterSequenceTypeFailure.write(value.errors, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccessLookup_lift(_ buf: RustBuffer) throws -> OpenAccessLookup {
+    return try FfiConverterTypeOpenAccessLookup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccessLookup_lower(_ value: OpenAccessLookup) -> RustBuffer {
+    return FfiConverterTypeOpenAccessLookup.lower(value)
+}
+
+
+/**
+ * The works' open access
+ * ([`Aspero::open_access`](crate::Aspero::open_access)).
+ */
+public struct OpenAccesses: Equatable, Hashable {
+    /**
+     * One per work, in order.
+     */
+    public var results: [OpenAccessLookup]
+    public var usage: [ProviderUsage]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * One per work, in order.
+         */results: [OpenAccessLookup], usage: [ProviderUsage]) {
+        self.results = results
+        self.usage = usage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpenAccesses: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpenAccesses: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpenAccesses {
+        return
+            try OpenAccesses(
+                results: FfiConverterSequenceTypeOpenAccessLookup.read(from: &buf), 
+                usage: FfiConverterSequenceTypeProviderUsage.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpenAccesses, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeOpenAccessLookup.write(value.results, into: &buf)
+        FfiConverterSequenceTypeProviderUsage.write(value.usage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccesses_lift(_ buf: RustBuffer) throws -> OpenAccesses {
+    return try FfiConverterTypeOpenAccesses.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenAccesses_lower(_ value: OpenAccesses) -> RustBuffer {
+    return FfiConverterTypeOpenAccesses.lower(value)
 }
 
 
@@ -18081,6 +18284,31 @@ fileprivate struct FfiConverterSequenceTypeOpenAccessCopy: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeOpenAccessLookup: FfiConverterRustBuffer {
+    typealias SwiftType = [OpenAccessLookup]
+
+    public static func write(_ value: [OpenAccessLookup], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOpenAccessLookup.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OpenAccessLookup] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OpenAccessLookup]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOpenAccessLookup.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProviderUsage: FfiConverterRustBuffer {
     typealias SwiftType = [ProviderUsage]
 
@@ -18828,6 +19056,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_lookup() != 60964) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aspero_ffi_checksum_method_aspero_open_access() != 53412) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aspero_ffi_checksum_method_aspero_claim_from_page() != 25674) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18897,7 +19128,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 35368) {
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 4608) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {

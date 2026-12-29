@@ -155,6 +155,8 @@ async fn verify_all(
             Deliver::Each(listener) => listener.on_notices(
                 records::count(i),
                 late.notices.iter().map(records::Notice::from).collect(),
+                late.ids.iter().map(ToString::to_string).collect(),
+                late.open_access.as_ref().map(records::OpenAccess::from),
                 late.errors.iter().map(records::Failure::from).collect(),
             ),
             Deliver::Collect(_) => {

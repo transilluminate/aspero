@@ -64,7 +64,8 @@ const SAME_TITLE: f64 = 0.5;
 
 /// Where `record` contradicts `registry`'s record of the same DOI. Dates
 /// compare by year, any of either record's years counting (online-first
-/// and print years differ legitimately); pages by first page.
+/// and print years differ legitimately); pages by first page, one that is
+/// only the DOI's own ending saying nothing.
 pub fn disagreements(record: &SourceRecord, registry: &SourceRecord) -> Vec<Disagreement> {
     let (w, r) = (&record.work, &registry.work);
     let mut out = Vec::new();
@@ -88,6 +89,8 @@ pub fn disagreements(record: &SourceRecord, registry: &SourceRecord) -> Vec<Disa
     }
     if let (Some(a), Some(b)) = (&w.page, &r.page)
         && !same_page(first_page(a), first_page(b))
+        && !names_the_doi(a, record)
+        && !names_the_doi(b, registry)
     {
         differ("page", a.clone(), b.clone());
     }
@@ -97,6 +100,18 @@ pub fn disagreements(record: &SourceRecord, registry: &SourceRecord) -> Vec<Disa
         differ("title", a.clone(), b.clone());
     }
     out
+}
+
+/// Whether `page` is the ending of the record's own DOI, not a page: PubMed
+/// gives an author manuscript's so (`journal-2024-000001`, #340), the issue's
+/// pages known or not.
+fn names_the_doi(page: &str, record: &SourceRecord) -> bool {
+    let page = page.trim();
+    page.contains(|c: char| c.is_alphabetic())
+        && record.ids.iter().any(|id| match id {
+            WorkId::Doi(doi) => doi.suffix().eq_ignore_ascii_case(page),
+            _ => false,
+        })
 }
 
 /// Whether two works' dates share a year, any of either's years counting
@@ -693,6 +708,26 @@ mod tests {
         // A record naming no one says nothing of who wrote it.
         assert!(!others_wrote(&pub4, &by(&[])));
         assert!(!others_wrote(&by(&[]), &pub5));
+    }
+
+    #[test]
+    fn a_page_that_is_the_dois_ending_disagrees_with_none() {
+        let at = |page: &str| {
+            let mut w = Work::default();
+            w.page = Some(page.into());
+            let ids = vec!["10.1136/example-2024-000001".parse().unwrap()];
+            let raw = aspero_core::Raw {
+                media_type: String::new(),
+                body: String::new(),
+            };
+            let source = ProviderId::from_static("europepmc");
+            let at = jiff::Timestamp::UNIX_EPOCH;
+            SourceRecord::new(source, ids, w, aspero_core::FieldSet::ALL, raw, at)
+        };
+        let printed = at("286-291");
+        assert!(disagreements(&printed, &at("Example-2024-000001")).is_empty());
+        assert!(disagreements(&at("example-2024-000001"), &printed).is_empty());
+        assert_eq!(disagreements(&printed, &at("e1024")).len(), 1);
     }
 
     #[test]

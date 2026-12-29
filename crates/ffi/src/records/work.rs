@@ -218,6 +218,33 @@ impl Work {
         self.abstract_source = Some(source);
     }
 
+    /// Takes in the open access and identifiers found for it, in its
+    /// `json` too: nothing else of the work changes.
+    pub(crate) fn fill_open_access(&mut self, found: &aspero_engine::WorkOpenAccess) {
+        let mut record = self.to_record();
+        let same = record.work.open_access == found.open_access;
+        if same && found.gained_ids.is_empty() {
+            return;
+        }
+        record.ids.extend(found.gained_ids.iter().cloned());
+        record.work.open_access.clone_from(&found.open_access);
+        let filled = Work::from_record(&record);
+        let full = serde_json::from_str(&filled.json);
+        if let (Ok(serde_json::Value::Object(mut json)), Ok(serde_json::Value::Object(mut full))) =
+            (serde_json::from_str(&self.json), full)
+        {
+            for key in ["ids", "canonical_id", "open_access"] {
+                if let Some(value) = full.remove(key) {
+                    json.insert(key.into(), value);
+                }
+            }
+            self.json = serde_json::Value::Object(json).to_string();
+        }
+        self.ids = filled.ids;
+        self.canonical_id = filled.canonical_id;
+        self.open_access = filled.open_access;
+    }
+
     /// A candidate's work, with every identifier and notice its merged
     /// records gave.
     pub(super) fn from_candidate(c: &CoreCandidate) -> Self {
@@ -317,6 +344,10 @@ pub struct OpenAccess {
     /// fetched again.
     #[uniffi(default = [])]
     pub copies: Vec<OpenAccessCopy>,
+    /// Who said so: `openalex`, `europepmc` or `pmc`, often not the work's
+    /// own `source`.
+    #[uniffi(default = None)]
+    pub source: Option<String>,
 }
 
 /// One free copy of a work.
@@ -395,6 +426,7 @@ impl From<&aspero_core::OpenAccess> for OpenAccess {
             license: oa.license.clone(),
             free_copy: Some(oa.free_copy().into()),
             copies: oa.copies.iter().map(OpenAccessCopy::from).collect(),
+            source: oa.source.clone(),
         }
     }
 }
@@ -449,7 +481,8 @@ impl Work {
     }
 
     /// This work's open access fields over `known` (the full JSON's),
-    /// which keeps the version and source they don't carry.
+    /// which keeps the version they don't carry, and its source where they
+    /// name none.
     fn open_access_over(
         &self,
         known: Option<aspero_core::OpenAccess>,
@@ -462,6 +495,9 @@ impl Work {
         oa.url.clone_from(&here.url);
         oa.license.clone_from(&here.license);
         oa.copies = here.copies.iter().map(Into::into).collect();
+        if here.source.is_some() {
+            oa.source.clone_from(&here.source);
+        }
         Some(oa)
     }
 

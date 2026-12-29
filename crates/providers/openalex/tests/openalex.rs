@@ -1463,3 +1463,26 @@ fn a_refusal_in_other_words_is_not_a_rejected_key() {
     let err = block_on(oa.lookup(&[id("10.1038/nature14539")], FieldSet::DEFAULT)).unwrap_err();
     assert!(matches!(err, Error::Server { status: 403, .. }), "{err:?}");
 }
+
+/// With the allowance spent every answer says none remains, a free
+/// lookup's too: told only to slow down, it isn't out of budget (#340).
+#[test]
+fn a_429s_reason_tells_a_spent_budget_from_too_fast() {
+    let spent = [
+        ("x-ratelimit-remaining-usd", "0"),
+        ("x-ratelimit-reset", "3600"),
+    ];
+    let (oa, _) = provider([
+        response(
+            429,
+            &spent,
+            r#"{"error":"Slow down","reason":"per_second"}"#,
+        ),
+        response(429, &spent, r#"{"error":"Spent","reason":"daily_budget"}"#),
+    ]);
+    let one = ["10.1038/nature14539".parse().unwrap()];
+    let err = block_on(oa.lookup(&one, FieldSet::DEFAULT)).unwrap_err();
+    assert!(matches!(err, Error::RateLimited { .. }), "{err:?}");
+    let err = block_on(oa.lookup(&one, FieldSet::DEFAULT)).unwrap_err();
+    assert!(matches!(err, Error::QuotaExhausted { .. }), "{err:?}");
+}

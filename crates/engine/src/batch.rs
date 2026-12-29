@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use std::time::Duration;
 
-use aspero_core::{Claim, Error, Notice, ProviderId, SourceRecord, Usage};
+use aspero_core::{Claim, Error, Notice, OpenAccess, ProviderId, SourceRecord, Usage, WorkId};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, FuturesUnordered, Stream, StreamExt};
@@ -67,25 +67,31 @@ struct Asked {
 }
 
 impl Asked {
-    /// What `answer` (its notices and the sources that failed) changes:
-    /// `None` when nothing.
-    fn answered(self, notices: Vec<Notice>, failed: Vec<EngineError>) -> Option<LateNotices> {
+    /// What an answer (the work with its notices, and the sources that
+    /// failed) changes: `None` when nothing.
+    fn answered(self, work: SourceRecord, failed: Vec<EngineError>) -> Option<LateNotices> {
         let mut errors = self.errors;
         let before = errors.len();
         for e in failed {
             push_new(&mut errors, e);
         }
-        let changed = notices != self.work.work.notices || errors.len() > before;
+        let (was, is) = (&self.work, &work);
+        let changed = is.work.notices != was.work.notices
+            || is.ids != was.ids
+            || is.work.open_access != was.work.open_access
+            || errors.len() > before;
         changed.then_some(LateNotices {
             index: self.index,
-            notices,
+            notices: work.work.notices,
+            ids: work.ids,
+            open_access: work.work.open_access,
             errors,
         })
     }
 }
 
 /// A verified claim's best match's notices, asked for after its verdict
-/// ([`Batch::late_notices`]). Only for claims whose notices or errors
+/// ([`Batch::late_notices`]). Only for claims for which any of these
 /// changed; never its verdict, reason or best match, which notices don't
 /// decide.
 #[derive(Debug, Clone)]
@@ -96,6 +102,12 @@ pub struct LateNotices {
     /// Every notice of the best match: to replace those its verification
     /// gave.
     pub notices: Vec<Notice>,
+    /// Every identifier of the best match, to replace its own: with the
+    /// PMID and PMCID Europe PMC's record gave, asked for its notices.
+    pub ids: Vec<WorkId>,
+    /// The best match's open access, to replace its own: Europe PMC's
+    /// where it had none.
+    pub open_access: Option<OpenAccess>,
     /// Every source that failed for the claim, once each: those its
     /// verification gave and any that failed asking for notices.
     pub errors: Vec<EngineError>,
@@ -178,7 +190,8 @@ impl Batch<'_> {
     /// it gave, asked for as a full lookup asks (the DOI's registry's and
     /// Europe PMC's, in both directions, dated), in chunks of a few claims
     /// as they finished, cached: what's still out is waited for at most
-    /// [`NOTICES_WAIT`]. One per claim whose notices or errors changed; a
+    /// [`NOTICES_WAIT`]. One per claim whose notices, identifiers, open access or
+    /// errors changed; a
     /// source that failed, or was still out at the limit, is in `errors`
     /// of each claim it was asked about. Answers once: called again, it
     /// answers nothing. A batch dropped before the end gives nothing.
@@ -207,12 +220,12 @@ impl Batch<'_> {
             let sources = self.engine.notice_sources();
             for (_, asked) in std::mem::take(&mut self.asking) {
                 for a in asked {
-                    let notices = a.work.work.notices.clone();
+                    let work = a.work.clone();
                     let timed_out = sources.iter().map(|provider| EngineError::Provider {
                         provider: provider.clone(),
                         error: Error::Timeout,
                     });
-                    self.late.extend(a.answered(notices, timed_out.collect()));
+                    self.late.extend(a.answered(work, timed_out.collect()));
                 }
             }
             observe::drop_for(observe::Why::Deadline, std::mem::take(&mut self.inflight));
@@ -276,8 +289,8 @@ impl Batch<'_> {
         };
         let (_, asked) = self.asking.remove(at);
         for (a, answer) in asked.into_iter().zip(answers) {
-            if let Some((notices, failed)) = answer {
-                self.late.extend(a.answered(notices, failed));
+            if let Some((work, failed)) = answer {
+                self.late.extend(a.answered(work, failed));
             }
         }
     }

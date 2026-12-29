@@ -103,7 +103,7 @@ Engine, `crates/engine/src/`:
 - `resolve/`: `gather.rs` (candidates), `merge.rs` (`Accumulator`,
   `absorb`: records of one work into a candidate), `rank.rs` (`rank`,
   `prefer_site`). `verdict.rs` (`judge`), `batch.rs`, `check.rs`,
-  `identify.rs`; `enrich.rs` (notices, open access), `registry.rs`,
+  `identify.rs`; `enrich.rs` (notices), `open_access.rs`, `registry.rs`,
   `versions.rs`, `abstracts.rs`.
 - `graph.rs` and `graph/` (citation links): `seeds.rs`, `spend.rs`,
   `missing.rs`, `retracted.rs`, `references.rs`, `related.rs`,
@@ -435,7 +435,8 @@ what the caller should do (`is_retryable`, `trips_breaker`, `category` →
 exit codes). One engine serves many callers: lookups in flight are
 joined, each caller sets its patience (`CallOptions`), and providers that
 can't answer are remembered (`health.rs`: a spent quota until reset, by
-the wall clock too, as the monotonic one stands still while a Mac sleeps;
+the wall clock too, as the monotonic one stands still while a Mac sleeps,
+though calls that cost nothing go on until one is refused for it too;
 rejected credentials for the engine's life; a circuit breaker) and fall
 back like failures. Time run out in our own queue doesn't count against a
 source. Pacing is **shared across processes** through the cache file's
@@ -527,7 +528,9 @@ has its API's quirks; these shape the design:
   `x-ratelimit-*` cost, allowance, remaining, prepaid and reset headers;
   `GET /rate-limit` says the same free, to a key only. A failure is a
   spent budget (`QuotaExhausted`) when the body says `not_enough_credits`
-  or neither allowance nor credit is left. Batch results come back
+  or neither allowance nor credit is left; a 429's `reason` decides
+  where it gives one (`daily_budget`). Whether lookups by ID still answer
+  then isn't documented, so they're tried (#340). Batch results come back
   unordered, missing IDs absent. arXiv works sit under their DataCite
   DOI. Filters only AND; `search=` and `.search` filters take boolean
   queries, `|` ORs a filter's values, `!` negates one
@@ -875,6 +878,16 @@ whose it is: the rest of the record stays its own source's. A source
 that failed is in `errors`, so "nobody has one" is no abstract and no
 errors. A full lookup has mostly asked the same sources for notices, and
 their answers are cached. The CLI asks with `--abstract`.
+
+**Open access from other sources** (#340). Crossref and DataCite say
+nothing of it. Europe PMC's record, read for its corrections, gives a
+work its PMID, PMCID and, where it has none, open access, with or without
+`full`. A full lookup, and `openAccess(works:)` for works in hand, ask
+OpenAlex and Europe PMC at once and join what they say (`open_access.rs`):
+the first's best copy, unless only the other's is free or can be fetched,
+and every copy. `OpenAccess.source` says whose it is; a source that failed
+is in `errors`. Europe PMC's "closed" on a CC-licensed article is left
+unsaid.
 
 **Free copies** (#204). `OpenAccess.freeCopy` says what kind of copy a
 work has (`FreeCopyKind`: `pdf`, a `pdfUrl` a program can fetch as far

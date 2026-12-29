@@ -3,6 +3,44 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.58.0
+
+Added:
+
+- Swift: `openAccess(works:)` finds where works in hand can be read free,
+  in one batch: OpenAlex and Europe PMC are asked at once, and each work
+  gets the best free copy, every other in `copies`, and the PMID and
+  PMCID it lacked. With no free copy, `errors` names the sources that
+  didn't answer, so worth asking again; with none there, nobody knows of
+  one (#340).
+- A verified work whose source says nothing of open access (Crossref) has
+  Europe PMC's, and its PMID and PMCID, so `free_copy` can look in PMC's
+  open data. Its record was read for notices, and the rest dropped. A
+  full lookup gains the PMID and PMCID too (#340).
+- Swift: `OpenAccess.source` says who said so.
+- Rust: `Engine::open_access`; `LateNotices::ids` and `open_access`.
+
+Changed:
+
+- Swift: `VerifyListener.onNotices` also gives the best match's `ids` and
+  `openAccess`, to replace its own.
+- A full lookup asks OpenAlex and Europe PMC for open access at once and
+  gives both's copies, not only the first's to answer.
+
+Fixed:
+
+- OpenAlex's free lookups go on once its daily allowance is spent, one
+  work at a time, as they do past a daily cap: a refused search stopped
+  them too until the reset. If OpenAlex refuses one of those for the
+  allowance as well, everything waits for the reset, as before (#340).
+- OpenAlex asking to slow down once the allowance is spent isn't taken
+  for a spent allowance.
+- PubMed's record of an author manuscript may give the DOI's ending for a
+  page: no longer taken for a different page from the registry's, which
+  left out its notices, PMID and PMCID, and was shown as a disagreement.
+- An article Europe PMC gives as closed under a Creative Commons licence
+  has no open access said, rather than "closed" (#340).
+
 ## 0.57.1
 
 Fixed:

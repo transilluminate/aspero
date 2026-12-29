@@ -154,7 +154,7 @@ impl Engine {
         Fut: std::future::Future<Output = Result<Response<T>, Error>>,
     {
         self.check_cap(entry).await?;
-        self.call(entry, what, op).await
+        self.call(entry, what, false, op).await
     }
 
     /// `Err(BudgetCapped)` when `entry`'s provider has caps and its day has

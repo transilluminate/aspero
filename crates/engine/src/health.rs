@@ -1,7 +1,8 @@
 //! What the engine remembers about each provider between calls, so a
 //! long-lived engine stops asking providers that can't answer:
 //!
-//! - a spent quota, until it resets;
+//! - a spent quota, until it resets: paid calls at once, free ones (single
+//!   lookups at OpenAlex) once one of those is refused for it too;
 //! - rejected credentials, for the engine's life (new credentials mean a
 //!   new engine);
 //! - a circuit breaker: after `breaker_threshold` consecutive failing
@@ -42,6 +43,8 @@ struct State {
     /// Refusing calls: the error to answer with, and until when (`None`:
     /// for good).
     blocked: Option<(Error, Option<Until>)>,
+    /// Blocked, free calls are refused too: one was, for the same quota.
+    free_refused: bool,
 }
 
 /// A time to wait for, by both clocks: over once either says so. The
@@ -77,15 +80,19 @@ pub(crate) struct Pass {
     health: Arc<Health>,
     provider: ProviderId,
     probe: bool,
+    /// The call costs nothing.
+    free: bool,
     recorded: bool,
 }
 
 impl Health {
-    /// Whether `provider` may be called now, or the error to answer with.
+    /// Whether `provider` may be called now, or the error to answer with. A
+    /// `free` call may be while a quota is spent, until one is refused.
     pub(crate) fn admit(
         self: &Arc<Self>,
         provider: &ProviderId,
         now: Timestamp,
+        free: bool,
     ) -> Result<Pass, Error> {
         let mut providers = lock(&self.providers);
         let state = providers.entry(provider.clone()).or_default();
@@ -93,6 +100,7 @@ impl Health {
         if let Some((error, until)) = &state.blocked {
             match until {
                 Some(until) if until.left(at, now).is_none() => state.blocked = None,
+                _ if free && state.free_goes_on() => {}
                 _ => return Err(error.clone()),
             }
         }
@@ -112,12 +120,23 @@ impl Health {
             health: self.clone(),
             provider: provider.clone(),
             probe,
+            free,
             recorded: false,
         })
     }
 
-    /// Providers refusing calls now, and why: a spent quota whose reset
-    /// the provider didn't say gives when it will be tried again.
+    /// Whether `provider`'s quota is spent, and its free calls still go on.
+    pub(crate) fn only_free(&self, provider: &ProviderId, now: Timestamp) -> bool {
+        let at = Instant::now();
+        lock(&self.providers).get(provider).is_some_and(|state| {
+            let until = state.blocked.as_ref().and_then(|(_, until)| *until);
+            state.free_goes_on() && until.is_none_or(|u| u.left(at, now).is_some())
+        })
+    }
+
+    /// Providers refusing calls now, and why: a spent quota (free calls may
+    /// still go on) whose reset the provider didn't say gives when it will
+    /// be tried again.
     pub(crate) fn unavailable(&self, now: Timestamp) -> Vec<(ProviderId, Error)> {
         let providers = lock(&self.providers);
         let at = Instant::now();
@@ -150,6 +169,13 @@ impl Health {
     }
 }
 
+impl State {
+    /// Whether its quota is spent, and no free call was refused for it.
+    fn free_goes_on(&self) -> bool {
+        matches!(self.blocked, Some((Error::QuotaExhausted { .. }, _))) && !self.free_refused
+    }
+}
+
 impl Pass {
     /// Records the call's outcome under `policy`'s breaker settings. An
     /// error that isn't the provider's doing (not `fair` to count: time ran
@@ -176,6 +202,10 @@ impl Pass {
                         .unwrap_or_default()
                         .max(SHORTEST_WAIT)
                 });
+                // Refused a free call, the provider refuses them all; a paid
+                // one refused beside it doesn't unsay that.
+                let known = state.blocked.is_some() && state.free_refused;
+                state.free_refused = self.free || known;
                 // A reset too far off to represent blocks for good.
                 state.blocked = Some((e.clone(), Until::after(at, now, wait)));
             }

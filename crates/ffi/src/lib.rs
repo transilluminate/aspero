@@ -56,7 +56,7 @@ pub trait VerifyListener: Send + Sync {
     fn on_result(&self, result: Verification);
     /// The best match's notices for the claim at `index`, at most once,
     /// after its `on_result` and before `verify_each` returns; only where
-    /// they or the errors changed. `notices` is the work's complete set
+    /// any of these changed. `notices` is the work's complete set
     /// (retractions, corrections, concerns, newer versions), and `errors`
     /// every source that failed for the claim, once each, those that
     /// failed asking for notices too: both replace what `on_result` gave.
@@ -65,7 +65,17 @@ pub trait VerifyListener: Send + Sync {
     /// 10 s once all are: a claim still waiting then names the sources
     /// asked as timed out. Cancelled, no more are begun, though one being
     /// made as the call throws may still arrive, as may an `on_result`.
-    fn on_notices(&self, index: u32, notices: Vec<records::Notice>, errors: Vec<records::Failure>);
+    /// `ids` and `openAccess` replace the best match's too: with the PMID
+    /// and PMCID Europe PMC's record gives, asked for the notices, and its
+    /// open access where the work had none.
+    fn on_notices(
+        &self,
+        index: u32,
+        notices: Vec<records::Notice>,
+        ids: Vec<String>,
+        open_access: Option<records::OpenAccess>,
+        errors: Vec<records::Failure>,
+    );
 }
 
 /// Follows each claim while it's verified, for showing the work as it

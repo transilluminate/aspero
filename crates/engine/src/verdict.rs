@@ -540,7 +540,8 @@ const NOTICE_CLAUSE: &str = "; notice: ";
 
 impl Verification {
     /// Takes the best match's notices asked for after the verdict
-    /// ([`Batch::late_notices`]): they replace its candidate's, and
+    /// ([`Batch::late_notices`]): they replace its candidate's, as
+    /// the identifiers and open access that came with them do, and
     /// `notices` and `reason_text` follow; the sources that failed join
     /// the report's. The verdict, reason and best match stay: notices
     /// don't decide them.
@@ -550,6 +551,8 @@ impl Verification {
         let Some(best) = self.best_match else { return };
         let c = &mut self.report.candidates[best];
         c.notices.clone_from(&late.notices);
+        c.ids.clone_from(&late.ids);
+        c.record.work.open_access.clone_from(&late.open_access);
         for e in &late.errors {
             crate::push_new(&mut self.report.notice_errors, e.clone());
         }

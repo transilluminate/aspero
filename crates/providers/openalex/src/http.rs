@@ -169,13 +169,26 @@ pub(crate) fn check(resp: &HttpResponse, keyed: bool) -> Result<(), Error> {
 /// credit once the allowance is used up, so a failure with the allowance
 /// at zero but credit left (a per-second 429, a server fault) is that
 /// failure, not a spent budget, which would stop every call until the
-/// reset.
+/// reset. A 429's `reason`, where it gives one, decides: `daily_budget`
+/// for a spent budget (its documentation, 2026-12), so a free lookup told
+/// to slow down once the allowance is spent isn't taken for refused.
 fn quota_exhausted(resp: &HttpResponse) -> bool {
+    if resp.status == 429
+        && let Some(reason) = reason(resp)
+    {
+        return reason == "daily_budget" || resp.text().contains("not_enough_credits");
+    }
     let num = |name: &str| resp.header(name).and_then(|v| v.trim().parse::<f64>().ok());
     let body_says = resp.text().contains("not_enough_credits");
     let allowance_spent = num("x-ratelimit-remaining-usd").is_some_and(|r| r <= 0.0);
     let credit_left = num("x-ratelimit-prepaid-remaining-usd").is_some_and(|p| p > 0.0);
     body_says || (allowance_spent && !credit_left)
+}
+
+/// The JSON `reason` of an error body.
+fn reason(resp: &HttpResponse) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_slice(&resp.body).ok()?;
+    Some(json.get("reason")?.as_str()?.to_owned())
 }
 
 /// The JSON `message` (or `error`) from an error body; nothing for HTML.

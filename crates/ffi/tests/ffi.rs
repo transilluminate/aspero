@@ -707,6 +707,8 @@ impl aspero_ffi::VerifyListener for Heard {
         &self,
         index: u32,
         notices: Vec<aspero_ffi::records::Notice>,
+        _: Vec<String>,
+        _: Option<aspero_ffi::records::OpenAccess>,
         errors: Vec<aspero_ffi::records::Failure>,
     ) {
         self.push(format!(

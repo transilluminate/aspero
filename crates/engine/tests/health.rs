@@ -337,3 +337,56 @@ async fn waiting_in_a_queue_does_not_open_the_breaker() {
     // the rest unsent.
     assert!(!opened_by_six_at_once(Duration::from_secs(7)).await);
 }
+
+/// As [`Failing`], with single lookups free, as OpenAlex's are.
+fn single_free(errors: Vec<Error>) -> Arc<Failing> {
+    let mut failing = Arc::into_inner(Failing::new(errors)).unwrap();
+    failing.caps.max_free_batch = 1;
+    Arc::new(failing)
+}
+
+async fn three(engine: &Engine) -> Vec<Outcome> {
+    let ids = ["10.1234/a", "10.1234/b", "10.1234/c"].map(|s| s.parse::<WorkId>().unwrap());
+    let report = engine.lookup(&ids, FieldSet::DEFAULT).await;
+    let first = |r: &aspero_engine::LookupResult| r.attempts[0].outcome.clone();
+    report.results.iter().map(first).collect()
+}
+
+/// A quota spent on a batch stops what's paid; what's free goes on, one at
+/// a time (#340).
+#[tokio::test(start_paused = true)]
+async fn free_lookups_go_on_past_a_spent_quota() {
+    let failing = single_free(vec![Error::QuotaExhausted { resets_at: None }]);
+    let engine = engine(failing.clone());
+    let found = three(&engine).await;
+    assert!(
+        found.iter().all(|o| matches!(o, Outcome::NotFound)),
+        "{found:?}"
+    );
+    assert_eq!(failing.calls(), 4, "the batch, then each");
+    three(&engine).await;
+    assert_eq!(failing.calls(), 7, "no batch tried again");
+    assert_eq!(engine.unavailable().len(), 1, "paid calls are refused");
+}
+
+/// Refused a free lookup too, it's asked nothing more until the reset.
+#[tokio::test(start_paused = true)]
+async fn a_free_lookup_refused_for_the_quota_stops_them_all() {
+    let spent = || Error::QuotaExhausted { resets_at: None };
+    let failing = single_free(vec![spent(), spent()]);
+    let engine = engine(failing.clone());
+    for _ in 0..3 {
+        let refused = three(&engine).await;
+        assert!(
+            refused
+                .iter()
+                .all(|o| matches!(o, Outcome::Failed(Error::QuotaExhausted { .. }))),
+            "{refused:?}"
+        );
+        outcome(&engine).await;
+    }
+    assert_eq!(failing.calls(), 2);
+    tokio::time::advance(Duration::from_secs(3601)).await;
+    three(&engine).await;
+    assert_eq!(failing.calls(), 3, "a batch again");
+}

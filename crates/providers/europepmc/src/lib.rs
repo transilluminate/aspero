@@ -254,6 +254,12 @@ impl WireRecord {
             .license
             .as_deref()
             .map(|l| l.trim().to_lowercase().replace(' ', "-"));
+        // Closed, by a Creative Commons licence, contradicts itself: the
+        // licence is the article's, and Europe PMC only lacks its text.
+        let creative = |l: &str| l.starts_with("cc-") || l.starts_with("cc0");
+        if !oa.is_oa && oa.license.as_deref().is_some_and(creative) {
+            return None;
+        }
         oa.source = Some("europepmc".into());
         // A copy a site: its page and its PDF.
         let mut sites: Vec<&str> = open.iter().filter_map(|l| l.site.as_deref()).collect();

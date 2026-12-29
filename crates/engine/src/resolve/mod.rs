@@ -61,7 +61,7 @@ pub(crate) enum Notices {
 
 /// Per work, its notices and the sources that failed asking
 /// ([`Engine::notices_of`]).
-pub(crate) type WorksNotices = Vec<Option<(Vec<Notice>, Vec<EngineError>)>>;
+pub(crate) type WorksNotices = Vec<Option<(SourceRecord, Vec<EngineError>)>>;
 
 /// Claims verified at once in batches. Providers pace themselves, so this
 /// overlaps different providers' waits rather than adding load to any one;
@@ -347,8 +347,11 @@ impl Engine {
         for (p, u) in usage {
             crate::add_usage(&mut report.usage, &p, u);
         }
-        if let Some((notices, errors)) = asked.pop().flatten() {
-            c.notices = notices;
+        if let Some((work, errors)) = asked.pop().flatten() {
+            c.notices = work.work.notices;
+            // With what the index's record gave besides (#340).
+            c.ids = work.ids;
+            c.record.work.open_access = work.work.open_access;
             for e in errors {
                 crate::push_new(&mut report.notice_errors, e);
             }
@@ -362,7 +365,7 @@ impl Engine {
             .is_some_and(|r| c.sightings.iter().any(|s| s.provider == r.provider.id()))
     }
 
-    /// Each work's notices as a full lookup gives them ([`add_notices`]):
+    /// Each work with its notices as a full lookup gives them ([`add_notices`]):
     /// the DOI's registry's and Europe PMC's, in both directions, dated;
     /// with the sources that failed; the registry not asked about a work
     /// marked as one it found ([`registry_said`](Self::registry_said)).
@@ -400,7 +403,7 @@ impl Engine {
                     return None;
                 }
                 let result = answered.next()?;
-                Some((result.record?.work.notices, result.errors))
+                Some((result.record?, result.errors))
             })
             .collect();
         (out, lookups.usage)

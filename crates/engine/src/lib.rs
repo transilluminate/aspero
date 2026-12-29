@@ -69,6 +69,7 @@ mod inputs;
 mod keys;
 mod lookup;
 mod observe;
+mod open_access;
 mod options;
 mod progress;
 mod registry;
@@ -139,6 +140,7 @@ pub use inputs::{Extras, InputLookup, InputsReport, Looked};
 use jiff::Timestamp;
 pub use lookup::{Attempt, LookupReport, LookupResult, Outcome};
 pub use observe::{CallId, EVENTS_VERSION};
+pub use open_access::{OpenAccessReport, WorkOpenAccess};
 pub use options::CallOptions;
 pub use progress::{Progress, SourceState, SourceStep};
 pub use search::SearchReport;
@@ -511,7 +513,9 @@ impl Engine {
     }
 
     /// Providers refusing calls now, and why: a spent quota (until it
-    /// resets), rejected credentials, or an open circuit breaker.
+    /// resets; lookups that cost nothing are still tried, unless one was
+    /// refused for it too), rejected credentials, or an open circuit
+    /// breaker.
     pub fn unavailable(&self) -> Vec<(ProviderId, Error)> {
         self.health.unavailable((self.clock)())
     }
@@ -525,11 +529,13 @@ impl Engine {
 
     /// Runs one provider operation, `what` it asks (the `op` of its
     /// requests' events), with retries, unless the provider is refusing
-    /// calls, and remembers how it went.
+    /// calls (a `free` one goes on past a spent quota), and remembers how it
+    /// went.
     async fn call<T, F, Fut>(
         &self,
         entry: &Entry,
         what: &'static str,
+        free: bool,
         mut op: F,
     ) -> Result<Response<T>, Error>
     where
@@ -537,7 +543,7 @@ impl Engine {
         Fut: std::future::Future<Output = Result<Response<T>, Error>>,
     {
         let provider = entry.provider.id();
-        let pass = self.health.admit(&provider, (self.clock)())?;
+        let pass = self.health.admit(&provider, (self.clock)(), free)?;
         let policy = self.options.apply(&entry.policy);
         let (result, fair) = observe::requesting(&provider, what, |scope| async move {
             let result = with_retries(&policy, self.jitter, || {

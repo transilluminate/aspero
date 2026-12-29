@@ -365,7 +365,7 @@ impl Engine {
     /// Asks one provider its budget, which [`call`](Self::call) remembers.
     pub(crate) async fn refresh_budget(&self, entry: &Entry) {
         let asked = self
-            .call(entry, crate::observe::op::BUDGET, || async {
+            .call(entry, crate::observe::op::BUDGET, true, || async {
                 let usage = entry.provider.budget().await?;
                 Ok(Response::with_usage((), usage))
             })

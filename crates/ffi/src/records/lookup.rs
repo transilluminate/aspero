@@ -217,6 +217,29 @@ pub struct AbstractLookup {
     pub errors: Vec<Failure>,
 }
 
+/// The works' open access
+/// ([`Aspero::open_access`](crate::Aspero::open_access)).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OpenAccesses {
+    /// One per work, in order.
+    pub results: Vec<OpenAccessLookup>,
+    pub usage: Vec<ProviderUsage>,
+}
+
+/// One work asked about for where it can be read free.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OpenAccessLookup {
+    /// The work as given, with the best `openAccess` known and every copy
+    /// in its `copies`, and the PMID and PMCID it lacked in `ids` (in its
+    /// `json` too).
+    pub work: Work,
+    /// The sources that failed when asked: one of them may know of a copy,
+    /// so ask again later. Empty with no free copy: nobody knows of one.
+    /// Asked `fresh`, also those whose old answer stood in for a new one.
+    /// Empty when there's a PDF a program can fetch.
+    pub errors: Vec<Failure>,
+}
+
 /// A work's free copy ([`Aspero::free_copy`](crate::Aspero::free_copy)).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FreeCopy {

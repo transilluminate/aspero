@@ -1,11 +1,10 @@
 //! Filling in what a record's provider didn't say, from the providers
-//! that know: notices (both directions), authors, the print date and open
-//! access.
+//! that know: notices (both directions), authors and the print date. Open
+//! access is `open_access.rs`'s.
 
-use aspero_core::{
-    Error, Field, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId,
-};
+use aspero_core::{Error, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
 
+use crate::open_access::take_place;
 use crate::{Attempt, Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
 
 /// At most this many works are asked of the registry one by one, for
@@ -23,7 +22,8 @@ impl Engine {
     /// journal, volume and first page (one search each). A record that
     /// names no authors takes those the other's names, where the two are
     /// one work's, and the print date is the registry's, else Europe
-    /// PMC's. Batched and cached, like lookups.
+    /// PMC's. Europe PMC's PMID, PMCID and open access are taken where the
+    /// record has none. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
         self.add_notices_besides(report, &[]).await;
     }
@@ -114,6 +114,7 @@ impl Engine {
                     continue;
                 };
                 cited.extend(cited::cited_in(i, &found));
+                take_place(record, &found);
                 take_authors(record, &found);
                 record.work.issued_print = resolve::print_date(record, &found);
                 self.take_notices(record, found);
@@ -162,37 +163,6 @@ impl Engine {
         // A notice by what its notice links say it corrects: no abstract
         // read off a page.
         self.drop_notice_abstracts([record]);
-    }
-
-    /// Fills in where works can be read free, for records whose provider
-    /// didn't say, from the first provider (by priority) that does; not,
-    /// for a record of the DOI's registry, from a record it overrules
-    /// (another work's link, #183).
-    pub async fn add_open_access(&self, report: &mut LookupReport) {
-        for entry in &self.entries {
-            if !entry
-                .provider
-                .capabilities()
-                .fields
-                .contains(Field::OpenAccess)
-            {
-                continue;
-            }
-            let works = found_records(&report.results, |r| r.work.open_access.is_none());
-            let asked = self.ask_about(entry, works, &mut report.usage).await;
-            asked.note_on(&mut report.results);
-            for (i, found) in asked.found {
-                let Some(record) = report.results[i].record.as_mut() else {
-                    continue;
-                };
-                if self.overruled(&found, record) {
-                    continue;
-                }
-                if let Some(oa) = found.work.open_access {
-                    record.work.open_access = Some(oa);
-                }
-            }
-        }
     }
 
     /// Whether `record` is the DOI registry's and it [overrules] `other`:

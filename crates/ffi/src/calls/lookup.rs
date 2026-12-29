@@ -7,7 +7,7 @@ use aspero_json::InputClaim;
 
 use crate::records::{
     self, AbstractLookup, Abstracts, Failure, Identification, Identified, Lookup, Lookups,
-    Verification, Work,
+    OpenAccessLookup, OpenAccesses, Verification, Work,
 };
 use crate::{Aspero, AsperoError, CallToken, Patience};
 
@@ -79,6 +79,46 @@ impl Aspero {
                     })
                     .collect();
                 Abstracts {
+                    results,
+                    usage: records::usage(&report.usage),
+                }
+            },
+            cancel,
+        )
+        .await
+    }
+
+    /// Where works in hand can be read free, a search's results or an app's
+    /// own: a work with a PDF a program can fetch is given back as it is,
+    /// and the others are asked about, by any of their identifiers, at
+    /// every source that knows (OpenAlex and Europe PMC), at once. Each
+    /// gets the best free copy, every other in `copies`, and the PMID and
+    /// PMCID it lacked, so `freeCopy` can look in PMC's open data. Batched
+    /// and cached like lookups, so give it the whole list at once.
+    #[uniffi::method(default(cancel = None))]
+    pub async fn open_access(
+        &self,
+        works: Vec<Work>,
+        patience: Patience,
+        cancel: Option<Arc<CallToken>>,
+    ) -> Result<OpenAccesses, AsperoError> {
+        let engine = self.engine(patience);
+        self.run(
+            async move {
+                let kept: Vec<_> = works.iter().map(Work::to_record).collect();
+                let report = engine.open_access(&kept.iter().collect::<Vec<_>>()).await;
+                let results = works
+                    .into_iter()
+                    .zip(&report.works)
+                    .map(|(mut work, found)| {
+                        work.fill_open_access(found);
+                        OpenAccessLookup {
+                            work,
+                            errors: found.errors.iter().map(Failure::from).collect(),
+                        }
+                    })
+                    .collect();
+                OpenAccesses {
                     results,
                     usage: records::usage(&report.usage),
                 }
@@ -181,7 +221,15 @@ mod tests {
                     body: "{}".into(),
                 };
                 let at = jiff::Timestamp::UNIX_EPOCH;
-                let ids = vec![id.clone()];
+                let mut ids = vec![id.clone()];
+                if self.id == "europepmc" {
+                    ids.push("PMC1234567".parse().unwrap());
+                    let mut oa = aspero_core::OpenAccess::default();
+                    oa.is_oa = true;
+                    oa.url = Some("https://europepmc.org/articles/PMC1234567".into());
+                    oa.source = Some("europepmc".into());
+                    work.open_access = Some(oa);
+                }
                 aspero_core::Lookup {
                     id: id.clone(),
                     record: Some(SourceRecord::new(
@@ -260,6 +308,35 @@ mod tests {
             let again = again.unwrap().results.remove(0).work;
             assert_eq!(format!("{again:?}"), format!("{work:?}"));
         }
+    }
+
+    /// Works in hand come back with what was found, in their JSON too, and
+    /// otherwise as they were.
+    #[test]
+    fn open_access_is_filled_in_with_its_source() {
+        let aspero = aspero(None, false);
+        let mut lean = look_up(&aspero, false).work.unwrap();
+        lean.title = Some("As the app has it".into());
+        let asked = block_on(aspero.open_access(vec![lean.clone()], Patience::Batch, None));
+        let asked = asked.unwrap().results.remove(0);
+        assert!(asked.errors.is_empty());
+        let work = asked.work;
+        assert_eq!(work.title, lean.title);
+        assert_eq!(work.source, "openalex");
+        assert_eq!(work.ids, ["doi:10.5664/jcsm.11324", "pmcid:PMC1234567"]);
+        let oa = work.open_access.as_ref().unwrap();
+        assert!(oa.is_oa);
+        assert_eq!(oa.source.as_deref(), Some("europepmc"));
+        let back = records::work_from_json(work.json.clone()).unwrap();
+        assert_eq!(back.ids, work.ids);
+        assert_eq!(
+            format!("{:?}", back.open_access),
+            format!("{:?}", work.open_access)
+        );
+        // Asked again, it's as it was.
+        let again = block_on(aspero.open_access(vec![work.clone()], Patience::Batch, None));
+        let again = again.unwrap().results.remove(0).work;
+        assert_eq!(format!("{again:?}"), format!("{work:?}"));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use aspero_core::csl::{null_default, plain_text};
+use aspero_core::site::{doi_prefixes, has_prefix, site_of};
 use aspero_core::{
     ArxivId, AuthorId, Doi, FieldSet, HostType, Notice, NoticeKind, OpenAccess, OpenAccessCopy,
     OpenAlexId, PartialDate, Person, Pmcid, Pmid, Raw, SourceRecord, StudyKind, Work, WorkId,
@@ -297,7 +298,7 @@ impl WireWork {
     /// A location chosen so has its own status: `green` in a repository,
     /// else unknown. With no such location, the work isn't known to be
     /// free. Then every free location that isn't another version's, that
-    /// one first.
+    /// one first, the publisher's under one name ([`Publisher`]).
     fn open_access(&self) -> Option<OpenAccess> {
         let oa = self.open_access.as_ref()?;
         let ids = self.ids();
@@ -331,27 +332,162 @@ impl WireWork {
         out.source = Some("openalex".into());
         if oa.is_oa {
             let free = self.locations.iter().filter(|l| l.is_oa);
-            let copies = best.into_iter().chain(free).filter(|l| !theirs(l));
-            out.add_copies(copies.map(WireLocation::copy));
+            let free = best.into_iter().chain(free).filter(|l| !theirs(l));
+            let journal = |l: &&WireLocation| l.host_type() == Some(HostType::Publisher);
+            let own = self.locations.iter().filter(|l| !theirs(l)).filter(journal);
+            let copies = Publisher::of(own.collect(), &ids).copies(free);
+            // What an index's entry added to the best copy.
+            if let Some(first) = copies.first().filter(|_| best.is_some()) {
+                out.pdf_url = out.pdf_url.or_else(|| first.pdf_url.clone());
+                out.license = out.license.or_else(|| first.license.clone());
+                out.version.clone_from(&first.version);
+            }
+            out.add_copies(copies);
         }
         Some(out.without_other_versions(&ids))
     }
 }
 
+/// A work's publisher, by OpenAlex's locations of it: its journal's,
+/// conference's or book's. Some of the repositories OpenAlex lists are
+/// indexes (`RePEc`, LA Referencia, at times a university's archive), whose
+/// entry is only a link to the publisher's site: the publisher's copy, not
+/// another (#336).
+struct Publisher<'a> {
+    locations: Vec<&'a WireLocation>,
+    /// The sites its locations are on, but for DOI links and the archives
+    /// OpenAlex now and then gives a journal's location at.
+    sites: Vec<String>,
+    doi: Option<&'a Doi>,
+}
+
+/// Addresses that lead elsewhere, so are no one's site.
+const RESOLVERS: &[&str] = &["doi.org", "dx.doi.org", "hdl.handle.net"];
+
+/// Archives, never a publisher's site.
+const ARCHIVES: &[&str] = &[
+    "arxiv.org",
+    "europepmc.org",
+    "ncbi.nlm.nih.gov",
+    "pmc.ncbi.nlm.nih.gov",
+];
+
+impl<'a> Publisher<'a> {
+    fn of(locations: Vec<&'a WireLocation>, ids: &'a [WorkId]) -> Self {
+        let sites = locations
+            .iter()
+            .flat_map(|l| [&l.landing_page_url, &l.pdf_url])
+            .flatten()
+            .filter_map(|u| site_of(u))
+            .filter(|s| !RESOLVERS.contains(&s.as_str()) && !ARCHIVES.contains(&s.as_str()))
+            .collect();
+        let doi = ids.iter().find_map(|id| match id {
+            WorkId::Doi(doi) => Some(doi),
+            _ => None,
+        });
+        Publisher {
+            locations,
+            sites,
+            doi,
+        }
+    }
+
+    /// Whether `url` is the work's own DOI link.
+    fn is_doi_link(&self, url: &str) -> bool {
+        let resolver = site_of(url).is_some_and(|s| s == "doi.org" || s == "dx.doi.org");
+        resolver && matches!(url.parse(), Ok(WorkId::Doi(d)) if Some(&d) == self.doi)
+    }
+
+    /// Whether `url` is on the publisher's site: one its locations are on,
+    /// or one known to be of the publisher the work's DOI is.
+    fn is_at(&self, url: &str) -> bool {
+        site_of(url).is_some_and(|site| self.sites.contains(&site))
+            || self
+                .doi
+                .is_some_and(|doi| has_prefix(doi, doi_prefixes(url)))
+    }
+
+    /// The free locations as copies, in order. A repository's entry whose
+    /// every link is the publisher's is the publisher's copy, and fills
+    /// what the publisher's own entry lacks (its PDF). One whose page is
+    /// only the DOI's link, but whose PDF is its own, is that PDF.
+    fn copies(&self, free: impl Iterator<Item = &'a WireLocation>) -> Vec<OpenAccessCopy> {
+        let mut out: Vec<OpenAccessCopy> = Vec::new();
+        // Where the publisher's copy is, and whether only an index told it.
+        let mut known: Option<(usize, bool)> = None;
+        for location in free {
+            let mut copy = location.copy();
+            let named = self
+                .locations
+                .first()
+                .filter(|_| copy.host_type == Some(HostType::Repository));
+            let Some(named) = named else {
+                match known {
+                    Some((at, true)) if copy.host_type == Some(HostType::Publisher) => {
+                        let told = std::mem::replace(&mut out[at], copy);
+                        fill(&mut out[at], told);
+                        known = Some((at, false));
+                    }
+                    _ => {
+                        if copy.host_type == Some(HostType::Publisher) && known.is_none() {
+                            known = Some((out.len(), false));
+                        }
+                        out.push(copy);
+                    }
+                }
+                continue;
+            };
+            let links = [&copy.url, &copy.pdf_url];
+            let publishers = links
+                .into_iter()
+                .flatten()
+                .all(|u| self.is_at(u) || self.is_doi_link(u));
+            if publishers {
+                let told = named.copy();
+                copy.host = told.host;
+                copy.host_type = told.host_type;
+                copy.version = told.version;
+                if let Some((at, _)) = known {
+                    fill(&mut out[at], copy);
+                } else {
+                    known = Some((out.len(), true));
+                    out.push(copy);
+                }
+            } else {
+                if copy.pdf_url.is_some() && copy.url.as_ref().is_some_and(|u| self.is_doi_link(u))
+                {
+                    copy.url = None;
+                }
+                out.push(copy);
+            }
+        }
+        out
+    }
+}
+
+/// Gives `copy` what only `other`, of the same copy, says.
+fn fill(copy: &mut OpenAccessCopy, other: OpenAccessCopy) {
+    copy.url = copy.url.take().or(other.url);
+    copy.pdf_url = copy.pdf_url.take().or(other.pdf_url);
+    copy.license = copy.license.take().or(other.license);
+    copy.version = copy.version.take().or(other.version);
+}
+
 impl WireLocation {
+    fn host_type(&self) -> Option<HostType> {
+        match self.source.as_ref()?.source_type.as_deref()? {
+            "repository" => Some(HostType::Repository),
+            "journal" | "conference" | "book series" | "ebook platform" => {
+                Some(HostType::Publisher)
+            }
+            _ => None,
+        }
+    }
+
     fn copy(&self) -> OpenAccessCopy {
         let mut out = OpenAccessCopy::default();
         out.host = self.source.as_ref().and_then(|s| s.display_name.clone());
-        out.host_type = self
-            .source
-            .as_ref()
-            .and_then(|s| match s.source_type.as_deref()? {
-                "repository" => Some(HostType::Repository),
-                "journal" | "conference" | "book series" | "ebook platform" => {
-                    Some(HostType::Publisher)
-                }
-                _ => None,
-            });
+        out.host_type = self.host_type();
         out.url.clone_from(&self.landing_page_url);
         out.pdf_url.clone_from(&self.pdf_url);
         out.license.clone_from(&self.license);
@@ -712,6 +848,88 @@ mod tests {
         assert!(!oa.is_oa);
         assert_eq!((oa.url, oa.pdf_url, oa.status), (None, None, None));
         assert!(oa.copies.is_empty());
+    }
+
+    /// A journal's article (10.1371/journal.pmed.0020124) with these
+    /// locations, all free, the first the best.
+    fn plos(locations: &serde_json::Value) -> OpenAccess {
+        let wire: WireWork = serde_json::from_value(serde_json::json!({
+            "doi": "https://doi.org/10.1371/journal.pmed.0020124",
+            "open_access": {"is_oa": true, "oa_status": "gold"},
+            "best_oa_location": locations[0],
+            "locations": locations,
+        }))
+        .unwrap();
+        wire.work().open_access.unwrap()
+    }
+
+    const PLOS_DOI: &str = "https://doi.org/10.1371/journal.pmed.0020124";
+    const PLOS_PAGE: &str =
+        "https://journals.plos.org/plosmedicine/article?id=10.1371/journal.pmed.0020124";
+    const PLOS_PDF: &str = "https://journals.plos.org/plosmedicine/article/file?id=10.1371/journal.pmed.0020124&type=printable";
+
+    /// An index's entry is only links to the publisher's site (#336).
+    #[test]
+    fn an_indexes_links_to_the_publisher_are_the_publishers_copy() {
+        let journal = serde_json::json!({"is_oa": true, "landing_page_url": PLOS_DOI,
+            "license": "cc-by", "version": "publishedVersion",
+            "source": {"display_name": "PLoS Medicine", "type": "journal"}});
+        let repec = serde_json::json!({"is_oa": true, "landing_page_url": PLOS_PAGE,
+            "pdf_url": PLOS_PDF, "version": "submittedVersion",
+            "source": {"display_name": "RePEc", "type": "repository"}});
+        let archive = serde_json::json!({"is_oa": true, "landing_page_url": PLOS_DOI,
+            "pdf_url": "https://olympias.lib.uoi.gr/1.pdf", "version": "submittedVersion",
+            "source": {"display_name": "University of Ioannina", "type": "repository"}});
+
+        for order in [[&journal, &repec, &archive], [&repec, &archive, &journal]] {
+            let oa = plos(&serde_json::json!(order));
+            let [publisher, other] = oa.copies.as_slice() else {
+                panic!("{:?}", oa.copies)
+            };
+            assert_eq!(publisher.host.as_deref(), Some("PLoS Medicine"));
+            assert_eq!(publisher.host_type, Some(HostType::Publisher));
+            assert_eq!(publisher.version.as_deref(), Some("publishedVersion"));
+            assert_eq!(publisher.license.as_deref(), Some("cc-by"));
+            assert_eq!(publisher.pdf_url.as_deref(), Some(PLOS_PDF));
+            // The best copy has the PDF too.
+            assert_eq!(oa.pdf_url.as_deref(), Some(PLOS_PDF));
+            assert_eq!(oa.version.as_deref(), Some("publishedVersion"));
+            assert_eq!(oa.free_copy(), aspero_core::FreeCopyKind::Pdf);
+            // The archive's own PDF, though its page is the DOI's.
+            assert_eq!(other.host.as_deref(), Some("University of Ioannina"));
+            assert_eq!(other.url, None);
+        }
+    }
+
+    /// A copy elsewhere stays the repository's: another site of the same
+    /// university, a work with no publisher, an archive OpenAlex took for
+    /// the journal's site.
+    #[test]
+    fn a_repositorys_own_copy_stays_its_own() {
+        let at = |url: &str, name: &str, kind: &str| {
+            serde_json::json!({"is_oa": true, "landing_page_url": url,
+                "source": {"display_name": name, "type": kind}})
+        };
+        for (journal, repository) in [
+            (
+                "https://journal.city.ac.uk/1",
+                "https://eprints.city.ac.uk/1",
+            ),
+            (
+                "https://europepmc.org/articles/PMC1",
+                "https://europepmc.org/articles/PMC12",
+            ),
+        ] {
+            let oa = plos(&serde_json::json!([
+                at(journal, "A Journal", "journal"),
+                at(repository, "An Archive", "repository"),
+            ]));
+            assert_eq!(oa.copies.len(), 2, "{:?}", oa.copies);
+            assert_eq!(oa.copies[1].host.as_deref(), Some("An Archive"));
+        }
+        let oa = plos(&serde_json::json!([at(PLOS_DOI, "Zenodo", "repository")]));
+        assert_eq!(oa.copies[0].host.as_deref(), Some("Zenodo"));
+        assert_eq!(oa.copies[0].host_type, Some(HostType::Repository));
     }
 
     /// An article whose primary location is a repository holding a copy.

@@ -33,7 +33,7 @@ done
 echo "CI for $(echo "$sha" | cut -c1-7): ${run:-none}"
 now=$(gh pr view "$pr" -R "$repo" --json headRefOid -q .headRefOid)
 if [ "$run" = "completed success" ] && [ "$now" = "$sha" ]; then
-  gh pr merge "$pr" --merge -R "$repo" --match-head-commit "$sha" && echo MERGED
+  gh pr merge "$pr" --merge --author-email "$(git config user.email)" -R "$repo" --match-head-commit "$sha" && echo MERGED
 else
   echo "NOT MERGING"
   exit 1

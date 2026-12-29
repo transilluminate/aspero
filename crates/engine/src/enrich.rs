@@ -3,13 +3,26 @@
 //! access is `open_access.rs`'s.
 
 use aspero_core::{Error, FieldSet, IdKind, Notice, ProviderId, SourceRecord, Usage, WorkId};
+use futures::stream::{self, StreamExt as _};
 
+use crate::inflight::Answer;
+use crate::limit::Limit;
 use crate::open_access::take_place;
-use crate::{Attempt, Engine, Entry, LookupReport, LookupResult, cited, registry, resolve};
+use crate::{
+    Attempt, Engine, Entry, LookupReport, LookupResult, Outcome, Served, add_usage, cited,
+    registry, resolve,
+};
 
 /// At most this many works are asked of the registry one by one, for
 /// their notices, rather than in one list.
 const SINGLY: usize = 10;
+
+/// How many of those are asked at once: a slow one holds up no other, and
+/// claims still being checked get their turn at the registry.
+const AT_ONCE: usize = 3;
+
+/// What asking cost, by provider.
+type Spent = Vec<(ProviderId, Usage)>;
 
 impl Engine {
     /// Adds editorial notices, in both directions, to records that another
@@ -25,35 +38,58 @@ impl Engine {
     /// PMC's. Europe PMC's PMID, PMCID and open access are taken where the
     /// record has none. Batched and cached, like lookups.
     pub async fn add_notices(&self, report: &mut LookupReport) {
-        self.add_notices_besides(report, &[]).await;
+        self.add_notices_besides(report, &[], &Limit::default())
+            .await;
     }
 
     /// As [`add_notices`](Self::add_notices), not asking the registry
     /// about the results `registry_said` marks: its notices are in them
-    /// already (it found the work too).
+    /// already (it found the work too). At the `limit`, each work has what
+    /// arrived, and names as timed out the sources still out for it (#342).
     pub(crate) async fn add_notices_besides(
         &self,
         report: &mut LookupReport,
         registry_said: &[bool],
+        limit: &Limit,
     ) {
-        if let Some(entry) = self.registry() {
+        // The registry and the index at once: neither waits for the other.
+        let registry = async {
+            let entry = self.registry()?;
             let works: Vec<(usize, &SourceRecord)> = found_records(&report.results, |_| true)
                 .filter(|(i, _)| !registry_said.get(*i).copied().unwrap_or(false))
                 .collect();
             // A few works one by one: the registry's single works are
             // quicker than a list, and don't take the searches' (Crossref).
-            let asked = if works.len() <= SINGLY {
-                let mut asked = Asked::default();
-                for work in works {
-                    let one = self.ask_about(entry, [work], &mut report.usage).await;
-                    asked.found.extend(one.found);
-                    asked.failed.extend(one.failed);
-                    asked.unrenewed.extend(one.unrenewed);
-                }
-                asked
+            let size = if works.len() <= SINGLY {
+                1
             } else {
-                self.ask_about(entry, works, &mut report.usage).await
+                works.len()
             };
+            let asks: Vec<_> = works
+                .chunks(size)
+                .map(|works| self.ask_within(entry, works, limit))
+                .collect();
+            Some(
+                stream::iter(asks)
+                    .buffered(AT_ONCE)
+                    .collect::<Vec<_>>()
+                    .await,
+            )
+        };
+        let lists = |e: &&Entry| {
+            e.provider.capabilities().corrections && !e.provider.capabilities().notices
+        };
+        let indexes: Vec<_> = self
+            .entries
+            .iter()
+            .filter(lists)
+            .map(|entry| self.ask_index(entry, &report.results, limit))
+            .collect();
+        let asks = futures::future::join(registry, futures::future::join_all(indexes));
+        let (registry, indexes) = Box::pin(asks).await;
+
+        for (asked, usage) in registry.into_iter().flatten() {
+            add_all(&mut report.usage, usage);
             asked.note_on(&mut report.results);
             for (i, found) in asked.found {
                 if let Some(record) = report.results[i].record.as_mut() {
@@ -63,41 +99,14 @@ impl Engine {
                 }
             }
         }
-        // PubMed's corrections, which the registry may lack, from the
-        // index that lists them (Europe PMC), asked by PMID, else PMCID,
-        // else DOI: a notice's own record says what it corrects, though
-        // the record found names no PMID.
-        let lists = |e: &&Entry| {
-            e.provider.capabilities().corrections && !e.provider.capabilities().notices
-        };
         let mut cited = Vec::new();
-        for entry in self.entries.iter().filter(lists) {
-            let provider = entry.provider.id();
-            let kinds = &entry.provider.capabilities().lookup_kinds;
-            let indexed = |r: &SourceRecord| {
-                let of = |kind| r.ids.iter().find(|id| id.kind() == kind);
-                let doi = || of(IdKind::Doi).filter(|_| kinds.contains(&IdKind::Doi));
-                of(IdKind::Pmid)
-                    .or_else(|| of(IdKind::Pmcid))
-                    .or_else(doi)
-                    .cloned()
-            };
+        for (provider, answers, usage) in indexes {
+            add_all(&mut report.usage, usage);
             // Its own records name their notices already.
             for (i, record) in found_records(&report.results, |r| r.source == provider) {
                 cited.extend(cited::cited_in(i, record));
             }
-            let wanted: Vec<(usize, WorkId)> =
-                found_records(&report.results, |r| r.source != provider)
-                    .filter_map(|(i, r)| Some((i, indexed(r)?)))
-                    .collect();
-            if wanted.is_empty() {
-                continue;
-            }
-            let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
-            let answers = self
-                .answers_at(entry, &ids, FieldSet::ALL, &mut report.usage)
-                .await;
-            for ((i, asked), answer) in wanted.into_iter().zip(answers) {
+            for (i, asked, answer) in answers {
                 report.results[i].note_failed(&answer.attempt);
                 if let Some(error) = self.unrenewed(&answer) {
                     report.results[i].note(&provider, &error);
@@ -120,21 +129,76 @@ impl Engine {
                 self.take_notices(record, found);
             }
         }
-        self.date_notices(report).await;
-        self.resolve_cited(report, cited).await;
+        self.date_notices(report, limit).await;
+        self.resolve_cited(report, cited, limit).await;
     }
 
-    /// The sources [`add_notices`](Self::add_notices) asks: the DOI's
-    /// registry, and the indexes that list corrections.
-    pub(crate) fn notice_sources(&self) -> Vec<ProviderId> {
-        let registry = self.registry().map(|e| e.provider.id());
-        let lists = self.entries.iter().filter(|e| {
-            e.provider.capabilities().corrections && !e.provider.capabilities().notices
-        });
-        registry
+    /// PubMed's corrections, which the registry may lack, from an index
+    /// that lists them (Europe PMC), asked by PMID, else PMCID, else DOI: a
+    /// notice's own record says what it corrects, though the record found
+    /// names no PMID. Per work asked about, what it was asked by and the
+    /// answer.
+    async fn ask_index(
+        &self,
+        entry: &Entry,
+        results: &[LookupResult],
+        limit: &Limit,
+    ) -> (ProviderId, Vec<(usize, WorkId, Answer)>, Spent) {
+        let provider = entry.provider.id();
+        let kinds = &entry.provider.capabilities().lookup_kinds;
+        let indexed = |r: &SourceRecord| {
+            let of = |kind| r.ids.iter().find(|id| id.kind() == kind);
+            let doi = || of(IdKind::Doi).filter(|_| kinds.contains(&IdKind::Doi));
+            of(IdKind::Pmid)
+                .or_else(|| of(IdKind::Pmcid))
+                .or_else(doi)
+                .cloned()
+        };
+        let wanted: Vec<(usize, WorkId)> = found_records(results, |r| r.source != provider)
+            .filter_map(|(i, r)| Some((i, indexed(r)?)))
+            .collect();
+        if wanted.is_empty() {
+            return (provider, Vec::new(), Vec::new());
+        }
+        let ids: Vec<WorkId> = wanted.iter().map(|(_, id)| id.clone()).collect();
+        let mut usage = Vec::new();
+        let answers = limit
+            .within(self.answers_at(entry, &ids, FieldSet::ALL, &mut usage))
+            .await
+            .unwrap_or_else(|| {
+                let late = || Answer::new(timed_out(&provider), None);
+                ids.iter().map(|_| late()).collect()
+            });
+        let answers = wanted
             .into_iter()
-            .chain(lists.map(|e| e.provider.id()))
-            .collect()
+            .zip(answers)
+            .map(|((i, id), answer)| (i, id, answer))
+            .collect();
+        (provider, answers, usage)
+    }
+
+    /// [`ask_about`](Self::ask_about) `works`, all timed out at the `limit`.
+    async fn ask_within(
+        &self,
+        entry: &Entry,
+        works: &[(usize, &SourceRecord)],
+        limit: &Limit,
+    ) -> (Asked, Spent) {
+        let mut usage = Vec::new();
+        let ask = self.ask_about(entry, works.iter().copied(), &mut usage);
+        let asked = limit.within(ask).await.unwrap_or_else(|| {
+            let provider = entry.provider.id();
+            let kinds = &entry.provider.capabilities().lookup_kinds;
+            let mut late = Asked::default();
+            for (i, record) in works {
+                let askable = record.ids.iter().any(|id| kinds.contains(&id.kind()));
+                if record.source != provider && askable {
+                    late.failed.push((*i, timed_out(&provider)));
+                }
+            }
+            late
+        });
+        (asked, usage)
     }
 
     /// Merges into `record` the notices `found` (another provider's record
@@ -239,6 +303,21 @@ impl Asked {
                 result.note(provider, error);
             }
         }
+    }
+}
+
+/// The attempt at a work still out at a limit.
+pub(crate) fn timed_out(provider: &ProviderId) -> Attempt {
+    Attempt {
+        provider: provider.clone(),
+        outcome: Outcome::Failed(Error::Timeout),
+        served: Served::Live,
+    }
+}
+
+fn add_all(usage: &mut Spent, spent: Spent) {
+    for (provider, u) in spent {
+        add_usage(usage, &provider, u);
     }
 }
 

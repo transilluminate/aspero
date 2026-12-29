@@ -29,6 +29,8 @@ pub struct Scripted {
     pub lookup_cost: Option<f64>,
     /// How long each lookup takes.
     pub lookup_delay: std::time::Duration,
+    /// A lookup of this one is ten minutes slower.
+    pub slow_about: Option<WorkId>,
     /// Every lookup fails (the service is down).
     pub down: bool,
     /// Every search fails.
@@ -50,6 +52,7 @@ impl Scripted {
             search_delay: std::time::Duration::ZERO,
             lookup_cost: None,
             lookup_delay: std::time::Duration::ZERO,
+            slow_about: None,
             down: false,
             searches_down: false,
         }
@@ -145,6 +148,9 @@ impl Provider for Scripted {
 
     async fn lookup(&self, ids: &[WorkId], _: FieldSet) -> Result<Response<Vec<Lookup>>> {
         tokio::time::sleep(self.lookup_delay).await;
+        if self.slow_about.as_ref().is_some_and(|id| ids.contains(id)) {
+            tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        }
         if self.down {
             return Err(aspero_core::Error::Server {
                 status: 503,

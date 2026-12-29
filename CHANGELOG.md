@@ -3,6 +3,17 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.58.1
+
+Fixed:
+
+- Checking several claims, one slow request for a best match's notices lost
+  those of up to ten claims at the 10 s limit, corrections and retractions
+  that had arrived among them. Each claim now keeps what arrived, and its
+  `errors` name only the sources still out for it (#342).
+- Those requests take less time: Crossref and Europe PMC are asked at once,
+  and Crossref about three works at a time rather than one.
+
 ## 0.58.0
 
 Added:

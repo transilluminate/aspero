@@ -53,6 +53,7 @@ impl DoiOrg {
         let mut capabilities = Capabilities::default();
         capabilities.lookup_kinds = vec![IdKind::Doi, IdKind::Arxiv];
         capabilities.max_batch = 1;
+        capabilities.registers_dois = true;
         // Every registered DOI resolves here, whatever its agency, and
         // every arXiv paper has one.
         capabilities.final_misses = vec![IdKind::Doi, IdKind::Arxiv];

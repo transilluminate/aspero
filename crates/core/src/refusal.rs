@@ -43,6 +43,10 @@ pub enum RefusalReason {
     RequireTwo(QueryPart),
     /// Search for phrases.
     Phrases,
+    /// Search for truncated words (`ventilat*`): in this field at all or,
+    /// if `in_phrase`, where the word is part of a phrase (it may take one
+    /// that isn't).
+    Truncation { field: TermField, in_phrase: bool },
     /// Find works by this kind of identifier. It takes others.
     IdentifierKind(IdKind),
     /// Find works by the date it added them.

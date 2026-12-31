@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use aspero_core::truncation::{truncates, wildcard_inside};
 use aspero_core::{
     Error, FieldSet, Filter, FilterValue, IdKind, Page, Provider, ProviderId, QueryNode, Refusal,
     RefusalReason, Response, SearchMode, SearchQuery, Sort, TermField, Usage, WorkId, YearRange,
@@ -149,7 +150,23 @@ impl Engine {
     /// can't apply, fails with [`Error::UnsupportedQuery`], as
     /// [`search_supports`](Self::search_supports) tells. Without a source,
     /// when none can, the first's reason fails, "and no other source can".
+    ///
+    /// Keywords, or a title, author or container, holding a truncated word
+    /// (`ventilat*`, see [`aspero_core::truncation`]) are searched as the
+    /// tree of the same words, so it's obeyed or refused as there.
     pub async fn search(
+        &self,
+        source: Option<&str>,
+        query: &SearchQuery,
+    ) -> Result<SearchReport, EngineError> {
+        let truncated = truncated_as_tree(query);
+        let query = truncated.as_ref().unwrap_or(query);
+        self.search_literally(source, query).await
+    }
+
+    /// [`search`](Self::search) for words read from a record or a citation,
+    /// where a `*` is a footnote's mark, never a truncated word.
+    pub(crate) async fn search_literally(
         &self,
         source: Option<&str>,
         query: &SearchQuery,
@@ -693,6 +710,46 @@ pub(crate) fn cap_years(tree: QueryNode, year: i16) -> QueryNode {
         1 => all.pop().expect("one node"),
         _ => QueryNode::All(all),
     }
+}
+
+/// `query` as a tree, if its keywords or fields hold a truncated word (or a
+/// wildcard inside one, for the tree's check to refuse): text sent as text
+/// has its `*` escaped. Keywords in quotes become phrases.
+fn truncated_as_tree(query: &SearchQuery) -> Option<SearchQuery> {
+    if query.tree.is_some() || query.mode != SearchMode::Keywords || query.place.is_some() {
+        return None;
+    }
+    let fields = [
+        (TermField::Title, &query.title),
+        (TermField::Author, &query.author),
+        (TermField::Container, &query.container),
+    ];
+    let fields = fields
+        .into_iter()
+        .filter_map(|(field, value)| Some((field, value.as_deref()?)));
+    let special = |text: &str| truncates(text) || wildcard_inside(text).is_some();
+    if !special(&query.text) && !fields.clone().any(|(_, value)| special(value)) {
+        return None;
+    }
+    let quoted = query.text.matches('"').count();
+    let mut nodes = Vec::new();
+    if quoted > 0 && quoted.is_multiple_of(2) {
+        for (i, part) in query.text.split('"').enumerate() {
+            nodes.push(if i % 2 == 1 {
+                QueryNode::phrase(TermField::Keywords, part)
+            } else {
+                QueryNode::term(TermField::Keywords, part)
+            });
+        }
+    } else {
+        nodes.push(QueryNode::term(TermField::Keywords, query.text.as_str()));
+    }
+    nodes.extend(fields.map(|(field, value)| QueryNode::term(field, value)));
+    let mut out = query.clone();
+    out.tree = Some(QueryNode::All(nodes));
+    out.text.clear();
+    (out.title, out.author, out.container) = (None, None, None);
+    Some(out)
 }
 
 #[cfg(test)]

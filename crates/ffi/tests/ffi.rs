@@ -1599,6 +1599,11 @@ fn a_refusal_says_why_as_a_case() {
     let french = SearchNode::Filter {
         filter: SearchFilterValue::Language { code: "fr".into() },
     };
+    let truncated_phrase = SearchNode::Term {
+        field: SearchField::Title,
+        value: "mechanical ventilat*".into(),
+        phrase: true,
+    };
     for (source, query, reason) in [
         (
             "openalex",
@@ -1636,6 +1641,22 @@ fn a_refusal_says_why_as_a_case() {
             },
         ),
         ("crossref", phrase, SearchRefusalReason::Phrases),
+        (
+            "openlibrary",
+            term(SearchField::Title, "ventilat*"),
+            SearchRefusalReason::Truncation {
+                field: SearchField::Title,
+                in_phrase: false,
+            },
+        ),
+        (
+            "europepmc",
+            truncated_phrase,
+            SearchRefusalReason::Truncation {
+                field: SearchField::Title,
+                in_phrase: true,
+            },
+        ),
         (
             "openlibrary",
             term(SearchField::Identifier, "10.1038/nature14539"),

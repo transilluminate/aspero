@@ -117,9 +117,20 @@ aspero search sepsis --since 2026-11-01                  # only works added sinc
 aspero search --query '{"all": [{"cites": "10.1038/nature14539"}, {"title": "survey"}, {"not_retracted": true}]}'
 aspero search --query '{"all": [{"id": "10.1038/nature14539"}, {"not_retracted": true}]}'
 
+# A truncated word: ventilation, ventilator, ventilated, …
+aspero search '"sedation interruption" ventilat*'
+aspero search --query '{"any": [{"title": "ventilat*"}, {"title": "iron lung", "phrase": true}]}'
+
 # Only reviews, or only trials
 aspero search --query '{"all": [{"title": "melasma"}, {"study_kind": "randomised_trial"}]}'
 ```
+
+A `*` ending a word of three letters or more truncates it, outside phrases,
+at OpenAlex (not in a journal's name), Europe PMC and DataCite. Open Library
+and Crossref can't, and say so rather than search for the stem. There is no
+wildcard inside a word: for `wom?n`, give `woman` and `women` in an `any`.
+OpenAlex finds a word's plurals and other endings by itself, but not for the
+other words of an `any` that holds a truncated one.
 
 `study_kind` is `review`, `systematic_review`, `meta_analysis`, `trial` or
 `randomised_trial`; a review of any kind is found by `review`, and a trial

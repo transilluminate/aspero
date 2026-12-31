@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::id::{IdKind, WorkId};
-use crate::query::{BooleanSupport, QueryNode, Relation};
+use crate::query::{BooleanSupport, QueryNode, Relation, TermField};
 use crate::record::{FieldSet, SourceRecord};
 use crate::refusal::{Refusal, RefusalReason};
 use crate::work::WorkType;
@@ -133,6 +133,11 @@ pub struct Capabilities {
     pub search_none: BooleanSupport,
     /// Whether a query tree's groups can hold groups.
     pub search_nesting: bool,
+    /// Fields of a query tree whose terms may hold truncated words
+    /// (`ventilat*`, see [`crate::truncation`]), outside phrases. In any
+    /// other, [`check_supported`](crate::query::check_supported) refuses
+    /// one.
+    pub search_truncation: Vec<TermField>,
     /// Relations a query tree can search by.
     pub relations: Vec<Relation>,
     /// Identifier kinds whose "not found" here is final: no other provider

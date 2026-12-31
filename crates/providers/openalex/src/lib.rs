@@ -28,7 +28,7 @@ use aspero_core::{
     BooleanSupport, Capabilities, Cursor, Doi, Error, FieldSet, Filter, Hit, HttpClient,
     HttpRequest, HttpResponse, IdKind, Lookup, OpenAlexId, Page, PageReq, Provider, ProviderId,
     QueryNode, Raw, Refusal, RefusalReason, Relation, ResiliencePolicy, Response, Result,
-    SearchMode, SearchQuery, Sort, SourceRecord, Usage, WorkId, WorkType,
+    SearchMode, SearchQuery, Sort, SourceRecord, TermField, Usage, WorkId, WorkType,
 };
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
@@ -102,6 +102,7 @@ impl OpenAlex {
         capabilities.search_any = BooleanSupport::WithinField;
         capabilities.search_none = BooleanSupport::Anywhere;
         capabilities.search_nesting = true;
+        capabilities.search_truncation = TRUNCATES.to_vec();
         capabilities.relations = vec![Relation::Cites, Relation::CitedBy];
         // `/rate-limit` answers only with a key.
         capabilities.budget_status = config.api_key.is_some();
@@ -291,6 +292,14 @@ fn type_filter(t: &WorkType) -> Result<String> {
     let openalex = tree::work_type(t).map_err(|r| Error::BadRequest(r.message))?;
     Ok(format!("type:{openalex}"))
 }
+
+/// The fields it can search for truncated words (see `tree`).
+pub(crate) const TRUNCATES: &[TermField] = &[
+    TermField::Keywords,
+    TermField::Title,
+    TermField::Author,
+    TermField::Abstract,
+];
 
 /// A filter value with the commas and pipes that would split it removed.
 fn filter_value(s: &str) -> String {

@@ -42,6 +42,10 @@ pub enum SearchRefusalReason {
     RequireTwo { part: SearchPart },
     /// Search for phrases.
     Phrases,
+    /// Search for truncated words (`ventilat*`): in this field at all or,
+    /// with `inPhrase`, where the word is part of a phrase (it may take one
+    /// that isn't).
+    Truncation { field: SearchField, in_phrase: bool },
     /// Find works by this kind of identifier, named by its prefix (`doi`,
     /// `arxiv`, `pmid`, `pmcid`, `openalex`, `isbn`, …). It takes others.
     IdentifierKind { kind: String },
@@ -107,6 +111,10 @@ impl SearchRefusalReason {
                 part: SearchPart::from_core(p)?,
             },
             RefusalReason::Phrases => SearchRefusalReason::Phrases,
+            RefusalReason::Truncation { field, in_phrase } => SearchRefusalReason::Truncation {
+                field: SearchField::from_core(field.filter())?,
+                in_phrase,
+            },
             RefusalReason::IdentifierKind(kind) => SearchRefusalReason::IdentifierKind {
                 kind: kind.prefix().to_owned(),
             },

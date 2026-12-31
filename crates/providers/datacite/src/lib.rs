@@ -96,6 +96,14 @@ impl Datacite {
         capabilities.search_any = BooleanSupport::Anywhere;
         capabilities.search_none = BooleanSupport::Anywhere;
         capabilities.search_nesting = true;
+        // `*` ends a word, though not in a phrase, where it finds nothing
+        // (checked live 2026-12-31).
+        capabilities.search_truncation = vec![
+            TermField::Keywords,
+            TermField::Title,
+            TermField::Author,
+            TermField::Abstract,
+        ];
         Datacite {
             config,
             http,

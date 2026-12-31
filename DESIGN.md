@@ -205,6 +205,9 @@ ids (`CallId`), cache hits and each request's op and attempt in
   in a query tree or `since` is ignored. `search_supports` is the same
   decision, offline (`crates/engine/src/search.rs`). Query trees are
   checked in core and translated or refused by each provider's `express`.
+  A truncated word (`ventilat*`, `crates/core/src/truncation.rs`) is
+  obeyed or refused, never searched for as its stem; in a title or
+  citation being matched, a `*` is text.
 
 ## Identity and data model
 

@@ -412,6 +412,13 @@ identifier: OpenAlex only). A provider that can't say the tree fails and
 says why. study_kind is review, systematic_review, meta_analysis, trial or
 randomised_trial: Europe PMC has all five, OpenAlex review alone.
 
+A * ending a word of three letters or more, in keywords, --title, --author,
+--container or a tree's terms, truncates it: ventilat* finds ventilation,
+ventilator and the rest. OpenAlex, Europe PMC and DataCite can, though not
+inside a phrase (nor OpenAlex in a container); a provider that can't fails
+and says why. In an any with a truncated word, OpenAlex matches the other
+words only as written, not their plurals.
+
 --since keeps works the provider added on or after a day (Crossref: first
 deposited; DataCite: registered; Europe PMC: first indexed), however old,
 so a search run again finds what's new. Without --source, the first
@@ -434,7 +441,8 @@ Examples:
   aspero search --query '{\"all\": [{\"cites\": \"10.1038/nature14539\"}, {\"title\": \"survey\"}]}'
   aspero search --query '{\"all\": [{\"id\": \"10.1038/nature14539\"}, {\"not_retracted\": true}]}'
   aspero search --source europepmc --query '{\"all\": [{\"any\": [{\"id\": \"pmid:26017442\"}, {\"id\": \"PMC7254481\"}]}, {\"years\": 2015}]}'
-  aspero search sepsis --since 2026-11-01 --source europepmc")]
+  aspero search sepsis --since 2026-11-01 --source europepmc
+  aspero search '\"sedation interruption\" ventilat*'")]
     #[command(display_order = 4)]
     Search {
         /// Keywords; may be left out when --author, --title, --container or

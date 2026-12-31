@@ -16,6 +16,7 @@ use crate::http::escape_lucene;
 use crate::id::WorkId;
 use crate::provider::{Capabilities, Filter, YearRange};
 use crate::refusal::{Refusal, RefusalReason};
+use crate::truncation::{Piece, pieces, wildcard_inside};
 use crate::work::{StudyKind, WorkType};
 
 /// A search as a tree. Groups hold any number of nodes; leaves are terms
@@ -40,7 +41,9 @@ pub enum QueryNode {
 #[non_exhaustive]
 pub struct Term {
     pub field: TermField,
-    /// Searched as written: never parsed for quotes or operators.
+    /// Searched as written: never parsed for quotes or operators. A `*`
+    /// ending a word of three letters or more truncates it (`ventilat*`),
+    /// at the sources that can (see [`crate::truncation`]).
     pub value: String,
     /// The words together, in order; otherwise each anywhere in the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -273,6 +276,10 @@ impl QueryNode {
             QueryNode::None(nodes) => group(Group::None, nodes),
             QueryNode::Term(mut term) => {
                 term.value = term.value.trim().to_owned();
+                // One truncated word is no phrase, quoted or not.
+                if term.is_words() && matches!(pieces(&term.value).as_slice(), [Piece::Stem(_)]) {
+                    term.phrase = false;
+                }
                 (!term.value.is_empty()).then_some(QueryNode::Term(term))
             }
             QueryNode::Filter(FilterValue::Years(y)) if y.from.is_none() && y.to.is_none() => None,
@@ -319,8 +326,14 @@ impl QueryNode {
                     t.value
                 ))
             }
-            #[allow(clippy::match_same_arms)] // each kind of node in turn
-            QueryNode::Term(_) => Ok(()),
+            QueryNode::Term(t) => match wildcard_inside(&t.value) {
+                Some(word) => Err(format!(
+                    "the {} {word:?}: a wildcard works only as a * ending a word \
+                     (\"ventilat*\"); for one inside a word, give each spelling, in an any",
+                    t.field.name()
+                )),
+                None => Ok(()),
+            },
             QueryNode::Filter(FilterValue::Language(code)) => language(code)
                 .map(|_| ())
                 .ok_or_else(|| format!("{code:?} is not an ISO 639-1 language code, like \"en\"")),
@@ -758,11 +771,10 @@ fn check_node(
             nodes
         }
         QueryNode::Term(t) => {
-            return if caps.search_filters.contains(&t.field.filter()) {
-                Ok(())
-            } else {
-                Err(Refusal::field(source, t.field))
-            };
+            if !caps.search_filters.contains(&t.field.filter()) {
+                return Err(Refusal::field(source, t.field));
+            }
+            return check_truncation(t, caps, source);
         }
         QueryNode::Filter(f) => {
             return if caps.search_filters.contains(&f.filter()) {
@@ -809,6 +821,35 @@ fn check_node(
         .try_for_each(|n| check_node(n, caps, source, depth + 1))
 }
 
+/// A truncated word is searched for as one or refused, never as its stem.
+/// No built-in source can be relied on for one inside a phrase (checked live
+/// 2026-12-31): Europe PMC and DataCite look for the bare stem, and
+/// OpenAlex finds fewer works for "mechanical ventilat*" than for
+/// "mechanical ventilation".
+fn check_truncation(t: &Term, caps: &Capabilities, source: &str) -> Result<(), Refusal> {
+    if !t.truncated() {
+        return Ok(());
+    }
+    let can = caps.search_truncation.contains(&t.field);
+    let why = if !can {
+        let by = if caps.search_truncation.is_empty() {
+            String::new()
+        } else {
+            format!(" by {}", t.field.name())
+        };
+        format!("{source} can't search for truncated words (like ventilat*){by}")
+    } else if t.phrase {
+        format!("{source} can't search for a truncated word inside a phrase")
+    } else {
+        return Ok(());
+    };
+    let reason = RefusalReason::Truncation {
+        field: t.field,
+        in_phrase: can,
+    };
+    Err(Refusal::new(reason, why))
+}
+
 /// Renders a tree in Lucene query syntax, as Europe PMC, DataCite and Open
 /// Library take it: `a AND b`, `(a OR b)`, `(NOT (a OR b))`. `leaf` renders
 /// each term, filter and relation (see [`lucene_term`]), or says why it
@@ -848,13 +889,21 @@ fn render(
 
 /// A term in Lucene syntax: `PREFIX:"a phrase"`, `PREFIX:(some words)`,
 /// or without a prefix, `"a phrase"` or `(some words)`. The value is
-/// escaped ([`lucene_words`]).
+/// escaped ([`lucene_words`]), but for the `*` of a truncated word
+/// ([`crate::truncation`]), which [`check_supported`] has let through.
 pub fn lucene_term(prefix: Option<&str>, value: &str, phrase: bool) -> String {
     let field = prefix.map(|p| format!("{p}:")).unwrap_or_default();
     if phrase {
         format!("{field}\"{}\"", escape_lucene(value))
     } else {
-        format!("{field}({})", lucene_words(value))
+        let words: Vec<String> = pieces(value)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Words(words) => lucene_words(words),
+                Piece::Stem(stem) => format!("{stem}*"),
+            })
+            .collect();
+        format!("{field}({})", words.join(" "))
     }
 }
 
@@ -1168,6 +1217,56 @@ mod tests {
         );
         let deep = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, true);
         assert_eq!(check(&nested, &deep), Ok(()));
+    }
+
+    #[test]
+    fn truncated_words_are_obeyed_or_refused() {
+        // Split at the hyphen, everything but the `*` escaped.
+        assert_eq!(
+            lucene_term(Some("TITLE"), "(anti-inflam* OR x) HLA-B*27", false),
+            r#"TITLE:(anti inflam* "or" x\) HLA\-B\*27)"#.replace("(anti", r"(\(anti")
+        );
+        let mut can = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, true);
+        let refused = |tree: &QueryNode, caps: &Capabilities| {
+            let refusal = check_supported(tree, caps, "Src").unwrap_err();
+            (refusal.reason, refusal.message)
+        };
+        let reason = |field, in_phrase| RefusalReason::Truncation { field, in_phrase };
+        let phrase = QueryNode::phrase(TermField::Title, "mechanical ventilat*");
+        for node in [&title("ventilat*"), &phrase] {
+            assert_eq!(
+                refused(node, &can),
+                (
+                    reason(TermField::Title, false),
+                    "Src can't search for truncated words (like ventilat*)".to_owned()
+                )
+            );
+        }
+        can.search_truncation = vec![TermField::Title];
+        assert_eq!(check_supported(&title("ventilat*"), &can, "Src"), Ok(()));
+        assert_eq!(
+            refused(&phrase, &can),
+            (
+                reason(TermField::Title, true),
+                "Src can't search for a truncated word inside a phrase".to_owned()
+            )
+        );
+        assert_eq!(
+            refused(&QueryNode::term(TermField::Keywords, "ventilat*"), &can),
+            (
+                reason(TermField::Keywords, false),
+                "Src can't search for truncated words (like ventilat*) by keywords".to_owned()
+            )
+        );
+        // One word in quotes is no phrase.
+        assert_eq!(
+            QueryNode::phrase(TermField::Title, " ventilat* ").normalised(),
+            Some(title("ventilat*"))
+        );
+        // Inside a word, no wildcard works anywhere.
+        let bad = title("health of wom?n").validate().unwrap_err();
+        assert!(bad.contains("\"wom?n\""), "{bad}");
+        assert!(title("HLA-B*27: what is it?").validate().is_ok());
     }
 
     #[test]

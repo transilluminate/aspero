@@ -134,12 +134,83 @@ async fn newest_first_doesnt_change_what_a_source_can_search() {
     assert!(http.urls().is_empty());
 }
 
+/// A truncated word reaches each source that obeys it with its `*`, from
+/// keywords and fields as from a tree, and the others refuse it before
+/// anything is sent (#348).
+#[tokio::test(start_paused = true)]
+async fn a_truncated_word_is_never_searched_for_as_its_stem() {
+    let text = SearchQuery::new("\"sedation interruption\" ventilat*");
+    let mut titled = SearchQuery::new("");
+    titled.title = Some("ventilat*".into());
+    let tree = with_tree(QueryNode::term(TermField::Title, "ventilat*"));
+    for (source, words) in [
+        ("openalex", "fulltext.search.exact%3Aventilat*"),
+        (
+            "europepmc",
+            "%22sedation+interruption%22+AND+%28ventilat*%29",
+        ),
+        (
+            "datacite",
+            "%22sedation+interruption%22+AND+%28ventilat*%29",
+        ),
+    ] {
+        let (engine, http) = engine();
+        for query in [&text, &titled, &tree] {
+            engine.search(Some(source), query).await.unwrap();
+        }
+        let urls: Vec<String> = http.urls().iter().map(|u| u.replace("%2A", "*")).collect();
+        assert_eq!(urls.len(), 3);
+        // The field and the tree are the same search.
+        assert_eq!(urls[1], urls[2]);
+        assert!(urls[0].contains(words), "{}", urls[0]);
+        assert!(urls[1].contains("ventilat*"), "{}", urls[1]);
+        assert!(!urls.iter().any(|u| u.contains("%5C*")), "{urls:?}");
+    }
+    let (engine, http) = engine();
+    for source in ["crossref", "openlibrary"] {
+        for query in [&text, &titled, &tree] {
+            let error = engine.search(Some(source), query).await.unwrap_err();
+            assert!(reason(&error).contains("truncated words"), "{error}");
+        }
+    }
+    let error = engine.search(None, &SearchQuery::new("wom?n")).await;
+    assert!(matches!(error, Err(EngineError::InvalidQuery(_))));
+    // A star that truncates nothing is text, as before.
+    assert!(http.urls().is_empty());
+    let literal = SearchQuery::new("HLA-B*27");
+    engine.search(Some("europepmc"), &literal).await.unwrap();
+    assert!(http.urls()[0].contains("HLA%5C-B%5C"), "{:?}", http.urls());
+}
+
 /// Text that is syntax somewhere: brackets, wildcards, filter separators,
 /// escapes, ranges, operators; and words, unicode and blanks.
 fn text() -> impl Strategy<Value = String> {
     let token = prop::sample::select(vec![
-        "(", ")", "*", ",", "|", "!", ":", "\\", "<", ">", "=", "\"", "AND", "OR", "NOT", "sepsis",
-        "lactate", "é", "細胞", " ", "",
+        "(",
+        ")",
+        "*",
+        ",",
+        "|",
+        "!",
+        ":",
+        "\\",
+        "<",
+        ">",
+        "=",
+        "\"",
+        "AND",
+        "OR",
+        "NOT",
+        "sepsis",
+        "lactate",
+        "é",
+        "細胞",
+        " ",
+        "",
+        "ventilat*",
+        "anti-inflam*",
+        "HLA-B*27",
+        "wom?n",
     ]);
     prop::collection::vec(token, 0..5).prop_map(|t| t.join(" "))
 }

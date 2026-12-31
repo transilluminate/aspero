@@ -15327,7 +15327,10 @@ public indirect enum SearchNode: Equatable, Hashable {
     /**
      * Words in a field, or with `phrase`, the words together in order.
      * The value is searched as written: quotes and operators in it are
-     * never syntax.
+     * never syntax. A `*` ending a word of three letters or more
+     * truncates it (`ventilat*`): OpenAlex, Europe PMC and DataCite find
+     * every word so begun, outside phrases; where one can't be, the search
+     * is refused (`truncation`), never made with the stem alone.
      */
     case term(field: SearchField, value: String, phrase: Bool
     )
@@ -15573,6 +15576,13 @@ public enum SearchRefusalReason: Equatable, Hashable {
      */
     case phrases
     /**
+     * Search for truncated words (`ventilat*`): in this field at all or,
+     * with `inPhrase`, where the word is part of a phrase (it may take one
+     * that isn't).
+     */
+    case truncation(field: SearchField, inPhrase: Bool
+    )
+    /**
      * Find works by this kind of identifier, named by its prefix (`doi`,
      * `arxiv`, `pmid`, `pmcid`, `openalex`, `isbn`, …). It takes others.
      */
@@ -15637,16 +15647,19 @@ public struct FfiConverterTypeSearchRefusalReason: FfiConverterRustBuffer {
         
         case 8: return .phrases
         
-        case 9: return .identifierKind(kind: try FfiConverterString.read(from: &buf)
+        case 9: return .truncation(field: try FfiConverterTypeSearchField.read(from: &buf), inPhrase: try FfiConverterBool.read(from: &buf)
         )
         
-        case 10: return .since(paidPlan: try FfiConverterBool.read(from: &buf)
+        case 10: return .identifierKind(kind: try FfiConverterString.read(from: &buf)
         )
         
-        case 11: return .sort(sort: try FfiConverterTypeSearchSort.read(from: &buf)
+        case 11: return .since(paidPlan: try FfiConverterBool.read(from: &buf)
         )
         
-        case 12: return .other
+        case 12: return .sort(sort: try FfiConverterTypeSearchSort.read(from: &buf)
+        )
+        
+        case 13: return .other
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -15695,23 +15708,29 @@ public struct FfiConverterTypeSearchRefusalReason: FfiConverterRustBuffer {
             writeInt(&buf, Int32(8))
         
         
-        case let .identifierKind(kind):
+        case let .truncation(field,inPhrase):
             writeInt(&buf, Int32(9))
+            FfiConverterTypeSearchField.write(field, into: &buf)
+            FfiConverterBool.write(inPhrase, into: &buf)
+            
+        
+        case let .identifierKind(kind):
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(kind, into: &buf)
             
         
         case let .since(paidPlan):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterBool.write(paidPlan, into: &buf)
             
         
         case let .sort(sort):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterTypeSearchSort.write(sort, into: &buf)
             
         
         case .other:
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
         
         }
     }

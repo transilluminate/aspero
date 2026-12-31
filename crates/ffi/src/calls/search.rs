@@ -41,7 +41,7 @@ impl Aspero {
                 query.tree = request.query.map(Into::into);
                 match request.since.as_deref().map(SearchQuery::parse_since) {
                     Some(Err(reason)) => {
-                        return SearchResults::new(Err(EngineError::InvalidQuery(reason)));
+                        return SearchResults::new(Err(EngineError::InvalidQuery(reason.into())));
                     }
                     Some(Ok(since)) => query.since = Some(since),
                     None => {}
@@ -62,7 +62,7 @@ impl Aspero {
     /// Offline and instant. Searching anyway fails as `unsupported` with
     /// the same reason, or as `badRequest` for a value that can't be valid
     /// (an author id that's neither an ORCID nor an OpenAlex id, an unknown
-    /// language code, a date that isn't one).
+    /// language code, a date that isn't one, a wildcard inside a word).
     #[uniffi::method(default(since = None))]
     // Exported: UniFFI hands the arguments over by value.
     #[allow(clippy::needless_pass_by_value)]

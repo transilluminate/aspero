@@ -16,9 +16,13 @@ Changed:
   one with the reason, as all do inside a phrase.
 - A wildcard inside a word (`wom?n`, `randomi*ed`) is an invalid query,
   whose message says to give each spelling. It was dropped or escaped.
-- **Swift:** `SearchRefusalReason` gains `truncation(field:inPhrase:)`.
-  Rust: `RefusalReason::Truncation`, `Capabilities::search_truncation` and
-  `aspero_core::truncation`.
+- **Swift:** `SearchRefusalReason` gains `truncation(field:inPhrase:)` and,
+  for a wildcard inside a word, `wildcardInside(field:word:)`, which
+  `searchSupports` gives and the search's `badRequest` carries as its
+  `refusal` (#349). Rust: `RefusalReason::Truncation` and
+  `WildcardInside`, `Capabilities::search_truncation` and
+  `aspero_core::truncation`; `QueryNode::validate` and
+  `EngineError::InvalidQuery` give a `Refusal`, not a `String`.
 
 Fixed:
 

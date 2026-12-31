@@ -127,7 +127,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aspero_core::{
-    Error, ErrorCategory, ErrorKind, Provider, ProviderId, ResiliencePolicy, Response,
+    Error, ErrorCategory, ErrorKind, Provider, ProviderId, Refusal, ResiliencePolicy, Response,
     SourceRecord, Usage,
 };
 pub use aspero_store::{
@@ -422,9 +422,11 @@ pub enum EngineError {
     NothingToSearch,
     /// A query tree given with keywords or fields, or with a leaf that
     /// can't be valid (an author id that's neither an ORCID nor an OpenAlex
-    /// id, an unknown language code, …). The reason is in English.
+    /// id, an unknown language code, …). The reason is in English, and as
+    /// data for a wildcard inside a word
+    /// ([`RefusalReason::WildcardInside`](aspero_core::RefusalReason::WildcardInside)).
     #[error("{0}")]
-    InvalidQuery(String),
+    InvalidQuery(Refusal),
     /// A relation's work couldn't be found where the search needs it (an
     /// OpenAlex work id).
     #[error("can't search by citations of {id}: {reason}")]

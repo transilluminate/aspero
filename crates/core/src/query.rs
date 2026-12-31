@@ -297,12 +297,25 @@ impl QueryNode {
 
     /// Checks every leaf's value: author ids, identifiers, language codes,
     /// work types ([`check_work_type`]), year ranges and relations'
-    /// identifiers. The reason, in English, for the first that's invalid.
-    pub fn validate(&self) -> Result<(), String> {
-        match self {
-            QueryNode::All(nodes) | QueryNode::Any(nodes) | QueryNode::None(nodes) => {
-                nodes.iter().try_for_each(QueryNode::validate)
+    /// identifiers; and that no word holds a wildcard inside it. The reason
+    /// for the first that's invalid: a case of its own for a wildcard
+    /// ([`RefusalReason::WildcardInside`]), in English alone for the rest.
+    pub fn validate(&self) -> Result<(), Refusal> {
+        for leaf in self.leaves() {
+            if let QueryNode::Term(t) = leaf
+                && t.is_words()
+                && let Some(word) = wildcard_inside(&t.value)
+            {
+                return Err(Refusal::wildcard_inside(t.field, word));
             }
+            leaf.check_value()?;
+        }
+        Ok(())
+    }
+
+    /// Whether a leaf's value can be valid, or why not, in English.
+    fn check_value(&self) -> Result<(), String> {
+        match self {
             QueryNode::Term(t) if t.field == TermField::AuthorId => {
                 AuthorId::parse(&t.value).map(|_| ()).ok_or_else(|| {
                     format!(
@@ -326,14 +339,6 @@ impl QueryNode {
                     t.value
                 ))
             }
-            QueryNode::Term(t) => match wildcard_inside(&t.value) {
-                Some(word) => Err(format!(
-                    "the {} {word:?}: a wildcard works only as a * ending a word \
-                     (\"ventilat*\"); for one inside a word, give each spelling, in an any",
-                    t.field.name()
-                )),
-                None => Ok(()),
-            },
             QueryNode::Filter(FilterValue::Language(code)) => language(code)
                 .map(|_| ())
                 .ok_or_else(|| format!("{code:?} is not an ISO 639-1 language code, like \"en\"")),
@@ -342,12 +347,12 @@ impl QueryNode {
                 from: Some(from),
                 to: Some(to),
             })) if from > to => Err(format!("the years {from} to {to} run backwards")),
-            QueryNode::Filter(_) => Ok(()),
             QueryNode::Relation(r) => {
                 r.id.parse::<WorkId>()
                     .map(|_| ())
                     .map_err(|e| format!("can't search by citations of {:?}: {e}", r.id))
             }
+            _ => Ok(()),
         }
     }
 
@@ -1060,7 +1065,7 @@ mod tests {
             QueryNode::term(TermField::AuthorId, "Yann LeCun"),
         ]);
         assert_eq!(
-            bad_id.validate().unwrap_err(),
+            bad_id.validate().unwrap_err().message,
             "\"Yann LeCun\" is neither an ORCID nor an OpenAlex author id (A…)"
         );
         // A type is one name: never filter syntax for the source to obey.
@@ -1068,7 +1073,8 @@ mod tests {
         assert_eq!(
             QueryNode::None(vec![types("book,is_oa:true")])
                 .validate()
-                .unwrap_err(),
+                .unwrap_err()
+                .message,
             r#""book,is_oa:true" is not a work type: types are names of letters, digits and hyphens, like "book-chapter""#
         );
         for bad in ["book|dataset", "", "peer review", "a:b", "\"x\""] {
@@ -1085,18 +1091,19 @@ mod tests {
                 QueryNode::term(TermField::Keywords, "***")
             ])
             .validate()
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
             r#"the keywords "***" have no letters or digits to search for"#
         );
         assert_eq!(
-            title("?!").validate().unwrap_err(),
+            title("?!").validate().unwrap_err().message,
             r#"the title "?!" has no letters or digits to search for"#
         );
         for good in ["C++", "β-lactam", "3", "細胞"] {
             assert_eq!(title(good).validate(), Ok(()), "{good}");
         }
         let lang = QueryNode::filter(FilterValue::Language("eng".into()));
-        assert!(lang.validate().unwrap_err().contains("ISO 639-1"));
+        assert!(lang.validate().unwrap_err().message.contains("ISO 639-1"));
         assert!(
             QueryNode::filter(FilterValue::Language("en".into()))
                 .validate()
@@ -1107,7 +1114,7 @@ mod tests {
             to: Some(2010),
         }));
         assert_eq!(
-            years.validate().unwrap_err(),
+            years.validate().unwrap_err().message,
             "the years 2020 to 2010 run backwards"
         );
         let relation = QueryNode::relation(Relation::Cites, "not an id");
@@ -1115,6 +1122,7 @@ mod tests {
             relation
                 .validate()
                 .unwrap_err()
+                .message
                 .starts_with("can't search by citations")
         );
         assert!(
@@ -1139,7 +1147,8 @@ mod tests {
         assert_eq!(
             QueryNode::All(vec![title("x"), id("nature14539")])
                 .validate()
-                .unwrap_err(),
+                .unwrap_err()
+                .message,
             r#"can't search by identifier "nature14539": unrecognised identifier "nature14539""#
         );
         // Bare digits could be a PMID or a CorpusId.
@@ -1147,6 +1156,7 @@ mod tests {
             id("26017442")
                 .validate()
                 .unwrap_err()
+                .message
                 .contains("prefix it with one of pmid:")
         );
     }
@@ -1264,8 +1274,15 @@ mod tests {
             Some(title("ventilat*"))
         );
         // Inside a word, no wildcard works anywhere.
-        let bad = title("health of wom?n").validate().unwrap_err();
-        assert!(bad.contains("\"wom?n\""), "{bad}");
+        let bad = title("health of (wom?n)").validate().unwrap_err();
+        assert_eq!(
+            bad.reason,
+            RefusalReason::WildcardInside {
+                field: TermField::Title,
+                word: "wom?n".into()
+            }
+        );
+        assert!(bad.message.contains("\"wom?n\""), "{bad}");
         assert!(title("HLA-B*27: what is it?").validate().is_ok());
     }
 

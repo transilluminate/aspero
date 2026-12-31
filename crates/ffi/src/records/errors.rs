@@ -70,7 +70,8 @@ pub struct Failure {
     #[uniffi(default = None)]
     pub budget_cap: Option<BudgetCap>,
     /// For a search a source can't run (`unsupported`): what it can't do,
-    /// as `searchSupports` tells beforehand.
+    /// as `searchSupports` tells beforehand. For a `badRequest`, a
+    /// wildcard inside a word (`wildcardInside`); for any other, none.
     #[uniffi(default = None)]
     pub refusal: Option<SearchRefusal>,
 }
@@ -98,6 +99,11 @@ impl From<&engine::EngineError> for Failure {
                 Some(provider.to_string()),
                 refusal.clone(),
             )),
+            engine::EngineError::InvalidQuery(refusal)
+                if refusal.reason != aspero_core::RefusalReason::Other =>
+            {
+                Some(SearchRefusal::new(None, refusal.clone()))
+            }
             _ => None,
         };
         Failure {

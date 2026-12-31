@@ -9,7 +9,7 @@ use crate::provider::{Filter, Sort};
 use crate::query::{FilterValue, QueryNode, Relation, TermField};
 use crate::work::StudyKind;
 
-/// Why a source can't run a search, for a reader and as data.
+/// Why a source, or any, can't run a search, for a reader and as data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Refusal {
@@ -47,6 +47,10 @@ pub enum RefusalReason {
     /// if `in_phrase`, where the word is part of a phrase (it may take one
     /// that isn't).
     Truncation { field: TermField, in_phrase: bool },
+    /// No source's fault: `word`, as written, has a wildcard inside it
+    /// (`wom?n`, `randomi*ed`), which none obeys. Each spelling can be
+    /// given instead, in an any.
+    WildcardInside { field: TermField, word: String },
     /// Find works by this kind of identifier. It takes others.
     IdentifierKind(IdKind),
     /// Find works by the date it added them.
@@ -103,6 +107,21 @@ impl Refusal {
         Self::new(
             reason,
             format!("{source} can't {verb} by {}", node.leaf_name()),
+        )
+    }
+
+    /// A word with a wildcard inside it, refused whatever the source.
+    pub(crate) fn wildcard_inside(field: TermField, word: &str) -> Self {
+        Self::new(
+            RefusalReason::WildcardInside {
+                field,
+                word: word.to_owned(),
+            },
+            format!(
+                "the {} {word:?}: a wildcard works only as a * ending a word (\"ventilat*\"); \
+                 for one inside a word, give each spelling, in an any",
+                field.name()
+            ),
         )
     }
 

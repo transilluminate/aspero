@@ -36,7 +36,7 @@ impl Engine {
         let start = match cursor {
             None => 0,
             Some(c) => c.0.parse::<usize>().map_err(|_| {
-                EngineError::InvalidQuery(format!("not a references cursor: {:?}", c.0))
+                EngineError::InvalidQuery(format!("not a references cursor: {:?}", c.0).into())
             })?,
         };
 

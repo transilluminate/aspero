@@ -106,9 +106,10 @@ impl Engine {
 
     /// [`search_supports_since`](Self::search_supports_since), with the
     /// reason as data and the source whose it is (the first asked, when
-    /// none can). A tree that's no source's fault (nothing to search by,
-    /// an identifier that isn't one) is [`RefusalReason::Other`], without
-    /// a source.
+    /// none can). A tree that's no source's fault has none: a wildcard
+    /// inside a word is [`RefusalReason::WildcardInside`], anything else
+    /// (nothing to search by, an identifier that isn't one)
+    /// [`RefusalReason::Other`].
     pub fn search_refusal(
         &self,
         source: Option<&str>,
@@ -130,6 +131,8 @@ impl Engine {
                 provider,
                 error: Error::UnsupportedQuery(refusal),
             }) => Some((Some(provider), refusal)),
+            // No source's fault.
+            Err(EngineError::InvalidQuery(refusal)) => Some((None, refusal)),
             Err(e) => {
                 let whose = match &e {
                     EngineError::Provider { provider, .. } | EngineError::Disabled(provider) => {
@@ -205,18 +208,18 @@ impl Engine {
         let has_field = fields.iter().any(|f| query.field(*f).is_some());
         // As in a tree: a type is a name, never the source's filter syntax.
         if let Some(t) = &query.work_type {
-            aspero_core::query::check_work_type(t).map_err(EngineError::InvalidQuery)?;
+            aspero_core::query::check_work_type(t).map_err(invalid)?;
         }
         if query.tree.is_some() {
             if !query.text.trim().is_empty() || has_field || query.place.is_some() {
-                return Err(EngineError::InvalidQuery(
+                return Err(invalid(
                     "a query replaces the keywords, author, title and container: give one or \
                      the other"
                         .into(),
                 ));
             }
             if citation {
-                return Err(EngineError::InvalidQuery(
+                return Err(invalid(
                     "a citation search takes a reference, not a query".into(),
                 ));
             }
@@ -710,6 +713,11 @@ pub(crate) fn cap_years(tree: QueryNode, year: i16) -> QueryNode {
         1 => all.pop().expect("one node"),
         _ => QueryNode::All(all),
     }
+}
+
+/// A query no source could run, for a reason in English alone.
+fn invalid(reason: String) -> EngineError {
+    EngineError::InvalidQuery(reason.into())
 }
 
 /// `query` as a tree, if its keywords or fields hold a truncated word (or a

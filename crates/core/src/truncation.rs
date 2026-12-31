@@ -60,25 +60,27 @@ pub fn truncates(text: &str) -> bool {
 }
 
 /// A word with a wildcard inside it (`wom?n`, `randomi*ed`), which no
-/// search here obeys. A `?` or `*` between letters is hardly ever text;
-/// after fewer than three, a `*` is (`A*STAR`), and so is all of a link.
+/// search here obeys, without the punctuation around it. A `?` or `*`
+/// between letters is hardly ever text; after fewer than three, a `*` is
+/// (`A*STAR`), and so is all of a link.
 pub fn wildcard_inside(text: &str) -> Option<&str> {
     text.split_whitespace()
         .filter(|word| !word.contains("://"))
-        .find(|word| {
-            word.char_indices().any(|(i, c)| {
-                let after = word[i + c.len_utf8()..].chars().next();
-                let inside = after.is_some_and(char::is_alphabetic);
+        .find_map(|word| {
+            let (at, _) = word.char_indices().find(|(i, c)| {
+                let (before, after) = (&word[..*i], &word[i + c.len_utf8()..]);
+                let inside =
+                    before.ends_with(char::is_alphabetic) && after.starts_with(char::is_alphabetic);
                 match c {
-                    '?' => inside && word[..i].ends_with(char::is_alphabetic),
-                    '*' => {
-                        inside
-                            && word[..i].ends_with(char::is_alphabetic)
-                            && run_before(word, i).chars().count() >= MIN_STEM
-                    }
+                    '?' => inside,
+                    '*' => inside && run_before(word, *i).chars().count() >= MIN_STEM,
                     _ => false,
                 }
-            })
+            })?;
+            let part = |c: char| c.is_alphanumeric() || matches!(c, '*' | '?' | '-' | '\'' | '’');
+            let from = word[..at].trim_end_matches(part).len();
+            let to = word.len() - word[at..].trim_start_matches(part).len();
+            Some(word[from..to].trim_matches(|c: char| !c.is_alphanumeric() && c != '*'))
         })
 }
 
@@ -170,6 +172,9 @@ mod tests {
     fn wildcards_inside_a_word_are_told_apart_from_text() {
         assert_eq!(wildcard_inside("health of wom?n"), Some("wom?n"));
         assert_eq!(wildcard_inside("randomi*ed trial"), Some("randomi*ed"));
+        // The word alone, as written.
+        assert_eq!(wildcard_inside("(sepsis/wom?n's?), x"), Some("wom?n's"));
+        assert_eq!(wildcard_inside("“na?ve-like”"), Some("na?ve-like"));
         for text in [
             "What is sepsis?",
             "Sepsis? A review",

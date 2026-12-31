@@ -861,7 +861,7 @@ public protocol AsperoProtocol: AnyObject, Sendable {
      * Offline and instant. Searching anyway fails as `unsupported` with
      * the same reason, or as `badRequest` for a value that can't be valid
      * (an author id that's neither an ORCID nor an OpenAlex id, an unknown
-     * language code, a date that isn't one).
+     * language code, a date that isn't one, a wildcard inside a word).
      */
     func searchSupports(source: String?, query: SearchNode, since: String?)  -> SearchRefusal?
     
@@ -1410,7 +1410,7 @@ open func searchCapabilities() -> [SourceSearch]  {
      * Offline and instant. Searching anyway fails as `unsupported` with
      * the same reason, or as `badRequest` for a value that can't be valid
      * (an author id that's neither an ORCID nor an OpenAlex id, an unknown
-     * language code, a date that isn't one).
+     * language code, a date that isn't one, a wildcard inside a word).
      */
 open func searchSupports(source: String?, query: SearchNode, since: String? = nil) -> SearchRefusal?  {
     return try!  FfiConverterOptionTypeSearchRefusal.lift(try! rustCall() {
@@ -5902,7 +5902,8 @@ public struct Failure: Equatable, Hashable {
     public var budgetCap: BudgetCap?
     /**
      * For a search a source can't run (`unsupported`): what it can't do,
-     * as `searchSupports` tells beforehand.
+     * as `searchSupports` tells beforehand. For a `badRequest`, a
+     * wildcard inside a word (`wildcardInside`); for any other, none.
      */
     public var refusal: SearchRefusal?
 
@@ -5918,7 +5919,8 @@ public struct Failure: Equatable, Hashable {
          */budgetCap: BudgetCap? = nil, 
         /**
          * For a search a source can't run (`unsupported`): what it can't do,
-         * as `searchSupports` tells beforehand.
+         * as `searchSupports` tells beforehand. For a `badRequest`, a
+         * wildcard inside a word (`wildcardInside`); for any other, none.
          */refusal: SearchRefusal? = nil) {
         self.provider = provider
         self.kind = kind
@@ -9770,8 +9772,9 @@ public func FfiConverterTypeSearchHit_lower(_ value: SearchHit) -> RustBuffer {
 
 
 /**
- * Why a source can't run a search: what `searchSupports` says, and an
- * `unsupported` search's `Failure.refusal`.
+ * Why a source can't run a search: what `searchSupports` says, and the
+ * `Failure.refusal` of an `unsupported` search, or of a `badRequest` for a
+ * wildcard inside a word.
  */
 public struct SearchRefusal: Equatable, Hashable {
     /**
@@ -15583,6 +15586,13 @@ public enum SearchRefusalReason: Equatable, Hashable {
     case truncation(field: SearchField, inPhrase: Bool
     )
     /**
+     * A wildcard inside a word (`wom?n`, `randomi*ed`), which no source
+     * obeys, so none is named: `word`, as written, is the one at fault.
+     * Each spelling can be given instead, in an any.
+     */
+    case wildcardInside(field: SearchField, word: String
+    )
+    /**
      * Find works by this kind of identifier, named by its prefix (`doi`,
      * `arxiv`, `pmid`, `pmcid`, `openalex`, `isbn`, …). It takes others.
      */
@@ -15650,16 +15660,19 @@ public struct FfiConverterTypeSearchRefusalReason: FfiConverterRustBuffer {
         case 9: return .truncation(field: try FfiConverterTypeSearchField.read(from: &buf), inPhrase: try FfiConverterBool.read(from: &buf)
         )
         
-        case 10: return .identifierKind(kind: try FfiConverterString.read(from: &buf)
+        case 10: return .wildcardInside(field: try FfiConverterTypeSearchField.read(from: &buf), word: try FfiConverterString.read(from: &buf)
         )
         
-        case 11: return .since(paidPlan: try FfiConverterBool.read(from: &buf)
+        case 11: return .identifierKind(kind: try FfiConverterString.read(from: &buf)
         )
         
-        case 12: return .sort(sort: try FfiConverterTypeSearchSort.read(from: &buf)
+        case 12: return .since(paidPlan: try FfiConverterBool.read(from: &buf)
         )
         
-        case 13: return .other
+        case 13: return .sort(sort: try FfiConverterTypeSearchSort.read(from: &buf)
+        )
+        
+        case 14: return .other
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -15714,23 +15727,29 @@ public struct FfiConverterTypeSearchRefusalReason: FfiConverterRustBuffer {
             FfiConverterBool.write(inPhrase, into: &buf)
             
         
-        case let .identifierKind(kind):
+        case let .wildcardInside(field,word):
             writeInt(&buf, Int32(10))
+            FfiConverterTypeSearchField.write(field, into: &buf)
+            FfiConverterString.write(word, into: &buf)
+            
+        
+        case let .identifierKind(kind):
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(kind, into: &buf)
             
         
         case let .since(paidPlan):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterBool.write(paidPlan, into: &buf)
             
         
         case let .sort(sort):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterTypeSearchSort.write(sort, into: &buf)
             
         
         case .other:
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
         
         }
     }
@@ -19319,7 +19338,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_aspero_search_capabilities() != 4072) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_aspero_search_supports() != 45816) {
+    if (uniffi_aspero_ffi_checksum_method_aspero_search_supports() != 48743) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_aspero_budgets() != 21341) {

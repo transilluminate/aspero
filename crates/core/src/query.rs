@@ -16,6 +16,7 @@ use crate::http::escape_lucene;
 use crate::id::WorkId;
 use crate::provider::{Capabilities, Filter, YearRange};
 use crate::refusal::{Refusal, RefusalReason};
+use crate::truncation::{Piece, pieces, wildcard_inside};
 use crate::work::{StudyKind, WorkType};
 
 /// A search as a tree. Groups hold any number of nodes; leaves are terms
@@ -40,7 +41,9 @@ pub enum QueryNode {
 #[non_exhaustive]
 pub struct Term {
     pub field: TermField,
-    /// Searched as written: never parsed for quotes or operators.
+    /// Searched as written: never parsed for quotes or operators. A `*`
+    /// ending a word of three letters or more truncates it (`ventilat*`),
+    /// at the sources that can (see [`crate::truncation`]).
     pub value: String,
     /// The words together, in order; otherwise each anywhere in the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -273,6 +276,10 @@ impl QueryNode {
             QueryNode::None(nodes) => group(Group::None, nodes),
             QueryNode::Term(mut term) => {
                 term.value = term.value.trim().to_owned();
+                // One truncated word is no phrase, quoted or not.
+                if term.is_words() && matches!(pieces(&term.value).as_slice(), [Piece::Stem(_)]) {
+                    term.phrase = false;
+                }
                 (!term.value.is_empty()).then_some(QueryNode::Term(term))
             }
             QueryNode::Filter(FilterValue::Years(y)) if y.from.is_none() && y.to.is_none() => None,
@@ -290,12 +297,25 @@ impl QueryNode {
 
     /// Checks every leaf's value: author ids, identifiers, language codes,
     /// work types ([`check_work_type`]), year ranges and relations'
-    /// identifiers. The reason, in English, for the first that's invalid.
-    pub fn validate(&self) -> Result<(), String> {
-        match self {
-            QueryNode::All(nodes) | QueryNode::Any(nodes) | QueryNode::None(nodes) => {
-                nodes.iter().try_for_each(QueryNode::validate)
+    /// identifiers; and that no word holds a wildcard inside it. The reason
+    /// for the first that's invalid: a case of its own for a wildcard
+    /// ([`RefusalReason::WildcardInside`]), in English alone for the rest.
+    pub fn validate(&self) -> Result<(), Refusal> {
+        for leaf in self.leaves() {
+            if let QueryNode::Term(t) = leaf
+                && t.is_words()
+                && let Some(word) = wildcard_inside(&t.value)
+            {
+                return Err(Refusal::wildcard_inside(t.field, word));
             }
+            leaf.check_value()?;
+        }
+        Ok(())
+    }
+
+    /// Whether a leaf's value can be valid, or why not, in English.
+    fn check_value(&self) -> Result<(), String> {
+        match self {
             QueryNode::Term(t) if t.field == TermField::AuthorId => {
                 AuthorId::parse(&t.value).map(|_| ()).ok_or_else(|| {
                     format!(
@@ -319,8 +339,6 @@ impl QueryNode {
                     t.value
                 ))
             }
-            #[allow(clippy::match_same_arms)] // each kind of node in turn
-            QueryNode::Term(_) => Ok(()),
             QueryNode::Filter(FilterValue::Language(code)) => language(code)
                 .map(|_| ())
                 .ok_or_else(|| format!("{code:?} is not an ISO 639-1 language code, like \"en\"")),
@@ -329,12 +347,12 @@ impl QueryNode {
                 from: Some(from),
                 to: Some(to),
             })) if from > to => Err(format!("the years {from} to {to} run backwards")),
-            QueryNode::Filter(_) => Ok(()),
             QueryNode::Relation(r) => {
                 r.id.parse::<WorkId>()
                     .map(|_| ())
                     .map_err(|e| format!("can't search by citations of {:?}: {e}", r.id))
             }
+            _ => Ok(()),
         }
     }
 
@@ -758,11 +776,10 @@ fn check_node(
             nodes
         }
         QueryNode::Term(t) => {
-            return if caps.search_filters.contains(&t.field.filter()) {
-                Ok(())
-            } else {
-                Err(Refusal::field(source, t.field))
-            };
+            if !caps.search_filters.contains(&t.field.filter()) {
+                return Err(Refusal::field(source, t.field));
+            }
+            return check_truncation(t, caps, source);
         }
         QueryNode::Filter(f) => {
             return if caps.search_filters.contains(&f.filter()) {
@@ -809,6 +826,35 @@ fn check_node(
         .try_for_each(|n| check_node(n, caps, source, depth + 1))
 }
 
+/// A truncated word is searched for as one or refused, never as its stem.
+/// No built-in source can be relied on for one inside a phrase (checked live
+/// 2026-12-31): Europe PMC and DataCite look for the bare stem, and
+/// OpenAlex finds fewer works for "mechanical ventilat*" than for
+/// "mechanical ventilation".
+fn check_truncation(t: &Term, caps: &Capabilities, source: &str) -> Result<(), Refusal> {
+    if !t.truncated() {
+        return Ok(());
+    }
+    let can = caps.search_truncation.contains(&t.field);
+    let why = if !can {
+        let by = if caps.search_truncation.is_empty() {
+            String::new()
+        } else {
+            format!(" by {}", t.field.name())
+        };
+        format!("{source} can't search for truncated words (like ventilat*){by}")
+    } else if t.phrase {
+        format!("{source} can't search for a truncated word inside a phrase")
+    } else {
+        return Ok(());
+    };
+    let reason = RefusalReason::Truncation {
+        field: t.field,
+        in_phrase: can,
+    };
+    Err(Refusal::new(reason, why))
+}
+
 /// Renders a tree in Lucene query syntax, as Europe PMC, DataCite and Open
 /// Library take it: `a AND b`, `(a OR b)`, `(NOT (a OR b))`. `leaf` renders
 /// each term, filter and relation (see [`lucene_term`]), or says why it
@@ -848,13 +894,21 @@ fn render(
 
 /// A term in Lucene syntax: `PREFIX:"a phrase"`, `PREFIX:(some words)`,
 /// or without a prefix, `"a phrase"` or `(some words)`. The value is
-/// escaped ([`lucene_words`]).
+/// escaped ([`lucene_words`]), but for the `*` of a truncated word
+/// ([`crate::truncation`]), which [`check_supported`] has let through.
 pub fn lucene_term(prefix: Option<&str>, value: &str, phrase: bool) -> String {
     let field = prefix.map(|p| format!("{p}:")).unwrap_or_default();
     if phrase {
         format!("{field}\"{}\"", escape_lucene(value))
     } else {
-        format!("{field}({})", lucene_words(value))
+        let words: Vec<String> = pieces(value)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Words(words) => lucene_words(words),
+                Piece::Stem(stem) => format!("{stem}*"),
+            })
+            .collect();
+        format!("{field}({})", words.join(" "))
     }
 }
 
@@ -1011,7 +1065,7 @@ mod tests {
             QueryNode::term(TermField::AuthorId, "Yann LeCun"),
         ]);
         assert_eq!(
-            bad_id.validate().unwrap_err(),
+            bad_id.validate().unwrap_err().message,
             "\"Yann LeCun\" is neither an ORCID nor an OpenAlex author id (A…)"
         );
         // A type is one name: never filter syntax for the source to obey.
@@ -1019,7 +1073,8 @@ mod tests {
         assert_eq!(
             QueryNode::None(vec![types("book,is_oa:true")])
                 .validate()
-                .unwrap_err(),
+                .unwrap_err()
+                .message,
             r#""book,is_oa:true" is not a work type: types are names of letters, digits and hyphens, like "book-chapter""#
         );
         for bad in ["book|dataset", "", "peer review", "a:b", "\"x\""] {
@@ -1036,18 +1091,19 @@ mod tests {
                 QueryNode::term(TermField::Keywords, "***")
             ])
             .validate()
-            .unwrap_err(),
+            .unwrap_err()
+            .message,
             r#"the keywords "***" have no letters or digits to search for"#
         );
         assert_eq!(
-            title("?!").validate().unwrap_err(),
+            title("?!").validate().unwrap_err().message,
             r#"the title "?!" has no letters or digits to search for"#
         );
         for good in ["C++", "β-lactam", "3", "細胞"] {
             assert_eq!(title(good).validate(), Ok(()), "{good}");
         }
         let lang = QueryNode::filter(FilterValue::Language("eng".into()));
-        assert!(lang.validate().unwrap_err().contains("ISO 639-1"));
+        assert!(lang.validate().unwrap_err().message.contains("ISO 639-1"));
         assert!(
             QueryNode::filter(FilterValue::Language("en".into()))
                 .validate()
@@ -1058,7 +1114,7 @@ mod tests {
             to: Some(2010),
         }));
         assert_eq!(
-            years.validate().unwrap_err(),
+            years.validate().unwrap_err().message,
             "the years 2020 to 2010 run backwards"
         );
         let relation = QueryNode::relation(Relation::Cites, "not an id");
@@ -1066,6 +1122,7 @@ mod tests {
             relation
                 .validate()
                 .unwrap_err()
+                .message
                 .starts_with("can't search by citations")
         );
         assert!(
@@ -1090,7 +1147,8 @@ mod tests {
         assert_eq!(
             QueryNode::All(vec![title("x"), id("nature14539")])
                 .validate()
-                .unwrap_err(),
+                .unwrap_err()
+                .message,
             r#"can't search by identifier "nature14539": unrecognised identifier "nature14539""#
         );
         // Bare digits could be a PMID or a CorpusId.
@@ -1098,6 +1156,7 @@ mod tests {
             id("26017442")
                 .validate()
                 .unwrap_err()
+                .message
                 .contains("prefix it with one of pmid:")
         );
     }
@@ -1168,6 +1227,63 @@ mod tests {
         );
         let deep = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, true);
         assert_eq!(check(&nested, &deep), Ok(()));
+    }
+
+    #[test]
+    fn truncated_words_are_obeyed_or_refused() {
+        // Split at the hyphen, everything but the `*` escaped.
+        assert_eq!(
+            lucene_term(Some("TITLE"), "(anti-inflam* OR x) HLA-B*27", false),
+            r#"TITLE:(anti inflam* "or" x\) HLA\-B\*27)"#.replace("(anti", r"(\(anti")
+        );
+        let mut can = caps(BooleanSupport::Anywhere, BooleanSupport::Anywhere, true);
+        let refused = |tree: &QueryNode, caps: &Capabilities| {
+            let refusal = check_supported(tree, caps, "Src").unwrap_err();
+            (refusal.reason, refusal.message)
+        };
+        let reason = |field, in_phrase| RefusalReason::Truncation { field, in_phrase };
+        let phrase = QueryNode::phrase(TermField::Title, "mechanical ventilat*");
+        for node in [&title("ventilat*"), &phrase] {
+            assert_eq!(
+                refused(node, &can),
+                (
+                    reason(TermField::Title, false),
+                    "Src can't search for truncated words (like ventilat*)".to_owned()
+                )
+            );
+        }
+        can.search_truncation = vec![TermField::Title];
+        assert_eq!(check_supported(&title("ventilat*"), &can, "Src"), Ok(()));
+        assert_eq!(
+            refused(&phrase, &can),
+            (
+                reason(TermField::Title, true),
+                "Src can't search for a truncated word inside a phrase".to_owned()
+            )
+        );
+        assert_eq!(
+            refused(&QueryNode::term(TermField::Keywords, "ventilat*"), &can),
+            (
+                reason(TermField::Keywords, false),
+                "Src can't search for truncated words (like ventilat*) by keywords".to_owned()
+            )
+        );
+        // One word in quotes is no phrase.
+        assert_eq!(
+            QueryNode::phrase(TermField::Title, " ventilat* ").normalised(),
+            Some(title("ventilat*"))
+        );
+        // Inside a word, no wildcard works anywhere.
+        let bad = title("health of (wom?n)").validate().unwrap_err();
+        assert_eq!(
+            bad.reason,
+            RefusalReason::WildcardInside {
+                field: TermField::Title,
+                word: "wom?n".into()
+            }
+        );
+        assert!(bad.message.contains("\"wom?n\""), "{bad}");
+        assert!(title("HLA-B*27: what is it?").validate().is_ok());
     }
 
     #[test]

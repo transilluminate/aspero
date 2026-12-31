@@ -4,8 +4,9 @@ use aspero_core::{QueryPart, Refusal, RefusalReason};
 
 use super::{SearchField, SearchFilter, SearchRelation, SearchSort, StudyKind};
 
-/// Why a source can't run a search: what `searchSupports` says, and an
-/// `unsupported` search's `Failure.refusal`.
+/// Why a source can't run a search: what `searchSupports` says, and the
+/// `Failure.refusal` of an `unsupported` search, or of a `badRequest` for a
+/// wildcard inside a word.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SearchRefusal {
     /// The source whose reason this is, as `SearchRequest.source` names
@@ -42,6 +43,14 @@ pub enum SearchRefusalReason {
     RequireTwo { part: SearchPart },
     /// Search for phrases.
     Phrases,
+    /// Search for truncated words (`ventilat*`): in this field at all or,
+    /// with `inPhrase`, where the word is part of a phrase (it may take one
+    /// that isn't).
+    Truncation { field: SearchField, in_phrase: bool },
+    /// A wildcard inside a word (`wom?n`, `randomi*ed`), which no source
+    /// obeys, so none is named: `word`, as written, is the one at fault.
+    /// Each spelling can be given instead, in an any.
+    WildcardInside { field: SearchField, word: String },
     /// Find works by this kind of identifier, named by its prefix (`doi`,
     /// `arxiv`, `pmid`, `pmcid`, `openalex`, `isbn`, …). It takes others.
     IdentifierKind { kind: String },
@@ -107,6 +116,14 @@ impl SearchRefusalReason {
                 part: SearchPart::from_core(p)?,
             },
             RefusalReason::Phrases => SearchRefusalReason::Phrases,
+            RefusalReason::Truncation { field, in_phrase } => SearchRefusalReason::Truncation {
+                field: SearchField::from_core(field.filter())?,
+                in_phrase,
+            },
+            RefusalReason::WildcardInside { field, word } => SearchRefusalReason::WildcardInside {
+                field: SearchField::from_core(field.filter())?,
+                word,
+            },
             RefusalReason::IdentifierKind(kind) => SearchRefusalReason::IdentifierKind {
                 kind: kind.prefix().to_owned(),
             },

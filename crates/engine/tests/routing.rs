@@ -765,7 +765,7 @@ async fn a_tree_replaces_text_and_fields_and_must_hold_something() {
     let mock = Arc::new(tree_mock("tree", &[]));
     let engine = engine(vec![(mock.clone(), 10)]);
     let invalid = |r: std::result::Result<_, EngineError>| match r {
-        Err(EngineError::InvalidQuery(reason)) => reason,
+        Err(EngineError::InvalidQuery(refusal)) => refusal.message,
         other => panic!("{other:?}"),
     };
     let mut q = with_tree(title("a"));
@@ -884,7 +884,7 @@ async fn identifiers_are_checked_before_a_source_sees_them() {
     let why = r#"can't search by identifier "not an id": unrecognised identifier "not an id""#;
     assert_eq!(engine.search_supports(None, &bad).as_deref(), Some(why));
     match engine.search(None, &with_tree(bad)).await {
-        Err(EngineError::InvalidQuery(r)) => assert_eq!(r, why),
+        Err(EngineError::InvalidQuery(r)) => assert_eq!(r.message, why),
         other => panic!("{other:?}"),
     }
     assert!(mock.searches.lock().unwrap().is_empty());
@@ -906,7 +906,7 @@ async fn work_types_are_names_never_filter_syntax() {
     let mut q = SearchQuery::new("sepsis");
     q.work_type = Some(injected);
     match engine.search(None, &q).await {
-        Err(EngineError::InvalidQuery(r)) => assert_eq!(r, why),
+        Err(EngineError::InvalidQuery(r)) => assert_eq!(r.message, why),
         other => panic!("{:?}", other.map(|_| ())),
     }
     assert!(mock.searches.lock().unwrap().is_empty());

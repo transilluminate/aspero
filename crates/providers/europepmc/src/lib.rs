@@ -99,6 +99,15 @@ impl EuropePmc {
         capabilities.search_any = BooleanSupport::Anywhere;
         capabilities.search_none = BooleanSupport::Anywhere;
         capabilities.search_nesting = true;
+        // `*` ends a word, though not in a phrase, where it finds the bare
+        // stem (checked live 2026-12-31).
+        capabilities.search_truncation = vec![
+            TermField::Keywords,
+            TermField::Title,
+            TermField::Author,
+            TermField::Container,
+            TermField::Abstract,
+        ];
         EuropePmc {
             config,
             http,

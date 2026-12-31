@@ -18,12 +18,22 @@
 //!   open access, retraction, abstract, relation or identifier. A range of
 //!   years can't be, nor an all of several fields (that would need an OR).
 //!
+//! A truncated word (`ventilat*`) needs the exact fields, which don't stem
+//! (`fulltext.search.exact` for keywords, `title.search.exact`,
+//! `abstract.search.exact`; authors' names are never stemmed): the stemmed
+//! ones answer 400 (checked live 2026-12-31). So the truncated words of an
+//! all go in clauses of their own, and the rest are stemmed as ever; an any
+//! holding one is asked of the exact field whole, its other words matched as
+//! written, for want of an OR between filters. A journal's name is looked up
+//! for its best-matching sources, so one truncated is refused.
+//!
 //! Identifiers are filters too (checked live 2026-11-14): `doi:` (arXiv
 //! ids by their DataCite DOI, `10.48550/arxiv.…`), `ids.pmid:`,
 //! `ids.pmcid:` (`PMC…`, though records hold the bare number) and
 //! `openalex:`. There is no ISBN filter.
 
 use aspero_core::query::{AuthorId, check_supported, render_lucene};
+use aspero_core::truncation::{Piece, pieces};
 use aspero_core::{
     Capabilities, FilterValue, OpenAlexId, QueryNode, Refusal, RefusalReason, Relation, StudyKind,
     Term, TermField, WorkId, WorkType,
@@ -101,7 +111,26 @@ fn conjunction(node: &QueryNode, negated: bool) -> Result<Vec<Clause>, Refusal> 
     if !matches!(node, QueryNode::None(_))
         && let Some(field) = node.single_field().filter(|f| text_key(*f).is_some())
     {
-        return Ok(vec![text_clause(field, node, negated)?]);
+        if !holds_truncated(node) {
+            return Ok(vec![text_clause(field, node, negated, false)?]);
+        }
+        return match (node, negated) {
+            // Each on its own, so only what's truncated goes unstemmed.
+            (QueryNode::All(nodes), false) => concat(nodes, false),
+            (QueryNode::Any(nodes), true) => concat(nodes, true),
+            (QueryNode::Term(t), false) => {
+                let (stems, words) = split_truncated(&t.value);
+                let mut clauses = Vec::new();
+                if !words.is_empty() {
+                    let words = QueryNode::term(field, words);
+                    clauses.push(text_clause(field, &words, false, false)?);
+                }
+                let stems = QueryNode::term(field, stems);
+                clauses.push(text_clause(field, &stems, false, true)?);
+                Ok(clauses)
+            }
+            _ => Ok(vec![text_clause(field, node, negated, true)?]),
+        };
     }
     match (node, negated) {
         (QueryNode::All(nodes), false) => concat(nodes, false),
@@ -139,7 +168,43 @@ fn text_key(field: TermField) -> Option<&'static str> {
     }
 }
 
-fn text_clause(field: TermField, node: &QueryNode, negated: bool) -> Result<Clause, Refusal> {
+/// The field that isn't stemmed, for truncated words.
+fn exact_key(field: TermField) -> Option<&'static str> {
+    match field {
+        TermField::Keywords => Some("fulltext.search.exact"),
+        TermField::Title => Some("title.search.exact"),
+        TermField::Abstract => Some("abstract.search.exact"),
+        // Not stemmed, and has no exact form.
+        field => text_key(field),
+    }
+}
+
+fn holds_truncated(node: &QueryNode) -> bool {
+    node.leaves()
+        .into_iter()
+        .any(|leaf| matches!(leaf, QueryNode::Term(t) if t.truncated()))
+}
+
+/// A value's truncated words, and the rest of them.
+fn split_truncated(value: &str) -> (String, String) {
+    let (mut stems, mut words) = (Vec::new(), Vec::new());
+    for piece in pieces(value) {
+        match piece {
+            Piece::Stem(stem) => stems.push(format!("{stem}*")),
+            Piece::Words(text) => words.push(text.trim().to_owned()),
+        }
+    }
+    (stems.join(" "), words.join(" "))
+}
+
+/// One field's boolean query; of its `exact` form when it holds truncated
+/// words.
+fn text_clause(
+    field: TermField,
+    node: &QueryNode,
+    negated: bool,
+    exact: bool,
+) -> Result<Clause, Refusal> {
     let expr = match node {
         QueryNode::Term(t) => text_value(&t.value, t.phrase, false),
         _ => render_lucene(node, &mut |leaf| match leaf {
@@ -149,10 +214,17 @@ fn text_clause(field: TermField, node: &QueryNode, negated: bool) -> Result<Clau
     };
     let grouped = !matches!(node, QueryNode::Term(_));
     Ok(match (field, negated) {
-        (TermField::Keywords, false) => Clause::Search(expr),
-        (TermField::Keywords, true) => Clause::Search(format!("NOT ({expr})")),
+        // `search` and `search.exact` can't both be given; as filters they
+        // can, and rank the same.
+        (TermField::Keywords, false) if !exact => Clause::Search(expr),
+        (TermField::Keywords, true) if !exact => Clause::Search(format!("NOT ({expr})")),
         (field, negated) => {
-            let key = text_key(field).expect("a text field");
+            let key = if exact {
+                exact_key(field)
+            } else {
+                text_key(field)
+            };
+            let key = key.expect("a text field");
             let bang = if negated { "!" } else { "" };
             if negated && grouped {
                 Clause::Filter(format!("{key}:{bang}({expr})"))
@@ -165,19 +237,25 @@ fn text_clause(field: TermField, node: &QueryNode, negated: bool) -> Result<Clau
 
 /// A term's value for OpenAlex's boolean queries: words or a quoted
 /// phrase, with the characters that would be syntax (or split a filter)
-/// dropped and `AND`, `OR` and `NOT` lowercased into plain words. Several
-/// words are bracketed when `grouped`, so they stay together beside an
-/// operator.
+/// dropped, but for a truncated word's `*`, and `AND`, `OR` and `NOT`
+/// lowercased into plain words. Several words are bracketed when `grouped`,
+/// so they stay together beside an operator.
 fn text_value(value: &str, phrase: bool, grouped: bool) -> String {
-    let words: Vec<String> = value
-        .split(|c: char| c.is_whitespace() || "\"(),|!:*?~\\[]{}^<>=".contains(c))
-        .map(|w| w.trim_start_matches(['-', '+']))
-        .filter(|w| !w.is_empty())
-        .map(|w| match w {
-            "AND" | "OR" | "NOT" => w.to_lowercase(),
-            w => w.to_owned(),
-        })
-        .collect();
+    let mut words: Vec<String> = Vec::new();
+    for piece in pieces(value) {
+        match piece {
+            Piece::Stem(stem) => words.push(format!("{stem}*")),
+            Piece::Words(text) => words.extend(
+                text.split(|c: char| c.is_whitespace() || "\"(),|!:*?~\\[]{}^<>=".contains(c))
+                    .map(|w| w.trim_start_matches(['-', '+']))
+                    .filter(|w| !w.is_empty())
+                    .map(|w| match w {
+                        "AND" | "OR" | "NOT" => w.to_lowercase(),
+                        w => w.to_owned(),
+                    }),
+            ),
+        }
+    }
     let joined = words.join(" ");
     match (phrase, words.len()) {
         (true, _) => format!("\"{joined}\""),
@@ -420,6 +498,7 @@ mod tests {
         caps.search_any = BooleanSupport::WithinField;
         caps.search_none = BooleanSupport::Anywhere;
         caps.search_nesting = true;
+        caps.search_truncation = crate::TRUNCATES.to_vec();
         caps.relations = Relation::ALL.to_vec();
         caps
     }
@@ -537,6 +616,68 @@ mod tests {
         let p = plan(tree).unwrap();
         assert_eq!(p.filters, ["title.search:a b"]);
         assert_eq!(p.search.as_deref(), Some("x y"));
+    }
+
+    #[test]
+    fn truncated_words_go_to_the_unstemmed_fields() {
+        // As the issue has it (#348): the phrase stays stemmed.
+        let p = plan(QueryNode::All(vec![
+            QueryNode::phrase(TermField::Keywords, "sedation interruption"),
+            term(TermField::Keywords, "ventilat*"),
+        ]))
+        .unwrap();
+        assert_eq!(p.search.as_deref(), Some(r#""sedation interruption""#));
+        assert_eq!(p.filters, ["fulltext.search.exact:ventilat*"]);
+        let p = plan(term(TermField::Title, "intensive care anti-inflam* sedat*")).unwrap();
+        assert_eq!(
+            p.filters,
+            [
+                "title.search:intensive care anti",
+                "title.search.exact:inflam* sedat*"
+            ]
+        );
+        // No OR between filters: the whole any goes to the exact field.
+        let p = plan(QueryNode::Any(vec![
+            term(TermField::Abstract, "ventilat*"),
+            term(TermField::Abstract, "mechanical ventilat*"),
+            QueryNode::phrase(TermField::Abstract, "iron lung"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            p.filters,
+            [r#"abstract.search.exact:ventilat* OR (mechanical ventilat*) OR "iron lung""#]
+        );
+        // Left out: each on its own, and a term's words together.
+        let p = plan(QueryNode::None(vec![
+            term(TermField::Keywords, "child"),
+            term(TermField::Keywords, "sedation ventilat*"),
+            term(TermField::Author, "smit*"),
+        ]))
+        .unwrap();
+        assert_eq!(p.search.as_deref(), Some("NOT (child)"));
+        assert_eq!(
+            p.filters,
+            [
+                "fulltext.search.exact:!sedation ventilat*",
+                "raw_author_name.search:!smit*",
+            ]
+        );
+        let p = plan(QueryNode::Any(vec![
+            term(TermField::Author, "smit*"),
+            term(TermField::Author, "jones"),
+        ]));
+        assert_eq!(
+            p.unwrap().filters,
+            ["raw_author_name.search:smit* OR jones"]
+        );
+        assert_eq!(
+            plan(term(TermField::Container, "anaesth*")).unwrap_err(),
+            "OpenAlex can't search for truncated words (like ventilat*) by journal"
+        );
+        assert_eq!(
+            plan(QueryNode::phrase(TermField::Title, "mechanical ventilat*")).unwrap_err(),
+            "OpenAlex can't search for a truncated word inside a phrase"
+        );
     }
 
     #[test]

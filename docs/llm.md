@@ -104,7 +104,7 @@ errors[], error_kinds[]   sources that failed (searching, looking up, asked for 
 |---|---|
 | `verify` | Check citations (text or fields; one or a batch). The main tool |
 | `lookup` | Resolve identifiers or article URLs to full records; `full` adds notices, open access and the abstract from any source (`abstract_source`) |
-| `search` | Find works by keywords or a query tree (`all`/`any`/`none` of keywords, title, author, journal, abstract, years, type, `study_kind`, `cites`, `not_retracted`, …) |
+| `search` | Find works by keywords or a query tree (`all`/`any`/`none` of keywords, title, author, journal, abstract, years, type, `study_kind`, `cites`, `not_retracted`, …). `ventilat*` finds every word so begun |
 | `search_supports` | Check a query tree against a source before searching (offline, free) |
 | `identify` | Work out which work a document is, from its first page's text |
 | `references` | List the works a work cites |

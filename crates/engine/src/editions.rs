@@ -133,7 +133,8 @@ impl Engine {
         q: &SearchQuery,
         v: &mut Verification,
     ) -> Option<Vec<SourceRecord>> {
-        let SearchReport { page, usage, .. } = self.search(Some(source.as_str()), q).await.ok()?;
+        let searched = self.search_literally(Some(source.as_str()), q).await;
+        let SearchReport { page, usage, .. } = searched.ok()?;
         if let Some(usage) = usage {
             v.report.usage.push((source.clone(), usage));
         }

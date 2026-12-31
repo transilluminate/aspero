@@ -1599,6 +1599,11 @@ fn a_refusal_says_why_as_a_case() {
     let french = SearchNode::Filter {
         filter: SearchFilterValue::Language { code: "fr".into() },
     };
+    let truncated_phrase = SearchNode::Term {
+        field: SearchField::Title,
+        value: "mechanical ventilat*".into(),
+        phrase: true,
+    };
     for (source, query, reason) in [
         (
             "openalex",
@@ -1636,6 +1641,22 @@ fn a_refusal_says_why_as_a_case() {
             },
         ),
         ("crossref", phrase, SearchRefusalReason::Phrases),
+        (
+            "openlibrary",
+            term(SearchField::Title, "ventilat*"),
+            SearchRefusalReason::Truncation {
+                field: SearchField::Title,
+                in_phrase: false,
+            },
+        ),
+        (
+            "europepmc",
+            truncated_phrase,
+            SearchRefusalReason::Truncation {
+                field: SearchField::Title,
+                in_phrase: true,
+            },
+        ),
         (
             "openlibrary",
             term(SearchField::Identifier, "10.1038/nature14539"),
@@ -1688,7 +1709,43 @@ fn a_refusal_says_why_as_a_case() {
             sort: SearchSort::Newest
         }
     );
-    // Nobody's fault but the query's: no source is named.
+    // Nobody's fault but the query's: no source is named, by either.
+    let wildcard = term(SearchField::Title, "health of wom?n");
+    let refusal = aspero
+        .search_supports(Some("openalex".into()), wildcard.clone(), None)
+        .unwrap();
+    let reason = SearchRefusalReason::WildcardInside {
+        field: SearchField::Title,
+        word: "wom?n".into(),
+    };
+    assert_eq!((&refusal.source, &refusal.reason), (&None, &reason));
+    let mut as_text = search_request("");
+    as_text.title = Some("health of wom?n".into());
+    let as_tree = SearchRequest {
+        query: Some(wildcard),
+        ..search_request("")
+    };
+    for request in [as_tree, as_text] {
+        let failure = block_on(aspero.search(request, Patience::Offline, None))
+            .unwrap()
+            .failure
+            .unwrap();
+        assert_eq!(failure.kind, ErrorKind::BadRequest);
+        assert_eq!(failure.refusal.as_ref(), Some(&refusal));
+    }
+    // One in English alone is no refusal of a search's.
+    let request = SearchRequest {
+        query: Some(term(SearchField::Identifier, "nature14539")),
+        ..search_request("")
+    };
+    let failure = block_on(aspero.search(request, Patience::Offline, None))
+        .unwrap()
+        .failure
+        .unwrap();
+    assert_eq!(
+        (failure.kind, failure.refusal),
+        (ErrorKind::BadRequest, None)
+    );
     let bad = aspero
         .search_supports(None, term(SearchField::Identifier, "nature14539"), None)
         .unwrap();

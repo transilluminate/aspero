@@ -92,7 +92,10 @@ pub enum SearchNode {
     },
     /// Words in a field, or with `phrase`, the words together in order.
     /// The value is searched as written: quotes and operators in it are
-    /// never syntax.
+    /// never syntax. A `*` ending a word of three letters or more
+    /// truncates it (`ventilat*`): OpenAlex, Europe PMC and DataCite find
+    /// every word so begun, outside phrases; where one can't be, the search
+    /// is refused (`truncation`), never made with the stem alone.
     Term {
         field: SearchField,
         value: String,

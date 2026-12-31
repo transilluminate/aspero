@@ -102,6 +102,8 @@ impl OpenLibrary {
         capabilities.search_any = BooleanSupport::Anywhere;
         capabilities.search_none = BooleanSupport::Anywhere;
         capabilities.search_nesting = true;
+        // No truncated words: its words are stemmed, so `economi*` finds
+        // fewer works than `economic` (checked live 2026-12-31).
         OpenLibrary {
             config,
             http,

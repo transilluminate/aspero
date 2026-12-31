@@ -16,7 +16,8 @@
 //!   `abstract`, `author_id`, each a string, with `"phrase": true` for the
 //!   words together; and `id` (or `identifier`), the work an identifier
 //!   names: a DOI, `pmid:`, `pmcid:`, `arXiv:`, an OpenAlex `W…` id, an
-//!   ISBN, …;
+//!   ISBN, …. A `*` ending a word of three letters or more truncates it
+//!   (`ventilat*`), outside phrases, at the sources that can;
 //! - filters: `years` (`{"from": 2017, "to": 2020}`, either optional, or a
 //!   year), `type` (a CSL type), `open_access` (a boolean), `language` (ISO
 //!   639-1), `study_kind` (`review`, `systematic_review`, `meta_analysis`,
@@ -223,13 +224,10 @@ impl schemars::JsonSchema for QueryTree {
             term("keywords", "words anywhere in the record"),
             term("title", "words of the title"),
             term("author", "an author's name"),
-            term(
-                "container",
-                "where the work appeared: the journal, or the book for a chapter",
-            ),
+            term("container", "the journal, or the book for a chapter"),
             term("journal", "the same as container"),
             term("abstract", "words of the abstract"),
-            term("author_id", "an author's ORCID, or OpenAlex author id"),
+            term("author_id", "an ORCID or OpenAlex author id"),
             term(
                 "id",
                 "the work an identifier names: a DOI, pmid:…, pmcid:…, arXiv:…, an \
@@ -288,7 +286,7 @@ impl schemars::JsonSchema for QueryTree {
             ),
         ];
         schemars::Schema::try_from(json!({
-            "description": "A query tree: each node an object with one key; a term may add \"phrase\": true, for its words together and in order.",
+            "description": "A query tree: each node an object with one key; a term may add \"phrase\": true, for its words together and in order. Outside phrases, ventilat* (3+ letters) finds every word so begun.",
             "anyOf": alternatives,
         }))
         .expect("an object is a schema")

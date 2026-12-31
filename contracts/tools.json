@@ -111,7 +111,7 @@
               },
               {
                 "additionalProperties": false,
-                "description": "where the work appeared: the journal, or the book for a chapter",
+                "description": "the journal, or the book for a chapter",
                 "properties": {
                   "container": {
                     "type": "string"
@@ -159,7 +159,7 @@
               },
               {
                 "additionalProperties": false,
-                "description": "an author's ORCID, or OpenAlex author id",
+                "description": "an ORCID or OpenAlex author id",
                 "properties": {
                   "author_id": {
                     "type": "string"
@@ -345,7 +345,7 @@
                 "type": "object"
               }
             ],
-            "description": "A query tree: each node an object with one key; a term may add \"phrase\": true, for its words together and in order."
+            "description": "A query tree: each node an object with one key; a term may add \"phrase\": true, for its words together and in order. Outside phrases, ventilat* (3+ letters) finds every word so begun."
           },
           "SortBy": {
             "description": "Order of the hits: `relevance` (best match first), `newest` or `most_cited`.",

@@ -3,6 +3,34 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.60.0
+
+Changed:
+
+- A `*` ending a word of three letters or more in a search truncates it:
+  `ventilat*` finds ventilation, ventilator and the rest, at OpenAlex,
+  Europe PMC and DataCite. It was searched for as the bare stem, which is
+  hardly ever a word, and found next to nothing without saying so (#348).
+  In keywords, a title, an author or a container it does as in a query
+  tree. Open Library, Crossref and, for a journal's name, OpenAlex refuse
+  one with the reason, as all do inside a phrase.
+- A wildcard inside a word (`wom?n`, `randomi*ed`) is an invalid query,
+  whose message says to give each spelling. It was dropped or escaped.
+- **Swift:** `SearchRefusalReason` gains `truncation(field:inPhrase:)` and,
+  for a wildcard inside a word, `wildcardInside(field:word:)`, which
+  `searchSupports` gives and the search's `badRequest` carries as its
+  `refusal` (#349). Rust: `RefusalReason::Truncation` and
+  `WildcardInside`, `Capabilities::search_truncation` and
+  `aspero_core::truncation`; `QueryNode::validate` and
+  `EngineError::InvalidQuery` give a `Refusal`, not a `String`.
+
+Fixed:
+
+- Checking a citation, OpenAlex refused to search for a title holding a
+  footnote's star ("Effects of sedation*") or a letter lost to a bad
+  encoding ("Na?ve T cells"), or of one word with a question mark
+  ("Sepsis?"): it took the mark for a wildcard. It's asked for the words.
+
 ## 0.59.0
 
 Changed:

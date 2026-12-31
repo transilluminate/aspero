@@ -40,6 +40,7 @@ pub mod refusal;
 pub mod resilience;
 pub mod site;
 pub mod tagged;
+pub mod truncation;
 pub mod webpage;
 pub mod work;
 

@@ -6,13 +6,19 @@
 //! group. A `|` is read as an OR too: one with an empty side is refused
 //! (HTTP 400, "Search value contains an empty OR operand", a table row's
 //! `… | 10.1136/… | 27660368`, checked live 2026-11-22). A minus doesn't
-//! exclude, and wildcards need the exact search, so neither is touched.
+//! exclude, so it isn't touched. A `*` or `?` it takes for a wildcard is
+//! refused (HTTP 400: they need the exact search), and it takes for one a
+//! title's footnote mark ("Effects of sedation*"), a letter lost to a bad
+//! encoding ("Na?ve T cells") and a title of one word ("Sepsis?"), but not
+//! the `?` ending a word among others ("What is sepsis?"; checked live
+//! 2026-12-31).
 //!
 //! A query tree's operators are its structure; its leaves go through
 //! [`crate::tree`]'s own `text_value`, which drops every syntax character.
 
 /// `text` (a title, author, journal or keywords read from a citation) with
-/// OpenAlex's syntax made plain: `|` a space, a standalone `AND`, `OR` or
+/// OpenAlex's syntax made plain: `|`, `*` and a `?` that would be a
+/// wildcard a space, a standalone `AND`, `OR` or
 /// `NOT` lower-cased (a word, then: "NOT ALL SEPSIS IS THE SAME" finds the
 /// paper, not 25,701 works without "all sepsis is the same"), and an
 /// unmatched `"` or bracket dropped, as are empty pairs. Balanced quotes
@@ -20,9 +26,15 @@
 /// brackets are all searched for, like the rest. Unchanged text is
 /// returned as it is.
 pub(crate) fn plain(text: &str) -> String {
+    let alone = text.contains('"') || text.split_whitespace().nth(1).is_none();
+    let mut following = text.chars().skip(1);
     let mut chars: Vec<Option<char>> = text
         .chars()
-        .map(|c| Some(if c == '|' { ' ' } else { c }))
+        .map(|c| {
+            let inside = following.next().is_some_and(char::is_alphanumeric);
+            let syntax = matches!(c, '|' | '*') || (c == '?' && (inside || alone));
+            Some(if syntax { ' ' } else { c })
+        })
         .collect();
     drop_unmatched(&mut chars);
     drop_empty_pairs(&mut chars);
@@ -207,5 +219,19 @@ mod tests {
         ] {
             assert_eq!(plain(text), text);
         }
+    }
+
+    #[test]
+    fn marks_openalex_would_take_for_wildcards_go() {
+        assert_eq!(plain("Effects of sedation*"), "Effects of sedation");
+        assert_eq!(plain("HLA-B*27"), "HLA-B 27");
+        assert_eq!(plain("Na?ve T cells"), "Na ve T cells");
+        assert_eq!(plain("Sepsis?"), "Sepsis");
+        assert_eq!(plain(r#""Who cares?" asked"#), r#""Who cares " asked"#);
+        // A question mark that ends a word among others is only that.
+        for text in ["What is sepsis?", "Sepsis? A review"] {
+            assert_eq!(plain(text), text);
+        }
+        assert_eq!(keywords("Sepsis? | 2013"), "Sepsis OR 2013");
     }
 }

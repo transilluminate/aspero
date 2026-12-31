@@ -30,6 +30,11 @@ pub struct WorkOpenAccess {
     pub open_access: Option<OpenAccess>,
     /// The PMID and PMCID the record lacks and another's has.
     pub gained_ids: Vec<WorkId>,
+    /// The providers asked about it, whatever they answered, in priority
+    /// order: those that report open access and take one of its
+    /// identifiers, but its record's own, which has said. None for a work
+    /// with a PDF a program can fetch.
+    pub asked: Vec<ProviderId>,
     /// The providers that failed when asked: one may know of a copy, so
     /// it's worth asking again. With no free copy and none of these, nobody
     /// knows of one. Of a call past the cache, also those whose old answer
@@ -62,7 +67,13 @@ impl Engine {
             .collect();
         let asked = self.ask_open_access(&wanted, &mut out.usage).await;
         let mut errors: Vec<Vec<EngineError>> = vec![Vec::new(); works.len()];
+        let mut sources: Vec<Vec<ProviderId>> = vec![Vec::new(); works.len()];
         for one in &asked {
+            let found = one.found.iter().map(|(i, r)| (*i, &r.source));
+            let missed = one.failed.iter().map(|(i, a)| (*i, &a.provider));
+            for (i, provider) in found.chain(missed) {
+                sources[i].push(provider.clone());
+            }
             let failed = one.failed.iter().filter_map(|(i, a)| match &a.outcome {
                 Outcome::Failed(error) => Some((*i, a.provider.clone(), error.clone())),
                 _ => None,
@@ -77,8 +88,9 @@ impl Engine {
         out.works = records
             .into_iter()
             .zip(works)
-            .zip(errors)
-            .map(|((record, given), errors)| WorkOpenAccess {
+            .zip(sources.into_iter().zip(errors))
+            .map(|((record, given), (asked, errors))| WorkOpenAccess {
+                asked,
                 errors: if has_pdf(&record) { Vec::new() } else { errors },
                 gained_ids: record.ids[given.ids.len()..].to_vec(),
                 open_access: record.work.open_access,

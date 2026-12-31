@@ -203,6 +203,7 @@ async fn works_in_hand_are_asked_about_at_every_source() {
     closed.status = Some("closed".into());
     closed.source = Some("openalex".into());
     let mut at_openalex = deep_learning();
+    at_openalex.source = aspero_core::ProviderId::from_static("openalex");
     at_openalex.work.open_access = Some(closed);
     let mut work = deep_learning();
     work.source = aspero_core::ProviderId::from_static("crossref");
@@ -216,6 +217,13 @@ async fn works_in_hand_are_asked_about_at_every_source() {
     assert_eq!(oa.source.as_deref(), Some("europepmc"));
     assert!(has_places(&found.gained_ids) && found.gained_ids.len() == 2);
     assert!(found.errors.is_empty());
+    let names = |asked: &[aspero_core::ProviderId]| -> Vec<String> {
+        asked.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(names(&found.asked), ["openalex", "europepmc"]);
+    // Not its own source, which has said.
+    let report = both.open_access(&[&at_openalex]).await;
+    assert_eq!(names(&report.works[0].asked), ["europepmc"]);
 
     let with_pdf = free_pdf(work.clone(), "openalex");
     let down = engine(vec![
@@ -224,7 +232,8 @@ async fn works_in_hand_are_asked_about_at_every_source() {
     ]);
     let report = down.open_access(&[&work, &with_pdf]).await;
     assert_eq!(report.works[0].errors.len(), 1);
+    assert_eq!(names(&report.works[0].asked), ["openalex", "europepmc"]);
     assert!(!report.works[0].open_access.as_ref().unwrap().is_oa);
     assert_eq!(report.works[1].open_access, with_pdf.work.open_access);
-    assert!(report.works[1].errors.is_empty());
+    assert!(report.works[1].errors.is_empty() && report.works[1].asked.is_empty());
 }

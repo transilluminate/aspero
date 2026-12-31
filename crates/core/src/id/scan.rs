@@ -854,7 +854,8 @@ mod tests {
         assert!(scan("arXiv:1201.11701").is_empty());
     }
 
-    /// The first implementation of `scan_line`, for comparison.
+    /// The first implementation of `scan_line`, for comparison, with the
+    /// rule since added.
     fn reference_scan_line(line: &str) -> Vec<(WorkId, Range<usize>)> {
         let mut found = Vec::new();
         let mut label: Option<(IdKind, usize)> = None;
@@ -869,8 +870,10 @@ mod tests {
                 label = Some((kind, start));
                 continue;
             }
+            // A piece with its own prefix is its own label.
             let labelled = label
                 .take()
+                .filter(|_| !prefixed(cleaned))
                 .and_then(|(kind, at)| Some((WorkId::parse_as(kind, cleaned).ok()?, at)));
             if let Some((id, at)) = labelled {
                 found.push((id, at..span.end));

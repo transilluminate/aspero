@@ -9,7 +9,8 @@ use std::time::Duration;
 use aspero_ffi::mcp::{
     HostImageType, HostPrompt, HostPromptArgument, HostPromptMessage, HostPromptRole, HostTool,
     HostToolError, HostToolImage, HostToolResult, McpActivity, McpCaller, McpError, McpErrorKind,
-    McpHoldings, McpHost, McpKey, McpServer, McpServerConfig,
+    McpHoldings, McpHost, McpKey, McpServer, McpServerConfig, McpSessionLimit,
+    McpSessionLimitOutcome,
 };
 use aspero_ffi::{Aspero, Config};
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ const TOKEN_SHA256: &str = "930eb69d84548d91c02c9c71df25e004feb1a0e0bc49831ea47e
 struct App {
     callers: Mutex<Vec<McpCaller>>,
     activity: Mutex<Vec<McpActivity>>,
+    limits: Mutex<Vec<McpSessionLimit>>,
     /// Tools beyond `history_recent`, for `hostToolsChanged()`.
     more: Mutex<Vec<HostTool>>,
     /// Its prompts, for `hostPromptsChanged()`.
@@ -90,6 +92,10 @@ impl McpHost for App {
 
     fn activity(&self, activity: McpActivity) {
         self.activity.lock().unwrap().push(activity);
+    }
+
+    fn session_limit(&self, event: McpSessionLimit) {
+        self.limits.lock().unwrap().push(event);
     }
 
     fn prompts(&self) -> Vec<HostPrompt> {
@@ -175,6 +181,7 @@ fn config(port: u16, scopes: &[&str]) -> McpServerConfig {
         keys: vec![key(scopes)],
         session_budget_usd: 0.25,
         engine_tools: true,
+        max_sessions_per_key: 16,
     }
 }
 
@@ -535,6 +542,8 @@ impl McpHost for Drawer {
     }
 
     fn activity(&self, _: McpActivity) {}
+
+    fn session_limit(&self, _: McpSessionLimit) {}
 }
 
 /// An app's images reach the agent as MCP `image` content after its
@@ -591,6 +600,48 @@ fn an_apps_images_reach_the_agent_after_its_text() {
              bytes don't start with PNG's signature"
         );
     });
+    rt.block_on(server.stop());
+}
+
+/// The limit an app sets on a key's sessions, and what it hears when a key
+/// is at it.
+#[test]
+fn an_app_limits_a_keys_sessions_and_hears_when_one_is_refused() {
+    let aspero = Aspero::new(Config::default()).unwrap();
+    let app = Arc::new(App::default());
+    let port = free_port();
+    let rt = runtime();
+    let mut config = config(port, &["history.read"]);
+    config.max_sessions_per_key = 1;
+    let host = Some(app.clone() as Arc<dyn McpHost>);
+    let server = rt.block_on(McpServer::start(aspero, config, host, None));
+    let server = server.unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let statuses = rt.block_on(async {
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}});
+        let (first, _) = rpc(&http, port, TOKEN, &mut None, init.clone()).await;
+        let (second, _) = rpc(&http, port, TOKEN, &mut None, init).await;
+        [first, second]
+    });
+    assert_eq!(statuses, [200, 429]);
+    let heard = || app.limits.lock().unwrap().clone();
+    for _ in 0..200 {
+        if !heard().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        heard(),
+        [McpSessionLimit {
+            key_id: "k1".into(),
+            key_name: "Test agent".into(),
+            limit: 1,
+            outcome: McpSessionLimitOutcome::Refused,
+        }]
+    );
     rt.block_on(server.stop());
 }
 

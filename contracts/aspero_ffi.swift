@@ -2167,6 +2167,13 @@ public protocol McpHost: AnyObject, Sendable {
     func activity(activity: McpActivity) 
     
     /**
+     * A key opened one session more than `McpServerConfig` lets it have:
+     * its longest idle one was ended for it, or it was refused. From the
+     * same thread as `activity`, in order.
+     */
+    func sessionLimit(event: McpSessionLimit) 
+    
+    /**
      * The app's prompts: asked at start and on `hostPromptsChanged()`.
      * Empty: the server declares no prompts.
      */
@@ -2301,6 +2308,20 @@ open func activity(activity: McpActivity)  {try! rustCall() {
     uniffi_aspero_ffi_fn_method_mcphost_activity(
             self.uniffiCloneHandle(),
         FfiConverterTypeMcpActivity_lower(activity),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * A key opened one session more than `McpServerConfig` lets it have:
+     * its longest idle one was ended for it, or it was refused. From the
+     * same thread as `activity`, in order.
+     */
+open func sessionLimit(event: McpSessionLimit)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aspero_ffi_fn_method_mcphost_session_limit(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMcpSessionLimit_lower(event),uniffiCallStatus
     )
 }
 }
@@ -2477,6 +2498,30 @@ fileprivate struct UniffiCallbackInterfaceMcpHost {
                 }
                 return uniffiObj.activity(
                      activity: try FfiConverterTypeMcpActivity_lift(activity)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        sessionLimit: { (
+            uniffiHandle: UInt64,
+            event: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMcpHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.sessionLimit(
+                     event: try FfiConverterTypeMcpSessionLimit_lift(event)
                 )
             }
 
@@ -2925,20 +2970,21 @@ public protocol VerifyListener: AnyObject, Sendable {
     /**
      * The best match's notices for the claim at `index`, at most once,
      * after its `on_result` and before `verify_each` returns; only where
-     * any of these changed. `notices` is the work's complete set
-     * (retractions, corrections, concerns, newer versions), and `errors`
-     * every source that failed for the claim, once each, those that
-     * failed asking for notices too: both replace what `on_result` gave.
-     * The verdict, reason and best match never change. Asked for in
-     * chunks while the other claims are verified, and waited for at most
-     * 10 s once all are: a claim still waiting then has what arrived, and
-     * names the sources still out for it as timed out. Cancelled, no more are begun, though one being
-     * made as the call throws may still arrive, as may an `on_result`.
-     * `ids` and `openAccess` replace the best match's too: with the PMID
-     * and PMCID Europe PMC's record gives, asked for the notices, and its
-     * open access where the work had none.
+     * `work` or `errors` changed. `work` is the best match again, to
+     * replace its candidate's: with its complete `notices` (retractions,
+     * corrections, concerns, newer versions), the PMID and PMCID it lacked
+     * from Europe PMC's record, asked for the notices, and Europe PMC's
+     * `openAccess` where it had none, in its `json` too, and otherwise as
+     * it was. `errors` is every source that failed for the claim, once
+     * each, those that failed asking for notices too: to replace the
+     * result's. The verdict, reason and best match never change. Asked for
+     * in chunks while the other claims are verified, and waited for at
+     * most 10 s once all are: a claim still waiting then has what arrived,
+     * and names the sources still out for it as timed out. Cancelled, no
+     * more are begun, though one being made as the call throws may still
+     * arrive, as may an `on_result`.
      */
-    func onNotices(index: UInt32, notices: [Notice], ids: [String], openAccess: OpenAccess?, errors: [Failure]) 
+    func onNotices(index: UInt32, work: Work, errors: [Failure]) 
     
 }
 /**
@@ -3013,27 +3059,26 @@ open func onResult(result: Verification)  {try! rustCall() {
     /**
      * The best match's notices for the claim at `index`, at most once,
      * after its `on_result` and before `verify_each` returns; only where
-     * any of these changed. `notices` is the work's complete set
-     * (retractions, corrections, concerns, newer versions), and `errors`
-     * every source that failed for the claim, once each, those that
-     * failed asking for notices too: both replace what `on_result` gave.
-     * The verdict, reason and best match never change. Asked for in
-     * chunks while the other claims are verified, and waited for at most
-     * 10 s once all are: a claim still waiting then has what arrived, and
-     * names the sources still out for it as timed out. Cancelled, no more are begun, though one being
-     * made as the call throws may still arrive, as may an `on_result`.
-     * `ids` and `openAccess` replace the best match's too: with the PMID
-     * and PMCID Europe PMC's record gives, asked for the notices, and its
-     * open access where the work had none.
+     * `work` or `errors` changed. `work` is the best match again, to
+     * replace its candidate's: with its complete `notices` (retractions,
+     * corrections, concerns, newer versions), the PMID and PMCID it lacked
+     * from Europe PMC's record, asked for the notices, and Europe PMC's
+     * `openAccess` where it had none, in its `json` too, and otherwise as
+     * it was. `errors` is every source that failed for the claim, once
+     * each, those that failed asking for notices too: to replace the
+     * result's. The verdict, reason and best match never change. Asked for
+     * in chunks while the other claims are verified, and waited for at
+     * most 10 s once all are: a claim still waiting then has what arrived,
+     * and names the sources still out for it as timed out. Cancelled, no
+     * more are begun, though one being made as the call throws may still
+     * arrive, as may an `on_result`.
      */
-open func onNotices(index: UInt32, notices: [Notice], ids: [String], openAccess: OpenAccess?, errors: [Failure])  {try! rustCall() {
+open func onNotices(index: UInt32, work: Work, errors: [Failure])  {try! rustCall() {
         uniffiCallStatus in
     uniffi_aspero_ffi_fn_method_verifylistener_on_notices(
             self.uniffiCloneHandle(),
         FfiConverterUInt32.lower(index),
-        FfiConverterSequenceTypeNotice.lower(notices),
-        FfiConverterSequenceString.lower(ids),
-        FfiConverterOptionTypeOpenAccess.lower(openAccess),
+        FfiConverterTypeWork_lower(work),
         FfiConverterSequenceTypeFailure.lower(errors),uniffiCallStatus
     )
 }
@@ -3094,9 +3139,7 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
         onNotices: { (
             uniffiHandle: UInt64,
             index: UInt32,
-            notices: RustBuffer,
-            ids: RustBuffer,
-            openAccess: RustBuffer,
+            work: RustBuffer,
             errors: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
@@ -3108,9 +3151,7 @@ fileprivate struct UniffiCallbackInterfaceVerifyListener {
                 }
                 return uniffiObj.onNotices(
                      index: try FfiConverterUInt32.lift(index),
-                     notices: try FfiConverterSequenceTypeNotice.lift(notices),
-                     ids: try FfiConverterSequenceString.lift(ids),
-                     openAccess: try FfiConverterOptionTypeOpenAccess.lift(openAccess),
+                     work: try FfiConverterTypeWork_lift(work),
                      errors: try FfiConverterSequenceTypeFailure.lift(errors)
                 )
             }
@@ -7720,6 +7761,14 @@ public struct McpServerConfig: Equatable, Hashable {
      * Whether the engine's tools are served, or only the app's.
      */
     public var engineTools: Bool
+    /**
+     * Sessions a key may have open at once, at least 1. Opening one more
+     * ends the one the key has left idle longest, if that's been for 30
+     * seconds with no request in flight; with none, the new one is refused
+     * (429). `McpHost.sessionLimit` hears of either. A session idle for
+     * five minutes ends anyway.
+     */
+    public var maxSessionsPerKey: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7733,11 +7782,19 @@ public struct McpServerConfig: Equatable, Hashable {
          */sessionBudgetUsd: Double = Double(0.25), 
         /**
          * Whether the engine's tools are served, or only the app's.
-         */engineTools: Bool = true) {
+         */engineTools: Bool = true, 
+        /**
+         * Sessions a key may have open at once, at least 1. Opening one more
+         * ends the one the key has left idle longest, if that's been for 30
+         * seconds with no request in flight; with none, the new one is refused
+         * (429). `McpHost.sessionLimit` hears of either. A session idle for
+         * five minutes ends anyway.
+         */maxSessionsPerKey: UInt32 = UInt32(16)) {
         self.port = port
         self.keys = keys
         self.sessionBudgetUsd = sessionBudgetUsd
         self.engineTools = engineTools
+        self.maxSessionsPerKey = maxSessionsPerKey
     }
 
     
@@ -7759,7 +7816,8 @@ public struct FfiConverterTypeMcpServerConfig: FfiConverterRustBuffer {
                 port: FfiConverterUInt16.read(from: &buf), 
                 keys: FfiConverterSequenceTypeMcpKey.read(from: &buf), 
                 sessionBudgetUsd: FfiConverterDouble.read(from: &buf), 
-                engineTools: FfiConverterBool.read(from: &buf)
+                engineTools: FfiConverterBool.read(from: &buf), 
+                maxSessionsPerKey: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -7768,6 +7826,7 @@ public struct FfiConverterTypeMcpServerConfig: FfiConverterRustBuffer {
         FfiConverterSequenceTypeMcpKey.write(value.keys, into: &buf)
         FfiConverterDouble.write(value.sessionBudgetUsd, into: &buf)
         FfiConverterBool.write(value.engineTools, into: &buf)
+        FfiConverterUInt32.write(value.maxSessionsPerKey, into: &buf)
     }
 }
 
@@ -7784,6 +7843,80 @@ public func FfiConverterTypeMcpServerConfig_lift(_ buf: RustBuffer) throws -> Mc
 #endif
 public func FfiConverterTypeMcpServerConfig_lower(_ value: McpServerConfig) -> RustBuffer {
     return FfiConverterTypeMcpServerConfig.lower(value)
+}
+
+
+/**
+ * A key opening one session more than it may have open: for the app to say
+ * so.
+ */
+public struct McpSessionLimit: Equatable, Hashable {
+    public var keyId: String
+    public var keyName: String
+    /**
+     * The most sessions a key may have open:
+     * `McpServerConfig.maxSessionsPerKey`.
+     */
+    public var limit: UInt32
+    public var outcome: McpSessionLimitOutcome
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(keyId: String, keyName: String, 
+        /**
+         * The most sessions a key may have open:
+         * `McpServerConfig.maxSessionsPerKey`.
+         */limit: UInt32, outcome: McpSessionLimitOutcome) {
+        self.keyId = keyId
+        self.keyName = keyName
+        self.limit = limit
+        self.outcome = outcome
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpSessionLimit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSessionLimit: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSessionLimit {
+        return
+            try McpSessionLimit(
+                keyId: FfiConverterString.read(from: &buf), 
+                keyName: FfiConverterString.read(from: &buf), 
+                limit: FfiConverterUInt32.read(from: &buf), 
+                outcome: FfiConverterTypeMcpSessionLimitOutcome.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpSessionLimit, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.keyId, into: &buf)
+        FfiConverterString.write(value.keyName, into: &buf)
+        FfiConverterUInt32.write(value.limit, into: &buf)
+        FfiConverterTypeMcpSessionLimitOutcome.write(value.outcome, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSessionLimit_lift(_ buf: RustBuffer) throws -> McpSessionLimit {
+    return try FfiConverterTypeMcpSessionLimit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSessionLimit_lower(_ value: McpSessionLimit) -> RustBuffer {
+    return FfiConverterTypeMcpSessionLimit.lower(value)
 }
 
 
@@ -8614,6 +8747,14 @@ public struct OpenAccessLookup: Equatable, Hashable {
      */
     public var work: Work
     /**
+     * The sources asked about it, whatever they answered: those that say
+     * where works can be read free and take one of its identifiers, but
+     * its own `source`, whose record has said. With no free copy and no
+     * `errors`, none of these nor its own knows of one. Empty for a work
+     * given with a PDF a program can fetch.
+     */
+    public var asked: [String]
+    /**
      * The sources that failed when asked: one of them may know of a copy,
      * so ask again later. Empty with no free copy: nobody knows of one.
      * Asked `fresh`, also those whose old answer stood in for a new one.
@@ -8630,12 +8771,20 @@ public struct OpenAccessLookup: Equatable, Hashable {
          * `json` too).
          */work: Work, 
         /**
+         * The sources asked about it, whatever they answered: those that say
+         * where works can be read free and take one of its identifiers, but
+         * its own `source`, whose record has said. With no free copy and no
+         * `errors`, none of these nor its own knows of one. Empty for a work
+         * given with a PDF a program can fetch.
+         */asked: [String], 
+        /**
          * The sources that failed when asked: one of them may know of a copy,
          * so ask again later. Empty with no free copy: nobody knows of one.
          * Asked `fresh`, also those whose old answer stood in for a new one.
          * Empty when there's a PDF a program can fetch.
          */errors: [Failure]) {
         self.work = work
+        self.asked = asked
         self.errors = errors
     }
 
@@ -8656,12 +8805,14 @@ public struct FfiConverterTypeOpenAccessLookup: FfiConverterRustBuffer {
         return
             try OpenAccessLookup(
                 work: FfiConverterTypeWork.read(from: &buf), 
+                asked: FfiConverterSequenceString.read(from: &buf), 
                 errors: FfiConverterSequenceTypeFailure.read(from: &buf)
         )
     }
 
     public static func write(_ value: OpenAccessLookup, into buf: inout [UInt8]) {
         FfiConverterTypeWork.write(value.work, into: &buf)
+        FfiConverterSequenceString.write(value.asked, into: &buf)
         FfiConverterSequenceTypeFailure.write(value.errors, into: &buf)
     }
 }
@@ -13803,6 +13954,84 @@ public func FfiConverterTypeMcpErrorKind_lift(_ buf: RustBuffer) throws -> McpEr
 #endif
 public func FfiConverterTypeMcpErrorKind_lower(_ value: McpErrorKind) -> RustBuffer {
     return FfiConverterTypeMcpErrorKind.lower(value)
+}
+
+
+
+
+public enum McpSessionLimitOutcome: Equatable, Hashable {
+    
+    /**
+     * The key's longest idle session (one that had called no tool, if
+     * any) was ended for the new one, after
+     * `idle_seconds` without a request. Its agent, if it's still there, is
+     * told so (404) at its next request, and should open another.
+     */
+    case ended(idleSeconds: UInt64
+    )
+    /**
+     * The new one was refused (429): none had been idle long enough.
+     */
+    case refused
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension McpSessionLimitOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSessionLimitOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = McpSessionLimitOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSessionLimitOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ended(idleSeconds: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 2: return .refused
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: McpSessionLimitOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .ended(idleSeconds):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(idleSeconds, into: &buf)
+            
+        
+        case .refused:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSessionLimitOutcome_lift(_ buf: RustBuffer) throws -> McpSessionLimitOutcome {
+    return try FfiConverterTypeMcpSessionLimitOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSessionLimitOutcome_lower(_ value: McpSessionLimitOutcome) -> RustBuffer {
+    return FfiConverterTypeMcpSessionLimitOutcome.lower(value)
 }
 
 
@@ -19128,7 +19357,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_verifylistener_on_result() != 28243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 63071) {
+    if (uniffi_aspero_ffi_checksum_method_verifylistener_on_notices() != 2647) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_verifyprogress_on_read() != 34769) {
@@ -19158,10 +19387,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aspero_ffi_checksum_method_mcphost_activity() != 57160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_mcphost_prompts() != 33302) {
+    if (uniffi_aspero_ffi_checksum_method_mcphost_session_limit() != 30960) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aspero_ffi_checksum_method_mcphost_prompt() != 8416) {
+    if (uniffi_aspero_ffi_checksum_method_mcphost_prompts() != 25219) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aspero_ffi_checksum_method_mcphost_prompt() != 4007) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aspero_ffi_checksum_method_mcpserver_host_prompts_changed() != 60995) {

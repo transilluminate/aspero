@@ -706,14 +706,12 @@ impl aspero_ffi::VerifyListener for Heard {
     fn on_notices(
         &self,
         index: u32,
-        notices: Vec<aspero_ffi::records::Notice>,
-        _: Vec<String>,
-        _: Option<aspero_ffi::records::OpenAccess>,
+        work: aspero_ffi::records::Work,
         errors: Vec<aspero_ffi::records::Failure>,
     ) {
         self.push(format!(
             "{index} notices {} errors {}",
-            notices.len(),
+            work.notices.len(),
             errors.len()
         ));
     }

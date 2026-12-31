@@ -33,14 +33,19 @@
 //!   key per UTC day ([`Key::daily_budget_usd`]), engine spend only, kept
 //!   in a [`Ledger`] (the cache file) so restarts don't reset it. Each
 //!   key's spend today is in [`HttpServer::status`].
+//! - **Sessions:** a key has [`HttpConfig::max_sessions_per_key`] open at
+//!   most; past it, its longest idle one ends for the new one, or the new
+//!   one is refused ([`sessions`]).
 //! - **Activity:** after every tool call the host hears who did what and
-//!   what it cost, from a thread of its own, in order.
+//!   what it cost, from a thread of its own, in order, and there too when a
+//!   session is ended or refused for its key's limit.
 
 mod auth;
 pub(crate) mod handler;
 mod host;
 mod notify;
 mod prompts;
+mod sessions;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -71,7 +76,7 @@ use tokio_util::sync::CancellationToken;
 pub use auth::sha256_hex;
 pub use host::{
     Activity, Host, HostError, HostImage, HostOutput, HostTool, ImageType, MAX_IMAGE_BYTES,
-    MAX_IMAGES, MAX_INSTRUCTIONS_CHARS, MAX_RESULT_IMAGE_BYTES,
+    MAX_IMAGES, MAX_INSTRUCTIONS_CHARS, MAX_RESULT_IMAGE_BYTES, SessionLimit, SessionLimitOutcome,
 };
 pub use prompts::{
     HostPrompt, HostPromptArgument, HostPromptMessage, MAX_PROMPT_BYTES, PromptRole,
@@ -82,6 +87,7 @@ use handler::{Authed, Handler};
 use host::Listed;
 use notify::{Changed, Listener};
 use prompts::ListedPrompt;
+use sessions::{Entry, Fit, Sessions};
 
 use crate::server::engine_tools;
 use crate::session::Reservations;
@@ -112,9 +118,12 @@ pub const PATH: &str = "/mcp";
 
 const SESSION_ID: &str = "mcp-session-id";
 
-/// Sessions a key may have open at once; more are refused (429) until one
-/// ends (closed, or idle for five minutes).
+/// Sessions a key may have open at once unless the app says
+/// ([`HttpConfig::max_sessions_per_key`]).
 pub const MAX_SESSIONS_PER_KEY: usize = 16;
+/// How long a session has been idle, at least, before it's ended to make
+/// room for another of its key's. One idle for five minutes ends anyway.
+pub const SESSION_MIN_IDLE: Duration = Duration::from_secs(30);
 
 /// A bearer key the app minted. aspero sees only its token's hash.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +156,15 @@ pub struct HttpConfig {
     pub engine_tools: bool,
     /// How long a host tool may take before the call fails.
     pub host_timeout: Duration,
+    /// Sessions a key may have open at once, at least 1. Opening one more
+    /// ends the key's longest idle one (one that has called no tool before
+    /// any that has), or is refused (429) with none idle
+    /// for [`session_min_idle`](Self::session_min_idle); the host hears of
+    /// either ([`Host::session_limit`]).
+    pub max_sessions_per_key: usize,
+    /// How long a session has been idle (no request in flight), at least,
+    /// to be ended for another.
+    pub session_min_idle: Duration,
 }
 
 impl Default for HttpConfig {
@@ -157,6 +175,8 @@ impl Default for HttpConfig {
             session_budget_usd: DEFAULT_BUDGET_USD,
             engine_tools: true,
             host_timeout: HOST_TIMEOUT,
+            max_sessions_per_key: MAX_SESSIONS_PER_KEY,
+            session_min_idle: SESSION_MIN_IDLE,
         }
     }
 }
@@ -300,7 +320,8 @@ pub(crate) struct Shared {
     unrecorded: Mutex<HashMap<(String, String), f64>>,
     session_budget_usd: f64,
     host_timeout: Duration,
-    activity: Mutex<Option<std::sync::mpsc::SyncSender<Activity>>>,
+    /// To the host's thread.
+    told: Mutex<Option<std::sync::mpsc::SyncSender<Told>>>,
     /// Each initialized session's line back to its client, for telling it
     /// the tools changed.
     listeners: Mutex<Vec<Listener>>,
@@ -396,21 +417,21 @@ impl Shared {
         });
     }
 
-    /// Hands `activity` to the host's thread, or drops it if the host is
+    /// Hands `told` to the host's thread, or drops it if the host is
     /// [`ACTIVITY_QUEUE`] behind.
-    fn report(&self, activity: Activity) {
-        if let Some(tx) = &*self.activity.lock().unwrap_or_else(PoisonError::into_inner)
-            && let Err(std::sync::mpsc::TrySendError::Full(a)) = tx.try_send(activity)
+    fn tell(&self, told: Told) {
+        if let Some(tx) = &*self.told.lock().unwrap_or_else(PoisonError::into_inner)
+            && let Err(std::sync::mpsc::TrySendError::Full(_)) = tx.try_send(told)
         {
-            tracing::debug!(target: "aspero::mcp", tool = %a.tool, "the app is behind on activity; dropped");
+            tracing::debug!(target: "aspero::mcp", "activity_dropped");
         }
     }
 }
 
-/// Who opened a session, so only that key uses it.
-struct Owner {
-    key_id: String,
-    digest: [u8; 32],
+/// What the host's thread tells it, in order.
+enum Told {
+    Activity(Activity),
+    SessionLimit(SessionLimit),
 }
 
 #[derive(Default)]
@@ -426,53 +447,13 @@ struct State {
     shared: Arc<Shared>,
     service: StreamableHttpService<Handler, LocalSessionManager>,
     manager: Arc<LocalSessionManager>,
-    owners: Mutex<HashMap<String, Owner>>,
+    sessions: Sessions,
     usage: Mutex<Usage>,
     /// Cancelled once the server is stopping: no request is served after.
     stopping: CancellationToken,
-    /// Sessions each key (by id) is opening: not yet in `owners`.
-    opening: Mutex<HashMap<String, usize>>,
-}
-
-/// A place held for a session a key is opening, until its owner is on
-/// record.
-struct Opening<'a> {
-    state: &'a State,
-    key_id: String,
-}
-
-impl Drop for Opening<'_> {
-    fn drop(&mut self) {
-        let mut opening = self
-            .state
-            .opening
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(n) = opening.get_mut(&self.key_id) {
-            *n -= 1;
-            if *n == 0 {
-                opening.remove(&self.key_id);
-            }
-        }
-    }
 }
 
 type Body = BoxBody<Bytes, Infallible>;
-
-/// 429, saying why: the key has as many sessions open as it may.
-fn too_many_sessions() -> Response<Body> {
-    let message = format!(
-        "this key has {MAX_SESSIONS_PER_KEY} MCP sessions open, the most it may: end one \
-         (DELETE {PATH} with its Mcp-Session-Id) or let one go idle for five minutes first"
-    );
-    let mut response = Response::new(Full::new(Bytes::from(message)).boxed());
-    *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::HeaderValue::from_static("text/plain; charset=utf-8"),
-    );
-    response
-}
 
 fn plain(status: StatusCode) -> Response<Body> {
     let mut response = Response::new(Full::new(Bytes::new()).boxed());
@@ -513,27 +494,21 @@ impl State {
             .get(SESSION_ID)
             .and_then(|v| v.to_str().ok())
             .map(String::from);
-        if let Some(id) = &session {
-            let owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(owner) = owners.get(id)
-                && (owner.key_id != credential.key.id || owner.digest != credential.digest)
-            {
-                return plain(StatusCode::NOT_FOUND);
-            }
-        }
-        // A request outside a session may open one: the key's place for it.
-        let _opening = match &session {
-            None if request.method() == Method::POST => {
-                match self.place(&credential.key.id).await {
-                    Some(opening) => Some(opening),
-                    None => return too_many_sessions(),
-                }
-            }
-            _ => None,
+        let in_flight = match &session {
+            Some(id) => match self.sessions.enter(id, &credential) {
+                // The GET stream stays open however idle the session is.
+                Entry::Its(in_flight) => (request.method() != Method::GET).then_some(in_flight),
+                Entry::Unknown => None,
+                Entry::Closed => return plain(StatusCode::NOT_FOUND),
+            },
+            None => None,
         };
         self.used(&credential);
         let delete = request.method() == Method::DELETE;
         request.extensions_mut().insert(Authed(credential.clone()));
+        if let Some(in_flight) = &in_flight {
+            request.extensions_mut().insert(in_flight.session());
+        }
         let response = self.service.handle(request).await;
         let opened = response
             .headers()
@@ -541,36 +516,45 @@ impl State {
             .and_then(|v| v.to_str().ok())
             .map(String::from);
         match (&session, opened) {
-            (None, Some(id)) => self.opened(&id, &credential).await,
-            (Some(id), _) if delete && response.status().is_success() => {
-                self.owners
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(id);
+            (None, Some(id)) => {
+                match self.sessions.opened(&id, &credential) {
+                    Fit::Room => {}
+                    Fit::InPlaceOf(idle) => {
+                        self.limited(&credential, SessionLimitOutcome::Ended { idle });
+                    }
+                    Fit::Refused => {
+                        self.limited(&credential, SessionLimitOutcome::Refused);
+                        return self.sessions.too_many();
+                    }
+                }
+                self.end_if_key_went(&id, &credential).await;
             }
+            (Some(id), _) if delete && response.status().is_success() => self.sessions.closed(id),
             _ => {}
         }
-        response.map(BodyExt::boxed)
+        response.map(|body| match in_flight {
+            Some(in_flight) => in_flight.until_sent(body.boxed()),
+            None => body.boxed(),
+        })
     }
 
-    /// Records that `credential`'s key opened the session `id`, and ends it
-    /// if the key went (or was re-hashed) meanwhile: [`HttpServer::set_keys`]
-    /// ends the sessions on record, which this one wasn't yet.
-    async fn opened(&self, id: &str, credential: &Credential) {
-        {
-            let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-            owners.insert(
-                id.to_owned(),
-                Owner {
-                    key_id: credential.key.id.clone(),
-                    digest: credential.digest,
-                },
-            );
-            // Forget sessions that ended on their own (idle).
-            if let Ok(live) = self.manager.sessions.try_read() {
-                owners.retain(|id, _| live.contains_key(id.as_str()));
-            }
-        }
+    /// Tells the host what the key's limit on sessions did.
+    fn limited(&self, credential: &Credential, outcome: SessionLimitOutcome) {
+        let limit = self.sessions.limit;
+        let (key, refused) = (&credential.key, outcome == SessionLimitOutcome::Refused);
+        tracing::info!(target: "aspero::mcp", key = %key.id, limit, refused, "session_limit");
+        self.shared.tell(Told::SessionLimit(SessionLimit {
+            key_id: key.id.clone(),
+            key_name: key.name.clone(),
+            limit,
+            outcome,
+        }));
+    }
+
+    /// Ends the session `id`, just opened with `credential`, if its key went
+    /// (or was re-hashed) meanwhile: [`HttpServer::set_keys`] ends the
+    /// sessions on record, which this one wasn't yet.
+    async fn end_if_key_went(&self, id: &str, credential: &Credential) {
         // After the owner's on record: `set_keys` swaps the keys before it
         // reads the owners, so one of the two sees the other.
         let current = self
@@ -582,27 +566,6 @@ impl State {
             // them.
             let _ = self.manager.close_session(&id.into()).await;
         }
-    }
-
-    /// Holds a place for a session the key `key_id` may open, unless it
-    /// has [`MAX_SESSIONS_PER_KEY`] open or opening.
-    async fn place(&self, key_id: &str) -> Option<Opening<'_>> {
-        let live = self.manager.sessions.read().await;
-        let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-        // Sessions that ended on their own (idle) don't count.
-        owners.retain(|id, _| live.contains_key(id.as_str()));
-        drop(live);
-        let open = owners.values().filter(|o| o.key_id == key_id).count();
-        let mut opening = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = opening.entry(key_id.to_owned()).or_default();
-        if open + *n >= MAX_SESSIONS_PER_KEY {
-            return None;
-        }
-        *n += 1;
-        Some(Opening {
-            state: self,
-            key_id: key_id.to_owned(),
-        })
     }
 
     fn used(&self, credential: &Credential) {
@@ -643,6 +606,11 @@ impl HttpServer {
                 "the session budget must be zero or more US dollars, not {budget}"
             )));
         }
+        if config.max_sessions_per_key == 0 {
+            return Err(StartError::Setup(
+                "a key must be allowed at least one session".into(),
+            ));
+        }
         let credentials = config
             .keys
             .into_iter()
@@ -669,13 +637,16 @@ impl HttpServer {
             .map_err(|e| StartError::Setup(e.to_string()))?
             .port();
 
-        let activity = host.clone().map(|host| {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Activity>(ACTIVITY_QUEUE);
+        let told = host.clone().map(|host| {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Told>(ACTIVITY_QUEUE);
             let spawned = std::thread::Builder::new()
                 .name("aspero-mcp-activity".into())
                 .spawn(move || {
-                    for a in rx {
-                        host.activity(a);
+                    for told in rx {
+                        match told {
+                            Told::Activity(a) => host.activity(a),
+                            Told::SessionLimit(l) => host.session_limit(l),
+                        }
                     }
                 });
             if let Err(e) = spawned {
@@ -696,7 +667,7 @@ impl HttpServer {
             unrecorded: Mutex::default(),
             session_budget_usd: budget,
             host_timeout: config.host_timeout,
-            activity: Mutex::new(activity),
+            told: Mutex::new(told),
             listeners: Mutex::default(),
         });
         let cancel = CancellationToken::new();
@@ -717,11 +688,14 @@ impl HttpServer {
             credentials: RwLock::new(Arc::new(credentials)),
             shared,
             service,
+            sessions: Sessions::new(
+                config.max_sessions_per_key,
+                config.session_min_idle,
+                manager.clone(),
+            ),
             manager,
-            owners: Mutex::default(),
             usage: Mutex::default(),
             stopping: cancel.clone(),
-            opening: Mutex::default(),
         });
         let task = tokio::spawn(accept(listener, state.clone(), cancel.clone()));
         tracing::info!(target: "aspero::mcp", host = "127.0.0.1", port, "mcp_listening");
@@ -783,19 +757,11 @@ impl HttpServer {
         // stay on record (until the sessions are gone), so no other key,
         // nor the same id with a new hash, takes them over before they
         // close.
-        let ended: Vec<String> = self
-            .state
-            .owners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(_, o)| {
-                !credentials
-                    .iter()
-                    .any(|c| c.key.id == o.key_id && c.digest == o.digest)
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+        let ended = self.state.sessions.not_of(|id, digest| {
+            credentials
+                .iter()
+                .any(|c| c.key.id == id && c.digest == *digest)
+        });
         if !rescoped.is_empty() {
             // A key's scopes say which prompts it sees, too.
             let shared = &self.state.shared;
@@ -924,7 +890,7 @@ impl HttpServer {
         // Ends the activity thread once it has said what's queued.
         self.state
             .shared
-            .activity
+            .told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
@@ -1024,16 +990,18 @@ mod tests {
             .await
             .unwrap();
         // A session that ended idle, its owner still on record.
-        server.state.owners.lock().unwrap().insert(
-            "gone".into(),
-            Owner {
-                key_id: "k".into(),
-                digest: [0; 32],
-            },
-        );
+        let key = Credential::new(Key {
+            id: "k".into(),
+            name: "agent".into(),
+            scopes: Vec::new(),
+            sha256: sha256_hex("token"),
+            daily_budget_usd: 1.0,
+        })
+        .unwrap();
         {
             // A session opening or closing meanwhile.
             let _busy = server.state.manager.sessions.write().await;
+            server.state.sessions.opened("gone", &key);
             assert_eq!(server.status().sessions, 0);
         }
         server.stop().await;
@@ -1064,7 +1032,8 @@ mod tests {
         // goes.
         let (id, _transport) = state.manager.create_session().await.unwrap();
         server.set_keys(Vec::new());
-        state.opened(&id, &credential).await;
+        state.sessions.opened(&id, &credential);
+        state.end_if_key_went(&id, &credential).await;
         assert!(!state.manager.sessions.read().await.contains_key(&id));
         server.stop().await;
     }

@@ -56,26 +56,20 @@ pub trait VerifyListener: Send + Sync {
     fn on_result(&self, result: Verification);
     /// The best match's notices for the claim at `index`, at most once,
     /// after its `on_result` and before `verify_each` returns; only where
-    /// any of these changed. `notices` is the work's complete set
-    /// (retractions, corrections, concerns, newer versions), and `errors`
-    /// every source that failed for the claim, once each, those that
-    /// failed asking for notices too: both replace what `on_result` gave.
-    /// The verdict, reason and best match never change. Asked for in
-    /// chunks while the other claims are verified, and waited for at most
-    /// 10 s once all are: a claim still waiting then has what arrived, and
-    /// names the sources still out for it as timed out. Cancelled, no more are begun, though one being
-    /// made as the call throws may still arrive, as may an `on_result`.
-    /// `ids` and `openAccess` replace the best match's too: with the PMID
-    /// and PMCID Europe PMC's record gives, asked for the notices, and its
-    /// open access where the work had none.
-    fn on_notices(
-        &self,
-        index: u32,
-        notices: Vec<records::Notice>,
-        ids: Vec<String>,
-        open_access: Option<records::OpenAccess>,
-        errors: Vec<records::Failure>,
-    );
+    /// `work` or `errors` changed. `work` is the best match again, to
+    /// replace its candidate's: with its complete `notices` (retractions,
+    /// corrections, concerns, newer versions), the PMID and PMCID it lacked
+    /// from Europe PMC's record, asked for the notices, and Europe PMC's
+    /// `openAccess` where it had none, in its `json` too, and otherwise as
+    /// it was. `errors` is every source that failed for the claim, once
+    /// each, those that failed asking for notices too: to replace the
+    /// result's. The verdict, reason and best match never change. Asked for
+    /// in chunks while the other claims are verified, and waited for at
+    /// most 10 s once all are: a claim still waiting then has what arrived,
+    /// and names the sources still out for it as timed out. Cancelled, no
+    /// more are begun, though one being made as the call throws may still
+    /// arrive, as may an `on_result`.
+    fn on_notices(&self, index: u32, work: records::Work, errors: Vec<records::Failure>);
 }
 
 /// Follows each claim while it's verified, for showing the work as it

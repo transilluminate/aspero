@@ -550,9 +550,10 @@ impl Verification {
     pub fn take_late_notices(&mut self, late: &crate::LateNotices) {
         let Some(best) = self.best_match else { return };
         let c = &mut self.report.candidates[best];
-        c.notices.clone_from(&late.notices);
-        c.ids.clone_from(&late.ids);
-        c.record.work.open_access.clone_from(&late.open_access);
+        c.notices.clone_from(&late.work.work.notices);
+        c.ids.clone_from(&late.work.ids);
+        let open_access = &late.work.work.open_access;
+        c.record.work.open_access.clone_from(open_access);
         for e in &late.errors {
             crate::push_new(&mut self.report.notice_errors, e.clone());
         }

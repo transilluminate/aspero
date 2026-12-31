@@ -3,6 +3,32 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.59.0
+
+Changed:
+
+- **Swift:** `VerifyListener.onNotices(index:work:errors:)` gives the best
+  match again, whole, in place of its `notices`, `ids` and `openAccess`:
+  put it where the result's was, `json` and all (#342). Rust:
+  `LateNotices::work`, in place of the same three.
+- **Swift:** `McpHost` gains `sessionLimit(event:)`, below: an app's host
+  must have it.
+- A key with as many MCP sessions open as it may has its longest idle one
+  ended for a new one, if that's been idle for 30 s with no request in
+  flight (one that has called no tool before any that has). The new one was
+  refused whenever the key was at its limit, and a client that went away
+  without closing its session held a place for five minutes (#341).
+
+Added:
+
+- Swift: `McpServerConfig.maxSessionsPerKey`, 16 unless given. Rust:
+  `HttpConfig::max_sessions_per_key` and `session_min_idle` (#341).
+- Swift: `McpHost.sessionLimit(event:)` says when a key's session was ended
+  for another, or a new one refused. Rust: `Host::session_limit` (#341).
+- Swift: `OpenAccessLookup.asked` lists the sources asked about the work,
+  so an app can say "none known" and by whom (#342). Rust:
+  `WorkOpenAccess::asked`.
+
 ## 0.58.1
 
 Fixed:

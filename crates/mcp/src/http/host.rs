@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::model::{ContentBlock, Tool, ToolAnnotations};
@@ -245,6 +246,31 @@ pub struct Activity {
     pub estimate_only: bool,
 }
 
+/// A key opening one session more than it may have open: for the app to
+/// say so. Built only by the server, so fields can be added without
+/// breaking embedders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionLimit {
+    pub key_id: String,
+    pub key_name: String,
+    /// The most sessions a key may have open
+    /// ([`HttpConfig::max_sessions_per_key`](super::HttpConfig::max_sessions_per_key)).
+    pub limit: usize,
+    pub outcome: SessionLimitOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLimitOutcome {
+    /// The key's longest idle session (one that had called no tool, if
+    /// any) was ended for the new one. Its
+    /// client, if it's still there, is told so (404) at its next request,
+    /// and should open another.
+    Ended { idle: Duration },
+    /// The new one was refused (429): none had been idle long enough.
+    Refused,
+}
+
 /// The most a host's [`instructions`](Host::instructions) may be, in
 /// characters: a client puts them in its agent's context.
 pub const MAX_INSTRUCTIONS_CHARS: usize = 2_000;
@@ -281,6 +307,13 @@ pub trait Host: Send + Sync {
     /// After every tool call, engine or host, success or error: from a
     /// background thread, in order, never holding up a request.
     fn activity(&self, activity: Activity);
+
+    /// A key opened one session more than it may: which was ended for it,
+    /// or that it was refused. From the thread, and in the order, of
+    /// [`activity`](Self::activity). Ignored, unless the app overrides it.
+    fn session_limit(&self, event: SessionLimit) {
+        let _ = event;
+    }
 
     /// Which works the app already holds (a reference manager's library),
     /// as [`Holdings::held`](crate::Holdings::held) says: asked once per

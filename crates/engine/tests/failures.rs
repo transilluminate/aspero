@@ -156,12 +156,15 @@ async fn a_batch_asks_for_its_best_matches_notices_together_at_the_end() {
     // Only the claim whose notices changed.
     let indexes: Vec<usize> = late.iter().map(|l| l.index).collect();
     assert_eq!(indexes, [0]);
-    assert_eq!(late[0].notices.len(), 1);
+    assert_eq!(late[0].work.work.notices.len(), 1);
     assert!(late[0].errors.is_empty());
     let (_, v) = got.iter_mut().find(|(k, _)| *k == 0).unwrap();
     let (verdict, best) = (v.verdict, v.best_match);
     v.take_late_notices(&late[0]);
     assert_eq!((v.verdict, v.best_match), (verdict, best));
+    // The work given is the best match as it is now.
+    let now = v.report.candidates[best.unwrap()].merged_record();
+    assert_eq!(late[0].work, now);
     assert_eq!(v.notices[0].kind, NoticeKind::Retraction);
     assert!(
         v.reason_text.contains("; notice: RETRACTED"),
@@ -196,7 +199,7 @@ async fn a_batchs_failed_ask_for_notices_is_named_for_each_claim() {
             (1, vec!["crossref".to_owned()])
         ]
     );
-    assert!(late.iter().all(|l| l.notices.is_empty()));
+    assert!(late.iter().all(|l| l.work.work.notices.is_empty()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -265,9 +268,9 @@ async fn a_batch_keeps_what_arrived_by_the_limit() {
     let [first, second] = late.as_slice() else {
         panic!("{late:?}")
     };
-    assert_eq!(first.notices.len(), 1);
-    assert!(first.notices[0].kind.is_retraction());
-    assert!(second.ids.contains(&"pmid:34212345".parse().unwrap()));
+    assert_eq!(first.work.work.notices.len(), 1);
+    assert!(first.work.work.notices[0].kind.is_retraction());
+    assert!(second.work.ids.contains(&"pmid:34212345".parse().unwrap()));
     assert_eq!(providers(&second.errors), ["crossref"]);
     // The first's registry answered; at most its notice's date was cut off.
     assert!(!providers(&first.errors).contains(&"europepmc".to_owned()));

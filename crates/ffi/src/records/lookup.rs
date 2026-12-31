@@ -233,6 +233,12 @@ pub struct OpenAccessLookup {
     /// in its `copies`, and the PMID and PMCID it lacked in `ids` (in its
     /// `json` too).
     pub work: Work,
+    /// The sources asked about it, whatever they answered: those that say
+    /// where works can be read free and take one of its identifiers, but
+    /// its own `source`, whose record has said. With no free copy and no
+    /// `errors`, none of these nor its own knows of one. Empty for a work
+    /// given with a PDF a program can fetch.
+    pub asked: Vec<String>,
     /// The sources that failed when asked: one of them may know of a copy,
     /// so ask again later. Empty with no free copy: nobody knows of one.
     /// Asked `fresh`, also those whose old answer stood in for a new one.

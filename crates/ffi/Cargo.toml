@@ -69,7 +69,7 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "macros"] }
 tracing.workspace = true
-uniffi = "0.32.2"
+uniffi = "0.33.0"
 
 [build-dependencies]
 # The unified log's shim (`src/system_log/oslog.c`), on Apple targets.

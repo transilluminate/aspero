@@ -7,6 +7,7 @@ default:
 # Format check, navigability gates, lints and tests, as CI runs them.
 check:
     cargo fmt --all --check
+    python3 scripts/test_rust_source.py
     scripts/file-sizes.py
     scripts/event-names.py
     scripts/doc-paths.py

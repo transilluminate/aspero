@@ -19,16 +19,11 @@ import pathlib
 import re
 import sys
 
+from rust_source import production_source
+
 CALL = re.compile(r"tracing::(info|warn|error)!\((.*?)\);", re.S)
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 NAME = re.compile(r"[a-z][a-z0-9_]*")
-
-
-def source(path):
-    """The file up to its first top-level `#[cfg(test)]`."""
-    text = path.read_text()
-    at = text.find("\n#[cfg(test)]")
-    return text if at < 0 else text[:at]
 
 
 def listed():
@@ -43,7 +38,7 @@ def main():
     bad = []
     names = {}
     for path in sorted(pathlib.Path("crates").rglob("src/**/*.rs")):
-        text = source(path)
+        text = production_source(path, keep_lines=True)
         for call in CALL.finditer(text):
             body = call.group(2)
             target = re.search(r'target:\s*"([^"]+)"', body)
@@ -66,7 +61,7 @@ def main():
                 names.setdefault(message, f"{path}:{line}")
     # The names passed to `look_up`/`failed_lookups` as `what`.
     for path in sorted(pathlib.Path("crates").rglob("src/**/*.rs")):
-        text = source(path)
+        text = production_source(path, keep_lines=True)
         for call in re.finditer(r"\.look_up\([^;]*?\"([^\"]*)\"\s*\)", text, re.S):
             line = text[: call.start()].count("\n") + 1
             if not NAME.fullmatch(call.group(1)):

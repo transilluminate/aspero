@@ -3,10 +3,23 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
-## Unreleased
+## 0.60.1
 
 Fixed:
 
+- Analysing publisher item identifiers (PIIs) respects the budget when
+  following their DOIs. An estimate or a run with a zero budget could
+  make a paid OpenAlex request.
+- If a retraction check falls back to an old page, it keeps the findings
+  and reports the check as incomplete, even when the page was empty.
+- References and citation searches report an OpenAlex failure when
+  another source found the work but couldn't supply its OpenAlex id.
+  A timeout could look like a missing work.
+- Searches with truncated words bypass pages cached before truncation
+  worked. Other searches and cached records remain available.
+- `aspero search` warns on stderr when a source ignored a filter, now
+  also for JSON Lines and bibliography exports. JSON still lists the
+  ignored filters in the result.
 - The macOS framework no longer points to temporary object files that
   were deleted during packaging. Those references caused warnings when
   `dsymutil` generated an app's debug symbols.

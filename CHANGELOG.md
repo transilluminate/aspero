@@ -3,6 +3,18 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## 0.60.2
+
+Fixed:
+
+- The HTTP MCP server now stops a cancelled call while it waits for
+  the key's or session's budget. It could still send a request and
+  incur a charge. Calls already sent still count towards both budgets.
+  Closing the connection alone doesn't cancel a call.
+- Over HTTP, `analyse` keeps the daily balance it checked before
+  starting. A second, failed read could let it spend more than the
+  key had left. A low balance no longer hides an invalid `budget`.
+
 ## 0.60.1
 
 Fixed:

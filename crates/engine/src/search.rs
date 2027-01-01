@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use aspero_core::truncation::{truncates, wildcard_inside};
 use aspero_core::{
-    Error, FieldSet, Filter, FilterValue, IdKind, Page, Provider, ProviderId, QueryNode, Refusal,
-    RefusalReason, Response, SearchMode, SearchQuery, Sort, TermField, Usage, WorkId, YearRange,
+    Error, Filter, FilterValue, Page, Provider, ProviderId, QueryNode, Refusal, RefusalReason,
+    Response, SearchMode, SearchQuery, Sort, TermField, Usage, YearRange,
 };
 use jiff::civil::Date;
 
@@ -184,11 +184,24 @@ impl Engine {
         source: Option<&str>,
         query: &SearchQuery,
     ) -> Result<(SearchReport, Option<EngineError>), EngineError> {
+        let (report, failed) = self.search_with_fallback(source, query).await?;
+        Ok((
+            report,
+            failed.filter(|_| self.options.fresh && !self.options.offline),
+        ))
+    }
+
+    /// Keep the reason for a stale page even when a refresh wasn't forced.
+    /// A retraction check needs to distinguish that page from a current one.
+    pub(crate) async fn search_with_fallback(
+        &self,
+        source: Option<&str>,
+        query: &SearchQuery,
+    ) -> Result<(SearchReport, Option<EngineError>), EngineError> {
         let work = Box::pin(async {
             let (mut report, failed) = self.search_now(source, query).await?;
             self.drop_notice_abstracts(report.page.hits.iter_mut().map(|h| &mut h.record));
             let provider = report.provider.clone();
-            let failed = failed.filter(|_| self.options.fresh);
             let failed = failed.map(|error| EngineError::Provider { provider, error });
             Ok((report, failed))
         });
@@ -289,7 +302,10 @@ impl Engine {
             observe::served(&provider, op::SEARCH, cached, 1);
             answered(&page, true);
             let served = if fresh { Served::Cache } else { Served::Stale };
-            return Ok((report(page, None, served), None));
+            return Ok((
+                report(page, None, served),
+                (!fresh).then_some(Error::Offline),
+            ));
         }
         if let Some((page, true)) = cached {
             observe::served(&provider, op::SEARCH, FromCache::Hit, 1);
@@ -548,95 +564,9 @@ impl Engine {
         relation_ids(tree, &mut pending);
         for id in pending {
             let resolved = self.openalex_work(id, &mut usage).await?;
-            *id = resolved;
+            *id = resolved.to_string();
         }
         Ok(usage)
-    }
-
-    /// The OpenAlex work id of the work `id` names: as given, or looked up
-    /// (through the cache), and if the record found carries no OpenAlex id,
-    /// looked up again by its DOI or PMID.
-    pub(crate) async fn openalex_work(
-        &self,
-        id: &str,
-        usage: &mut Vec<(ProviderId, Usage)>,
-    ) -> Result<String, EngineError> {
-        let unresolved = |reason: String, kind| EngineError::Unresolved {
-            id: id.to_owned(),
-            reason,
-            kind,
-            provider: None,
-            error: None,
-        };
-        let work: WorkId = id.parse().map_err(|e: aspero_core::IdError| {
-            unresolved(e.to_string(), aspero_core::ErrorKind::InvalidId)
-        })?;
-        if let WorkId::OpenAlex(w) = &work {
-            return Ok(w.to_string());
-        }
-        let mut asked = vec![work.clone()];
-        let mut next = work;
-        loop {
-            let report = self
-                .lookup(std::slice::from_ref(&next), FieldSet::DEFAULT)
-                .await;
-            for (provider, u) in &report.usage {
-                crate::add_usage(usage, provider, *u);
-            }
-            let result = &report.results[0];
-            let Some(record) = &result.record else {
-                if let Some(reason) = result.unsupported() {
-                    return Err(unresolved(reason, aspero_core::ErrorKind::Unsupported));
-                }
-                if result.is_not_found() {
-                    return Err(unresolved(
-                        "no such work found".into(),
-                        aspero_core::ErrorKind::NotFound,
-                    ));
-                }
-                let failed = result.attempts.iter().find_map(|a| match &a.outcome {
-                    crate::Outcome::Failed(e) => Some((&a.provider, e)),
-                    _ => None,
-                });
-                return Err(match failed {
-                    Some((provider, e)) => EngineError::Unresolved {
-                        id: id.to_owned(),
-                        reason: format!("the lookup failed: {e}"),
-                        kind: e.kind(),
-                        provider: Some(provider.clone()),
-                        error: Some(Box::new(e.clone())),
-                    },
-                    None => unresolved(
-                        "no such work found".into(),
-                        aspero_core::ErrorKind::NotFound,
-                    ),
-                });
-            };
-            if let Some(w) = record.ids.iter().find_map(|i| match i {
-                WorkId::OpenAlex(w) => Some(w),
-                _ => None,
-            }) {
-                return Ok(w.to_string());
-            }
-            // Found elsewhere (Europe PMC for a PMCID): ask again by an
-            // identifier OpenAlex looks up.
-            match record
-                .ids
-                .iter()
-                .find(|i| matches!(i.kind(), IdKind::Doi | IdKind::Pmid) && !asked.contains(i))
-            {
-                Some(other) => {
-                    asked.push(other.clone());
-                    next = other.clone();
-                }
-                None => {
-                    return Err(unresolved(
-                        "OpenAlex has no record of it".into(),
-                        aspero_core::ErrorKind::NotFound,
-                    ));
-                }
-            }
-        }
     }
 
     /// A cached page and whether it is still fresh (never, past the

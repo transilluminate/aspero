@@ -31,6 +31,7 @@ impl Engine {
             let query = retracted_query(chunk);
             let paid = match self.cached_search(&provider, &query) {
                 Some((_, true)) => 0,
+                _ if self.options.offline => 0,
                 _ => 1,
             };
             if spend.estimating {
@@ -41,8 +42,10 @@ impl Engine {
                 budget = true;
                 break;
             }
-            match self.search(Some(OPENALEX), &query).await {
-                Ok(report) => {
+            // An old positive is still worth showing. An old empty page
+            // cannot rule out a retraction since it was cached.
+            let stop = match self.search_with_fallback(Some(OPENALEX), &query).await {
+                Ok((report, fallback)) => {
                     let usage = report.usage.map(|u| (provider.clone(), u));
                     let live = usize::from(report.served == Served::Live);
                     spend.add(usage.into_iter().collect(), live);
@@ -51,14 +54,18 @@ impl Engine {
                             retracted.insert(id, (hit.record, OPENALEX.into()));
                         }
                     }
-                    done += chunk.len();
+                    fallback
                 }
-                Err(e) if e.kind() == ErrorKind::BudgetCapped => {
+                Err(e) => Some(e),
+            };
+            match stop {
+                None => done += chunk.len(),
+                Some(e) if e.kind() == ErrorKind::BudgetCapped => {
                     tracing::info!(target: "aspero::engine", error = %e.kind().as_str(), "retraction_check_capped");
                     budget = true;
                     break;
                 }
-                Err(e) => {
+                Some(e) => {
                     tracing::warn!(target: "aspero::engine", error = %e.kind().as_str(), "retraction_check_failed");
                     tracing::debug!(target: "aspero::engine", error = %e, "retraction_detail");
                     failed = true;

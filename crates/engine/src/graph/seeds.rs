@@ -68,6 +68,7 @@ impl Engine {
             max_retries: Some(0),
             ..self.options
         });
+        let provider = entry.provider.id();
         let accepts = &entry.provider.capabilities().lookup_kinds;
         let mut seeds: Vec<Option<Seed>> = vec![None; inputs.len()];
         // (seed, identifier OpenAlex looks up)
@@ -91,7 +92,11 @@ impl Engine {
         // elsewhere (free), then asked about by the DOI or PMID found.
         if !elsewhere.is_empty() {
             let ids: Vec<WorkId> = elsewhere.iter().map(|(_, id)| id.clone()).collect();
-            let report = quick.lookup(&ids, FieldSet::DEFAULT).await;
+            // Looking up a PII also follows its DOI. Keep OpenAlex out of
+            // that chain too: only ask_openalex may spend on seed lookups.
+            let report = quick
+                .lookup_skipping(&ids, FieldSet::DEFAULT, Some(&provider))
+                .await;
             spend.add(report.usage, 0);
             for ((i, id), result) in elsewhere.into_iter().zip(report.results) {
                 let input = &inputs[i];
@@ -131,7 +136,6 @@ impl Engine {
             .collect();
         if !missed.is_empty() {
             let ids: Vec<WorkId> = missed.iter().map(|&k| asks[k].1.clone()).collect();
-            let provider = entry.provider.id();
             let report = quick
                 .lookup_skipping(&ids, FieldSet::DEFAULT, Some(&provider))
                 .await;

@@ -48,16 +48,7 @@ impl Engine {
         let (work, record, references) = if let Some((work, references)) = cached {
             (work, None, Some(references))
         } else {
-            let w = self.openalex_work(id, &mut usage).await?;
-            let work: WorkId = WorkId::OpenAlex(w.parse().map_err(|e: aspero_core::IdError| {
-                EngineError::Unresolved {
-                    id: id.to_owned(),
-                    reason: e.to_string(),
-                    kind: aspero_core::ErrorKind::Decode,
-                    provider: None,
-                    error: None,
-                }
-            })?);
+            let work = WorkId::OpenAlex(self.openalex_work(id, &mut usage).await?);
             let (attempt, record) = self
                 .lookup_at(
                     entry,

@@ -1035,3 +1035,41 @@ async fn a_record_found_for_an_identifier_it_does_not_list_carries_it() {
     let record = report.results[0].record.as_ref().unwrap();
     assert_eq!(record.ids, ids(&[concept, version]));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_crossref_record_does_not_turn_an_openalex_timeout_into_a_miss() {
+    let mut oa = tree_mock("openalex", &[IdKind::Doi]).failing(vec![Error::Timeout; 4]);
+    oa.caps.relations = vec![Relation::Cites];
+    let oa = Arc::new(oa);
+    let cr = Arc::new(Mock::new("crossref", &[IdKind::Doi]).knows(DOI_A, "A"));
+    let eng = engine(vec![(oa.clone(), 10), (cr.clone(), 20)]);
+    let query = with_tree(QueryNode::relation(Relation::Cites, DOI_A));
+    for err in [
+        eng.search(None, &query).await.unwrap_err(),
+        eng.references(DOI_A, None, 10).await.unwrap_err(),
+    ] {
+        assert_eq!(err.kind(), ErrorKind::Timeout);
+        assert!(matches!(err, EngineError::Unresolved {
+            provider: Some(p), error: Some(_), ..
+        } if p == oa.id()));
+    }
+    assert_eq!(cr.lookup_calls().len(), 2);
+    assert!(oa.searches.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_successful_alias_lookup_recovers_from_a_timeout() {
+    let mut oa = tree_mock("openalex", &[IdKind::Doi, IdKind::Pmid])
+        .failing([Error::Timeout, Error::Timeout])
+        .knows_also("pmid:7", "W7");
+    oa.caps.relations = vec![Relation::Cites];
+    let oa = Arc::new(oa);
+    let epmc = Arc::new(Mock::new("europepmc", &[IdKind::Doi]).knows_also(DOI_A, "pmid:7"));
+    let eng = engine(vec![(oa.clone(), 10), (epmc, 35)]);
+    let query = with_tree(QueryNode::relation(Relation::Cites, DOI_A));
+    eng.search(None, &query).await.unwrap();
+    assert_eq!(
+        oa.searches.lock().unwrap()[0].tree,
+        Some(QueryNode::relation(Relation::Cites, "W7"))
+    );
+}

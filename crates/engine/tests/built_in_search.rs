@@ -418,3 +418,82 @@ proptest! {
         }
     }
 }
+
+/// Crossref resolves two publisher identifiers. OpenAlex list requests
+/// cost money, even when the filter finds no works.
+#[derive(Default)]
+struct PiiRecorder(Mutex<Vec<String>>);
+
+#[async_trait]
+impl HttpClient for PiiRecorder {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, Error> {
+        let url = &request.url;
+        self.0.lock().unwrap().push(url.clone());
+        if url.contains("alternative-id") {
+            return Ok(response(
+                200,
+                &[],
+                r#"{"message":{"items":[
+                {"DOI":"10.1000/a","alternative-id":["S2772940026000032"]},
+                {"DOI":"10.1000/b","alternative-id":["S2772940026000033"]}
+            ]}}"#,
+            ));
+        }
+        if url.contains("api.openalex.org/works?") {
+            return Ok(response(200, &[], r#"{"results":[]}"#));
+        }
+        Ok(response(404, &[], "{}"))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn publisher_ids_respect_analysis_budget() {
+    let ids = [
+        "pii:S2772940026000032".into(),
+        "pii:S2772940026000033".into(),
+    ];
+    for (estimate, budget, expected_lists) in [
+        (true, None, 0),
+        (false, Some(0.0), 0),
+        (false, Some(0.0001), 1),
+    ] {
+        let http = Arc::new(PiiRecorder::default());
+        let oa = aspero_openalex::OpenAlex::new(
+            aspero_openalex::OpenAlexConfig::default(),
+            http.clone(),
+        );
+        let cr = aspero_crossref::Crossref::new(
+            aspero_crossref::CrossrefConfig::default(),
+            http.clone(),
+        );
+        let engine = Engine::builder()
+            .provider(Arc::new(oa), ResiliencePolicy::default(), 10)
+            .provider(Arc::new(cr), ResiliencePolicy::default(), 20)
+            .build();
+        engine
+            .analyse(
+                &ids,
+                &[aspero_engine::AnalysisKind::OddOneOut],
+                budget,
+                estimate,
+            )
+            .await
+            .unwrap();
+        let urls = http.0.lock().unwrap();
+        assert!(urls.iter().any(|url| url.contains("alternative-id")));
+        let lists = urls
+            .iter()
+            .filter(|url| url.contains("api.openalex.org/works?"))
+            .count();
+        assert_eq!(lists, expected_lists, "{urls:?}");
+        if estimate {
+            assert_eq!(
+                urls.iter()
+                    .filter(|url| url.contains("api.openalex.org/works/"))
+                    .count(),
+                2,
+                "{urls:?}"
+            );
+        }
+    }
+}

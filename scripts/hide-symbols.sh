@@ -38,7 +38,9 @@ xargs nm -gm <../apart | awk '/\(undefined\)/ { print $3 }' | sort -u >../asked
 sort -u ../kept ../asked >../global
 
 macos="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
-ld -r -arch "$(lipo -archs "$in")" \
+# Without -S the debug map points dsymutil at the temporary objects we
+# delete on exit, even after this library is linked into an app.
+ld -r -S -arch "$(lipo -archs "$in")" \
     -platform_version macos "$macos" "$(xcrun --sdk macosx --show-sdk-version)" \
     -exported_symbols_list ../global -filelist ../whole -o ../aspero_ffi.o
 
@@ -55,5 +57,8 @@ done <../apart
 rm -f "$out"
 libtool -static -o "$out" ../aspero_ffi.o ${apart[@]+"${apart[@]}"}
 
+refs=$(nm -ap "$out" | awk '$5 == "OSO" { n++ } END { print n+0 }')
+[[ $refs == 0 ]] ||
+    { echo "hide-symbols: archive has $refs OSO debug references" >&2; exit 1; }
 defined "$out" | grep -v '^_aws_lc_[0-9]' | diff ../kept - >&2 ||
     { echo "hide-symbols: exports aren't the header's (above: < missing, > extra)" >&2; exit 1; }

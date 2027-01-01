@@ -3,6 +3,14 @@
 Releases 0.10 to 0.19 are in [docs/changelog/0.1x.md](docs/changelog/0.1x.md),
 and 0.1 to 0.9 in [docs/changelog/0.0x.md](docs/changelog/0.0x.md).
 
+## Unreleased
+
+Fixed:
+
+- The macOS framework no longer points to temporary object files that
+  were deleted during packaging. Those references caused warnings when
+  `dsymutil` generated an app's debug symbols.
+
 ## 0.60.0
 
 Changed:

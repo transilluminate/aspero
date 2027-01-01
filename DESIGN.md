@@ -411,7 +411,9 @@ Two SQLite stores, split by whether data can be refetched.
   and a busy timeout, so agent processes share it. No migrations: bump
   `SCHEMA_VERSION` on any schema *or record-shape/mapping* change and an
   older cache rebuilds; tables and columns added beside the schema need
-  none. A newer version's cache is left alone: the older binary runs
+  none. When query translation changes, version the affected search keys
+  in `crates/store/src/cache.rs` so old pages can't answer the new query.
+  A newer version's cache is left alone: the older binary runs
   without its answers (none read, written or evicted), its accounting
   tables shared as ever, so two versions on one file (an embedder and the
   CLI, one upgraded first) don't wipe each other's.

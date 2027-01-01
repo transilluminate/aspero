@@ -87,12 +87,13 @@ impl Reservations {
 
     /// Waits for a call estimated to cost `estimate` to be let start.
     /// `left` says what's left of the budget, or why no call may start (it
-    /// is spent), and is asked under the lock each time.
+    /// is spent), and is asked under the lock each time. Return the balance
+    /// that admitted the call so it needn't be read again to cap an analysis.
     pub(crate) async fn hold(
         &self,
         estimate: f64,
         left: impl Fn() -> Result<f64, ToolError>,
-    ) -> Result<Hold<'_>, ToolError> {
+    ) -> Result<(Hold<'_>, f64), ToolError> {
         loop {
             // Before looking, so a release in between isn't missed.
             let released = self.released.notified();
@@ -102,10 +103,11 @@ impl Reservations {
                 if held.calls == 0 || (held.calls < self.most && held.usd + estimate <= left) {
                     held.calls += 1;
                     held.usd += estimate;
-                    return Ok(Hold {
+                    let hold = Hold {
                         from: self,
                         usd: estimate,
-                    });
+                    };
+                    return Ok((hold, left));
                 }
             }
             released.await;
@@ -175,7 +177,8 @@ impl Session {
     /// holds `estimate` for it until it's charged and the hold dropped,
     /// waiting first if the calls in flight might spend what's left.
     pub(crate) async fn admit(&self, estimate: f64) -> Result<Hold<'_>, ToolError> {
-        self.held.hold(estimate, || self.left()).await
+        let (hold, _) = self.held.hold(estimate, || self.left()).await?;
+        Ok(hold)
     }
 
     /// What's left of the budget, or why no paid call may start.

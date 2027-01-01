@@ -4,6 +4,8 @@
 // Exact constants: scores and spends rounded or summed from binary-exact values.
 #![allow(clippy::float_cmp)]
 
+#[path = "http/cancellation.rs"]
+mod cancellation;
 mod common;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1333,23 +1335,33 @@ async fn a_failed_call_spends_from_the_keys_budget_too() {
     server.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_analysis_runs_within_what_the_key_has_left() {
-    // Half a list call left to the key, plenty to its session: nothing is
-    // asked. (Nothing is queued: a request would panic.)
-    let http = Arc::new(ReplayClient::new([]));
+async fn analysis_with_low_balance(
+    ledger: Arc<dyn Ledger>,
+) -> (HttpServer, Agent, Arc<ReplayClient>) {
+    // Half a list call left to the key, plenty to its session. Let any
+    // unexpected request finish so the test can inspect it.
+    let http =
+        Arc::new(ReplayClient::new((0..4).map(|_| {
+            aspero_core::testing::response(200, &[], r#"{"results":[]}"#)
+        })));
     let openalex = OpenAlex::new(OpenAlexConfig::default(), http.clone());
     let engine = Engine::builder()
         .provider(Arc::new(openalex), ResiliencePolicy::default(), 0)
         .build();
     let mut config = config(free_port());
     config.keys = vec![key("full", FULL, &[SOURCES], 0.00005)];
-    let ledger = Arc::new(MemoryLedger::default());
     let server = HttpServer::start(Arc::new(Tools::new(engine)), config, None, ledger)
         .await
         .unwrap();
     let mut agent = Agent::new(server.port(), FULL);
     agent.initialize().await;
+    (server, agent, http)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_analysis_runs_within_what_the_key_has_left() {
+    let (server, mut agent, http) =
+        analysis_with_low_balance(Arc::new(MemoryLedger::default())).await;
     for budget in [json!(null), json!(1.0)] {
         let mut args = json!({"ids": ["W2919115771", "W2626778328"], "kinds": ["odd_one_out"]});
         if !budget.is_null() {
@@ -1359,6 +1371,56 @@ async fn an_analysis_runs_within_what_the_key_has_left() {
         let v = &result["structuredContent"];
         assert_eq!(v["seeds"][0]["reason"], "over_budget", "{result}");
         assert_eq!(v["incomplete"][0]["kind"], "budget");
+    }
+    assert!(http.requests().is_empty());
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_analysis_keeps_the_balance_that_admitted_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Default)]
+    struct ReadOnce(AtomicBool);
+
+    impl Ledger for ReadOnce {
+        fn spent(&self, _: &str, _: &str) -> Result<f64, String> {
+            if self.0.swap(true, Ordering::Relaxed) {
+                Err("database is locked".into())
+            } else {
+                Ok(0.0)
+            }
+        }
+
+        fn add(&self, _: &str, _: &str, _: f64) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let (server, mut agent, http) = analysis_with_low_balance(Arc::new(ReadOnce::default())).await;
+    let args = json!({"ids": ["W2919115771", "W2626778328"], "kinds": ["odd_one_out"]});
+    let first = agent.call("analyse", args.clone()).await;
+    assert_eq!(
+        first["structuredContent"]["seeds"][0]["reason"], "over_budget",
+        "{first}"
+    );
+    let next = agent.call("analyse", args).await;
+    assert!(text(&next).starts_with("Error (budget_spent)"), "{next}");
+    assert!(http.requests().is_empty());
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_analysis_rejects_invalid_budgets_even_with_little_left() {
+    let (server, mut agent, http) =
+        analysis_with_low_balance(Arc::new(MemoryLedger::default())).await;
+    for budget in [json!(null), json!("0.01"), json!(-1)] {
+        let args = json!({"ids": ["W2919115771", "W2626778328"], "budget": budget});
+        let result = agent.call("analyse", args).await;
+        assert!(
+            text(&result).starts_with("Error (invalid_arguments)"),
+            "{result}"
+        );
     }
     assert!(http.requests().is_empty());
     server.stop().await;

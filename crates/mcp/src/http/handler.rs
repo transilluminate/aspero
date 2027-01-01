@@ -14,6 +14,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::{Map, Value};
+use tokio_util::sync::CancellationToken;
 
 use super::auth::Credential;
 use super::host::{
@@ -80,7 +81,8 @@ impl Handler {
         key: &Credential,
         name: &str,
         arguments: Map<String, Value>,
-    ) -> (Result<CallToolResult, ErrorData>, Activity) {
+        cancel: &CancellationToken,
+    ) -> Option<(Result<CallToolResult, ErrorData>, Activity)> {
         let k = &key.key;
         let said = engine_summary(name, &arguments);
         let query = engine_query(name, &arguments);
@@ -91,29 +93,42 @@ impl Handler {
         // The key's sessions' paid calls in flight hold their estimates, as
         // a session's do.
         let paid = self.shared.paid(&k.id);
-        let held = if !holds(&k.scopes, SOURCES) {
-            Err(lacks(name, SOURCES))
-        } else if spends {
-            let estimate = tools::estimate(name, &arguments);
-            paid.hold(estimate, || self.daily_left(key)).await.map(Some)
-        } else {
-            Ok(None)
-        };
-        let (result, cost) = match held {
-            Err(e) => (Err(e), 0.0),
-            Ok(held) => {
-                // An analysis spends up to what it's given: no more than
-                // the key has left, as well as the session.
+        let admit = async {
+            if !holds(&k.scopes, SOURCES) {
+                return Err(lacks(name, SOURCES));
+            }
+            let held = if spends {
+                let estimate = tools::estimate(name, &arguments);
+                let (hold, left) = paid.hold(estimate, || self.daily_left(key)).await?;
+                // Use the balance that admitted this analysis. A second
+                // ledger read could fail and lose the key's limit. Leave
+                // malformed budgets for the argument parser to reject.
                 if name == "analyse"
-                    && held.is_some()
-                    && let Ok(left) = self.daily_left(key)
-                    && left < tools::estimate(name, &arguments)
+                    && arguments.get("budget").is_none_or(Value::is_number)
+                    && left < estimate
                 {
                     arguments["budget"] = left.into();
                 }
-                let holdings = self.shared.host.as_deref().map(HostHoldings);
+                Some(hold)
+            } else {
+                None
+            };
+            let call = self.shared.tools.admit(session, name, arguments).await?;
+            Ok((held, call))
+        };
+        // Only rmcp's request token cancels the waits, not a client
+        // disconnecting from its response stream. Once dispatched, finish
+        // the call and account for it even if the client cancels.
+        let holdings = self.shared.host.as_deref().map(HostHoldings);
+        let (result, cost) = match cancel.run_until_cancelled(admit).await? {
+            Err(e) => (Err(e), 0.0),
+            Ok((held, call)) => {
+                // Admission and cancellation may have become ready together.
+                if cancel.is_cancelled() {
+                    return None;
+                }
                 let result = (self.shared.tools)
-                    .call_holding(session, name, arguments, holdings.as_ref().map(|h| h as _))
+                    .dispatch(call, holdings.as_ref().map(|h| h as _))
                     .await;
                 // Spent all the same when the call failed after spending.
                 let cost = match &result {
@@ -134,7 +149,7 @@ impl Handler {
         };
         let mut activity = activity(k, name, query, outcome, cost);
         activity.estimate_only = estimate_only;
-        (engine_result(session, result), activity)
+        Some((engine_result(session, result), activity))
     }
 
     /// What's left of the key's daily budget; refuses a paid call once it's
@@ -424,8 +439,13 @@ impl ServerHandler for Handler {
         let mut call = None;
         let mut images = None;
         let (result, activity) = if engine {
-            let ((result, activity), id) =
-                with_call_id(self.engine_call(session, &key, &name, arguments)).await;
+            let (answer, id) =
+                with_call_id(self.engine_call(session, &key, &name, arguments, &context.ct)).await;
+            let Some((result, activity)) = answer else {
+                // rmcp discards the response to a cancelled request. No
+                // tool ran, so there is no result or activity to report.
+                return Ok(CallToolResult::success(Vec::new()).into());
+            };
             call = id;
             (result, Some(activity))
         } else {

@@ -209,6 +209,15 @@ pub struct Tools {
     specs: Vec<ToolSpec>,
 }
 
+/// A call ready to dispatch. Keep the session reservation with the exact
+/// arguments it admitted, until the call is charged or dropped unstarted.
+pub(crate) struct Admitted<'a> {
+    session: &'a Session,
+    name: &'static str,
+    arguments: Value,
+    reservation: Option<crate::session::Hold<'a>>,
+}
+
 impl Tools {
     pub fn new(engine: Engine) -> Self {
         let sources: Vec<String> = engine
@@ -254,18 +263,47 @@ impl Tools {
         arguments: Value,
         holdings: Option<&dyn Holdings>,
     ) -> Result<Output, ToolError> {
+        let call = self.admit(session, name, arguments).await?;
+        self.dispatch(call, holdings).await
+    }
+
+    /// HTTP can cancel this wait without interrupting a dispatched call.
+    pub(crate) async fn admit<'a>(
+        &self,
+        session: &'a Session,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Admitted<'a>, ToolError> {
         let spec = self.spec(name).ok_or_else(|| {
             ToolError::new(
                 ToolErrorKind::UnknownTool,
                 format!("no tool named {name:?}"),
             )
         })?;
-        // Held until the call's charged, at the end of this.
-        let _held = if spends(spec, &arguments) {
+        let reservation = if spends(spec, &arguments) {
             Some(session.admit(estimate(name, &arguments)).await?)
         } else {
             None
         };
+        Ok(Admitted {
+            session,
+            name: spec.name,
+            arguments,
+            reservation,
+        })
+    }
+
+    pub(crate) async fn dispatch(
+        &self,
+        call: Admitted<'_>,
+        holdings: Option<&dyn Holdings>,
+    ) -> Result<Output, ToolError> {
+        let Admitted {
+            session,
+            name,
+            arguments,
+            reservation: _held,
+        } = call;
         let full = arguments["full"].as_bool().unwrap_or(false);
         let answer = match name {
             "search" => self.search(parse(name, arguments)?).await,

@@ -52,7 +52,7 @@ CREATE TABLE miss (
 );
 CREATE TABLE search (
     provider   TEXT NOT NULL,
-    query      TEXT NOT NULL,      -- SearchQuery as JSON
+    query      TEXT NOT NULL,      -- search_key, as JSON
     page       TEXT NOT NULL,      -- Page as JSON
     stored_at  INTEGER NOT NULL,
     PRIMARY KEY (provider, query)

@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use aspero_core::{Page, ProviderId, SearchQuery, SourceRecord, WorkId};
 use jiff::Timestamp;
 
-use crate::cache::{Cache, CachedLookup, Entry};
+use crate::cache::{Cache, CachedLookup, Entry, search_key};
 use crate::{Direction, Edges, Result};
 
 /// What a miss or an identifier's link is counted as: its key and a
@@ -240,7 +240,7 @@ impl Cache for MemoryCache {
         provider: &ProviderId,
         query: &SearchQuery,
     ) -> Result<Option<Entry<Page>>> {
-        let key = (provider.clone(), serde_json::to_string(query)?);
+        let key = (provider.clone(), search_key(query)?);
         let mut state = self.lock();
         let tick = state.use_tick();
         Ok(state.searches.get_mut(&key).map(|slot| {
@@ -259,7 +259,7 @@ impl Cache for MemoryCache {
         page: &Page,
         at: Timestamp,
     ) -> Result<()> {
-        let key = (provider.clone(), serde_json::to_string(query)?);
+        let key = (provider.clone(), search_key(query)?);
         let size = key.1.len() + json_len(page)?;
         let mut state = self.lock();
         let used = state.use_tick();

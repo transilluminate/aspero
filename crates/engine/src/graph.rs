@@ -29,6 +29,7 @@ use crate::{Engine, EngineError, Entry};
 mod missing;
 mod references;
 mod related;
+mod resolve;
 mod retracted;
 mod seeds;
 mod spend;

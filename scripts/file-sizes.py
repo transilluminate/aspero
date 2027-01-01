@@ -4,9 +4,8 @@
     scripts/file-sizes.py
 
 Counts the lines of every crate's `src/**/*.rs` (each `Cargo.toml` under
-`crates/`, however deep, so `crates/providers/*` too) up to its first top-level
-`#[cfg(test)]` (the whole file if it has none), so a file's unit tests
-don't count against it. Test directories (`tests/`), `fuzz/` and generated
+`crates/`, however deep, so `crates/providers/*` too) excluding inline
+`#[cfg(test)]` modules. Test directories (`tests/`), `fuzz/` and generated
 files (`@generated` in the first lines) are skipped.
 
 A file over LIMIT lines fails the check unless `scripts/file-sizes.allow`
@@ -18,6 +17,8 @@ too, so the list doesn't keep stale entries. Exits 1 on any failure.
 import pathlib
 import sys
 
+from rust_source import production_source
+
 LIMIT = 1000
 WARN = 800
 
@@ -26,14 +27,7 @@ ALLOW = ROOT / "scripts" / "file-sizes.allow"
 
 
 def code_lines(path):
-    """Lines before the first top-level `#[cfg(test)]`."""
-    count = 0
-    with path.open(encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("#[cfg(test)]"):
-                break
-            count += 1
-    return count
+    return len(production_source(path).splitlines())
 
 
 def generated(path):
@@ -94,7 +88,7 @@ def main():
         print(f"error: {key} is allow-listed but {what}: drop it from "
               f"{ALLOW.relative_to(ROOT)}")
     for key, n in failures:
-        print(f"error: {key}: {n} lines before its tests (limit {LIMIT})")
+        print(f"error: {key}: {n} lines outside test modules (limit {LIMIT})")
     if failures:
         print(f"fix: split by concern, or allow-list with a reason in "
               f"{ALLOW.relative_to(ROOT)} (`path  # reason`)")

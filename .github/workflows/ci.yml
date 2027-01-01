@@ -31,6 +31,7 @@ jobs:
       # and no path or DESIGN section cited in the docs or comments that
       # isn't there (agents find their way by them).
       - run: |
+          python3 scripts/test_rust_source.py
           scripts/file-sizes.py
           scripts/event-names.py
           scripts/doc-paths.py

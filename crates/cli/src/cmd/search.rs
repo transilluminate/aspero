@@ -43,6 +43,21 @@ pub async fn run(
         }
     }
 
+    // Only the JSON envelope carries ignored_filters. Keep the warning
+    // off stdout so a bibliography or a stream of hits stays parseable.
+    if !matches!(out.format, Format::Json | Format::Auto) && !report.ignored_filters.is_empty() {
+        let ignored: Vec<String> = report
+            .ignored_filters
+            .iter()
+            .map(|f| f.as_str().replace('_', " "))
+            .collect();
+        output::eprint_warning(&format!(
+            "{} can't filter by {}, so ignored it",
+            report.provider,
+            ignored.join(", ")
+        ));
+    }
+
     match out.format {
         Format::Jsonl => doc["hits"]
             .as_array()
@@ -141,7 +156,7 @@ fn with_footer(
     }
 }
 
-/// Totals, ignored filters, paging and spend, on stderr.
+/// Totals, paging and spend, on stderr.
 fn footer(report: &aspero_engine::SearchReport, next: Option<&str>) {
     let page = &report.page;
     let total = page
@@ -157,18 +172,6 @@ fn footer(report: &aspero_engine::SearchReport, next: Option<&str>) {
         n => format!("{n} results"),
     };
     output::eprint_dim(&format!("{results}{total} via {}{served}", report.provider));
-    if !report.ignored_filters.is_empty() {
-        let ignored: Vec<String> = report
-            .ignored_filters
-            .iter()
-            .map(|f| f.as_str().replace('_', " "))
-            .collect();
-        output::eprint_warning(&format!(
-            "{} can't filter by {}, so ignored it",
-            report.provider,
-            ignored.join(", ")
-        ));
-    }
     if let Some(next) = next {
         // Whole, to copy and paste.
         output::eprint_dim(&format!("Next page: {next}"));

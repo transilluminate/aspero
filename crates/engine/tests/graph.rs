@@ -1776,3 +1776,52 @@ async fn a_work_cited_an_unknown_number_of_times_is_read() {
     assert!(related.complete(), "{:?}", related.incomplete);
     assert_eq!(found(&analysis), found(&known));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_retraction_page_keeps_its_findings_but_cannot_finish_the_check() {
+    for positive in [false, true] {
+        let cache = Arc::new(SqliteCache::open_in_memory().unwrap());
+        let mut works = library();
+        if positive {
+            let ten = works
+                .iter_mut()
+                .find(|w| w.ids.contains(&"W10".parse().unwrap()))
+                .unwrap();
+            *ten = retracted(ten.clone(), "openalex");
+        }
+        let alex = Arc::new(Alex::new(works));
+        let mut policy_cache = aspero_engine::CachePolicy::default();
+        policy_cache.searches = std::time::Duration::ZERO;
+        let eng = Engine::builder()
+            .provider(alex.clone(), policy(), 10)
+            .cache(cache)
+            .cache_policy(policy_cache)
+            .build();
+        let kinds = [AnalysisKind::RetractedReferences];
+        let seeds = inputs(&["W1"]);
+        let first = eng.analyse(&seeds, &kinds, None, false).await.unwrap();
+        assert!(first.complete());
+        alex.failures
+            .lock()
+            .unwrap()
+            .push_back(Error::AuthRejected { message: None });
+        let report = eng.analyse(&seeds, &kinds, None, false).await.unwrap();
+        let offline = eng
+            .with_options(aspero_engine::CallOptions::offline())
+            .analyse(&seeds, &kinds, Some(0.0), false)
+            .await
+            .unwrap();
+        assert!(!offline.complete());
+        let cached = offline.retracted_references.unwrap();
+        assert_eq!(cached.items.len(), usize::from(positive));
+        assert_eq!(only(cached.incomplete).kind, IncompleteKind::ProviderFailed);
+        assert_eq!(alex.searches().len(), 2);
+        assert!(!report.complete());
+        let section = report.retracted_references.unwrap();
+        assert_eq!(section.items.len(), usize::from(positive));
+        assert_eq!(
+            only(section.incomplete),
+            Incomplete::new(IncompleteKind::ProviderFailed, 0, 4).from(OPENALEX)
+        );
+    }
+}

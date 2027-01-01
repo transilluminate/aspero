@@ -12,6 +12,24 @@ use crate::{Direction, Edges, Result};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{SqliteCache, timestamp};
 
+/// Version the searches whose meaning changed, leaving other pages
+/// usable offline. Before 0.60, a tree containing `ventilat*` had the
+/// same JSON but asked the provider for a literal stem.
+pub(crate) fn search_key(query: &SearchQuery) -> serde_json::Result<String> {
+    use aspero_core::QueryNode;
+
+    let truncated = query.tree.as_ref().is_some_and(|tree| {
+        tree.leaves()
+            .iter()
+            .any(|leaf| matches!(leaf, QueryNode::Term(t) if t.truncated()))
+    });
+    if truncated {
+        serde_json::to_string(&("truncation-v1", query))
+    } else {
+        serde_json::to_string(query)
+    }
+}
+
 /// A stored value and when it was stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry<T> {
@@ -250,7 +268,7 @@ impl Cache for SqliteCache {
             .query_row(
                 "SELECT page, stored_at, rowid, COALESCE(used_at, stored_at) FROM search
                  WHERE provider = ?1 AND query = ?2",
-                params![provider.as_str(), serde_json::to_string(query)?],
+                params![provider.as_str(), search_key(query)?],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
@@ -281,7 +299,7 @@ impl Cache for SqliteCache {
              VALUES (?1, ?2, ?3, ?4, ?4)",
             params![
                 provider.as_str(),
-                serde_json::to_string(query)?,
+                search_key(query)?,
                 serde_json::to_string(page)?,
                 at.as_second()
             ],

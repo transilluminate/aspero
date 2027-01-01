@@ -690,3 +690,43 @@ mod pacing {
         assert_eq!(cache.claim_slot("crossref", gap, at(0)).unwrap(), at(0));
     }
 }
+
+#[test]
+fn only_truncated_searches_bypass_pages_from_before_truncation() {
+    use aspero_core::{QueryNode, TermField};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let cache = SqliteCache::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let old = Page::new(vec![], Some(0), None);
+    let new = Page::new(vec![], Some(42), None);
+    for (term, changed) in [
+        ("ventilat*", true),
+        ("ventilation", false),
+        ("HLA-B*27", false),
+    ] {
+        let mut query = SearchQuery::new("");
+        query.tree = Some(QueryNode::Any(vec![
+            QueryNode::term(TermField::Title, term),
+            QueryNode::term(TermField::Title, "respirator"),
+        ]));
+        db.execute(
+            "INSERT INTO search (provider, query, page, stored_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                OA.as_str(),
+                serde_json::to_string(&query).unwrap(),
+                serde_json::to_string(&old).unwrap(),
+                at(0).as_second()
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            cache.get_search(&OA, &query).unwrap().is_none(),
+            changed,
+            "{term}"
+        );
+        cache.put_search(&OA, &query, &new, at(1)).unwrap();
+        assert_eq!(cache.get_search(&OA, &query).unwrap().unwrap().value, new);
+    }
+}
